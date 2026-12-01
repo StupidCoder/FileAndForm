@@ -70,6 +70,17 @@ user position an insert over a particular streak or figure in the grain and
 carry that exact placement through to the cutting file. Stock orientation and
 the machine origin would need to be clear when the user sets up the cut.
 
+## TrueType glyph import
+
+Open a local TrueType font (TTF) and pick a letter, numeral, or symbol from a
+glyph preview. A shared importer would convert the selected glyph into
+editable outlines, preserving enclosed openings such as the middle of an O.
+
+- **GrainLace** and **InlayFit** would import the glyph as a 2D shape for an
+  ornament or a fitted inlay.
+- **ChromaCarve** and **SliceStack** would extrude the same outlines to a
+  user-specified depth, creating a 3D model for relief generation or slicing.
+
 ## Shared code
 
 - A GLB workspace could provide model loading, camera orbit, animation selection,
