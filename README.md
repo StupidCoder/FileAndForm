@@ -81,6 +81,20 @@ editable outlines, preserving enclosed openings such as the middle of an O.
 - **ChromaCarve** and **SliceStack** would extrude the same outlines to a
   user-specified depth, creating a 3D model for relief generation or slicing.
 
+## Future 3D printing tool
+
+A fifth tool could prepare printable models and assemblies for a slicer. Reuse
+the TrueType glyph importer to lay out extruded letters or symbols alongside
+other 3D models. ToyRay’s four-view scene editor is a candidate for positioning,
+rotating, and scaling parts. Export the arranged model or its individual parts
+as 3MF or STL.
+
+A procedural split tool could cut a model along user-placed planes and add
+matching connectors to the new faces. For example, a model that exceeds the
+printer’s build volume could be split into parts with alignment pins and
+sockets. Adjustable connector size and clearance would let users tune how the
+printed pieces fit together.
+
 ## Shared code
 
 - A GLB workspace could provide model loading, camera orbit, animation selection,
