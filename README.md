@@ -1,0 +1,91 @@
+# FormBench
+
+FormBench is a proposal for a browser-based workbench that turns artwork and 3D
+models into things people can make with a laser cutter, UV printer, or CNC mill.
+It would bring ChromaCarve, its model slicing tool, and Playground’s Ornament
+Studio into one app alongside InlayFit, a new tool for fitted inlays.
+
+The suite is at the design stage. Playground is intended to remain a place to try
+new web app ideas before they need a project of their own.
+
+## Four tools
+
+| Tool | What it makes |
+| --- | --- |
+| **ChromaCarve** | Colored reliefs for 3D UV printing or CNC carving. The name reflects the two parts of the result, its color and its sculpted surface. |
+| **GrainLace** | Laser-cut ornaments with openwork, scoring, and optional stacked wood layers. This is the proposed name for the existing Ornament Studio. |
+| **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. This would give ChromaCarve’s existing slicing module its own entry point. |
+| **InlayFit** | Artwork made from fitted pieces of wood, veneer, or acrylic. The tool would generate laser-cut inserts and matching openings, or inserts and CNC pockets for a flush surface. |
+
+## Landing page
+
+Open FormBench to four large title cards. Each card pairs the tool’s name with
+AI-generated artwork that shows a finished piece and makes the fabrication
+method visible. Use a consistent workshop setting, materials, and lighting
+across the images.
+
+- **ChromaCarve** shows a brightly colored relief under grazing light that
+  reveals the depth.
+- **GrainLace** shows a backlit plywood ornament with branching scrollwork and
+  crisp cut edges.
+- **SliceStack** shows an assembled sculpture with several slices lifted to
+  reveal how they stack.
+- **InlayFit** shows a flush walnut-and-maple picture with clean seams and
+  clearly visible grain.
+
+## InlayFit
+
+### Artwork, materials, and fabrication
+
+Start with artwork, a traced bitmap, or a view of a posed GLB model. Edit the
+regions and assign each one a stock material. A walnut cat set into maple is
+one example. The preview should show the seam between the insert and the
+background, and let the user rotate the walnut grain to follow the cat’s body.
+
+Export matching geometry for the inserts and their receiving openings or
+pockets. Keep the intended finished artwork dimensions in the design and apply
+cut compensation when generating the fabrication paths.
+
+### Kerf and fit calibration
+
+**Fit Test** exports a small coupon with numbered inserts and matching openings
+at slightly different offsets. The user cuts it with the intended stock and
+laser settings, tries the pairs, and selects the fit they want. Save the selected
+offset with the material, thickness, and cutting settings so it can be reused.
+
+Kerf is the material removed by the cut. Clearance is the space the user wants
+between the finished parts. An optional caliper measurement on a test coupon
+would estimate kerf separately, so a single measurement can support different
+fits, such as a snug press fit or a looser fit with room for glue.
+
+### Use a photo of the actual stock
+
+Start with ChromaCarve’s procedural wood textures for the preview. Users could
+also photograph a piece of stock, mark its four corners, and enter its physical
+width and height. InlayFit would straighten the photo and scale it to
+millimetres for placement.
+
+The preview and cut layout would use the same stock coordinates. This lets a
+user position an insert over a particular streak or figure in the grain and
+carry that exact placement through to the cutting file. Stock orientation and
+the machine origin would need to be clear when the user sets up the cut.
+
+## Shared code
+
+- A GLB workspace could provide model loading, camera orbit, animation selection,
+  and pose scrubbing. Each tool would use the selected pose for its own
+  operation, such as rendering a silhouette or slicing the posed mesh.
+- A wood material library could reuse ChromaCarve’s procedural textures and keep
+  grain scale and direction consistent across previews. InlayFit would add
+  per-piece grain placement and photographed stock.
+- GrainLace’s bitmap tracing could also give InlayFit editable regions. The tools
+  that generate cut files could share compatible stock profiles and calibration
+  data, such as kerf for a given material and machine setup.
+
+## Migration questions
+
+Decide the licensing and code boundaries before moving the editors or extracting
+shared packages. Ornament Studio is currently GPL-2.0-only and already has a
+source archive that builds independently. Evaluate how to bring it into
+FormBench alongside ChromaCarve and SliceStack and how to keep existing project
+files and links usable during the transition.
