@@ -5,10 +5,8 @@ export const landingMessages = {
     headingFirst: 'Werkzeuge für',
     headingSecond: 'digitale Fertigung.',
     intro: 'Verwandle Bilder und 3D-Modelle in Werkstücke zum Schneiden, Drucken und Fräsen.',
-    projectStatus: 'Entdecke die vier Werkzeuge, die gerade entstehen.',
     details: 'Details',
     close: 'Schließen',
-    notes: 'Projektinfo',
 
     chromacarveArt: 'Ein farbiges Relief einer Bergküste auf Ahornholz mit türkisfarbenem Wasser.',
     chromacarveSummary: 'Farbige Reliefs für UV-Druck und CNC-Fräsen.',
