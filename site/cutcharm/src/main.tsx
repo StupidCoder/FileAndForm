@@ -24,7 +24,7 @@ import { mountHeader } from '../../shared/header.js';
 import { mountFooter } from '../../shared/footer.js';
 import './style.css';
 
-const brandMark = new URL('./ornament-mark.webp', import.meta.url).href;
+const brandMark = new URL('./ornament-mark.svg', import.meta.url).href;
 const recoveryKey = 'playground-ornament-v2';
 const recoveryDirtyKey = 'cutcharm.recoveryDirty';
 const defaultFrame = { x: -75, y: -75, w: 150, h: 150 };
