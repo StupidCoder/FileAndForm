@@ -171,6 +171,7 @@ export interface Project {
     bridgeWidth: number;
     hanger: boolean;
     hangerMode: 'auto' | 'manual';
+    hangerLayerId?: string;
     hangerPosition?: number;
     hole: number;
     rim: number;
@@ -275,6 +276,8 @@ export function parseProject(text: string): Project {
             typeof wood.visible !== 'boolean' || !Array.isArray(wood.layers) || !Array.isArray(wood.bridges)) throw Error('Invalid material layer.');
         finite(wood.thickness, .5, 12);
     }
+    if (p.hangerLayerId !== undefined && !p.woods.some(wood => wood.id === p.hangerLayerId))
+        throw Error('Invalid hanging loop material.');
     const layers = p.woods.flatMap(wood => wood.layers), bridges = p.woods.flatMap(wood => wood.bridges);
     if (layers.length > 40 || bridges.length > 100) throw Error('Project has too many shapes or bridges.');
     const ids = [...p.woods, ...layers, ...bridges].map(item => item?.id);

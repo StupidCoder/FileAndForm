@@ -127,6 +127,29 @@ try {
   await expect.poll(() => page.locator('.brand-mark').evaluate(image => image.naturalWidth)).toBe(144);
   await expect(exportSvg).toBeEnabled();
 
+  for (const action of ['Add material', 'Duplicate', 'Delete']) {
+    await expect(button(action)).toHaveAttribute('title', action);
+    await expect(button(action).locator('svg')).toHaveCount(1);
+  }
+  await expect(button('Raise layer')).toHaveCount(0);
+  await expect(button('Lower layer')).toHaveCount(0);
+  await button('Duplicate').click();
+  await expect(stack.first()).toHaveText('Circle copy');
+  await button('Delete').click();
+  await expect(stack).toHaveText(['Circle']);
+
+  for (const view of ['Design', 'Cut layout']) {
+    await button(view).click();
+    await expect(preview.locator('#grid path')).toHaveAttribute('vector-effect', 'non-scaling-stroke');
+    await expect(preview.locator('#grid circle')).toHaveCount(0);
+    await expect.poll(() => preview.locator('.canvas-grid').evaluate(grid => {
+      const area = grid.getBoundingClientRect();
+      const svgBounds = grid.ownerSVGElement.getBoundingClientRect();
+      return Math.abs(area.width - svgBounds.width) < 1 && Math.abs(area.height - svgBounds.height) < 1;
+    })).toBe(true);
+  }
+  await button('Design').click();
+
   console.log('Checking Snowflake, Crescent moon, Bell, and Scalloped medallion');
   for (const [shape, setting, value] of [
     ['Snowflake', 'Branch pairs', '2'],
@@ -863,15 +886,12 @@ try {
   await button('Design').click();
   await select('Loop placement').selectOption('manual');
   await ready();
-  const slider = page.getByRole('slider', { name: 'Position around outline' });
-  await slider.press('Home');
-  await slider.press('ArrowRight');
-  await expect(slider).toHaveValue('0.1');
-  await slider.press('Home');
-  await ready();
+  await expect(page.getByRole('slider', { name: 'Position around outline' })).toHaveCount(0);
+  const marker = preview.locator('.loop-marker');
   const handle = await preview.locator('.loop-handle').boundingBox();
   await dragTo({ x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 }, await screenPoint(preview, 72, 0));
-  await expect(slider).toHaveValue('25');
+  assert(Math.abs(Number(await marker.getAttribute('cx')) - 71) < .1);
+  assert(Math.abs(Number(await marker.getAttribute('cy'))) < .1);
   await page.screenshot({ path: 'test-results/ornament-loop-placement.png' });
   await button('3D preview').click();
   const tilt = await checkWoodPixels(page, await canvas.screenshot());
@@ -1020,6 +1040,12 @@ try {
   await expect(material.last()).toHaveAttribute('fill', '#7d4931');
   await ready();
 
+  await button('Reorder Walnut').press('ArrowDown');
+  await expect(woodNames).toHaveText(['Maple', 'Walnut']);
+  await button('Reorder Walnut').press('ArrowUp');
+  await expect(woodNames).toHaveText(['Walnut', 'Maple']);
+  await ready();
+
   await button('3D preview').click();
   const stacked = await canvas.screenshot();
   await checkWoodPixels(page, stacked);
@@ -1042,6 +1068,49 @@ try {
   const stackedProject = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
   assert.deepEqual(stackedProject.woods.map(wood => [wood.name, wood.thickness, wood.layers[0].name]),
     [['Maple', 4, 'Backing disc'], ['Walnut', 6, 'Front star']]);
+
+  console.log('Checking loop placement on the middle material layer');
+  await button('New').click();
+  await field('Name').fill('Back');
+  await add('Circle', 'Backing', 70);
+  await button('Add material').click();
+  await field('Name').fill('Middle');
+  await add('Circle', 'Core', 102);
+  await button('Add material').click();
+  await field('Name').fill('Front');
+  await add('Circle', 'Face', 85);
+  await openControls('Hanging loop');
+  const loopMaterial = select('Loop material');
+  await expect(loopMaterial).toHaveValue('');
+  await loopMaterial.selectOption({ label: 'Middle' });
+  await ready();
+  await page.reload();
+  await openControls('Hanging loop');
+  await expect(loopMaterial.locator('option:checked')).toHaveText('Middle');
+  await button('3D preview').click();
+  await expect(canvas).toBeVisible();
+
+  await button('Cut layout').click();
+  for (const [layer, fileName, expectedHeight] of [
+    ['Back', 'ornament-1-back.svg', 70],
+    ['Middle', 'ornament-2-middle.svg', 106],
+    ['Front', 'ornament-3-front.svg', 85],
+  ]) {
+    await select('Cut material').selectOption({ label: layer });
+    const output = await downloadText(page, exportSvg, fileName);
+    const height = Number(output.match(/height="([\d.]+)mm"/)?.[1]);
+    assert(Math.abs(height - expectedHeight) < .01, `Unexpected SVG height for ${layer}: ${height} mm`);
+  }
+  await select('Cut material').selectOption({ label: 'Middle' });
+  await expect(button('Delete material layer').locator('svg')).toHaveCount(1);
+  await field('Show Middle').uncheck();
+  await expect(page.getByText('The selected layer needs visible material for the loop.')).toBeVisible();
+  await field('Show Middle').check();
+  await expect(page.getByText('The selected layer needs visible material for the loop.')).toBeHidden();
+  await button('Delete material layer').click();
+  await expect(loopMaterial).toHaveValue('');
+  await button('Undo').click();
+  await expect(loopMaterial.locator('option:checked')).toHaveText('Middle');
 
   console.log('Checking mobile layout and touch controls');
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'en-US' });

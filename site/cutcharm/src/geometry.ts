@@ -722,7 +722,7 @@ function stackCenter(woods: { thickness: number; material: Paths }[]): Point {
     return { X: X / mass, Y: Y / mass };
 }
 
-function addHangingLoop(body: { thickness: number; material: Paths }[], backing: number, boundary: Point[], project: Project) {
+function addHangingLoop(body: { thickness: number; material: Paths }[], layerIndex: number, boundary: Point[], project: Project) {
     const radius = project.hole / 2;
     // Offset the hole center by its radius to give the hole clearance and the rim overlap.
     const trackRing = components(offset([boundary], radius))[0][0];
@@ -734,7 +734,7 @@ function addHangingLoop(body: { thickness: number; material: Paths }[], backing:
         const tab = circle(radius + project.rim, pivot.X, pivot.Y);
         const hole = circle(radius, pivot.X, pivot.Y);
         const woods = body.map((wood, index) => ({ ...wood, material: boolean(
-            index === backing ? boolean(wood.material, [tab]) : wood.material, [hole], 'difference') }));
+            index === layerIndex ? boolean(wood.material, [tab]) : wood.material, [hole], 'difference') }));
         const center = stackCenter(woods);
         return { woods, hanging: { pivot, position, center, angle: hangingAngle(pivot, center), track } };
     };
@@ -916,8 +916,8 @@ function assemblyParts(woods: { parts: Paths[]; thickness: number }[]): Paths[] 
 
 export function compile(p: Project) {
     const body = p.woods.filter(wood => wood.visible).map(composeWood);
-    const backing = body.findIndex(wood => wood.material.length);
-    const loop = p.hanger && backing >= 0 && addHangingLoop(body, backing, components(body[backing].material)[0][0], p);
+    const loopLayer = body.findIndex(wood => wood.material.length && (p.hangerLayerId === undefined || wood.id === p.hangerLayerId));
+    const loop = p.hanger && loopLayer >= 0 && addHangingLoop(body, loopLayer, components(body[loopLayer].material)[0][0], p);
     let depth = 0;
     const woods = body.flatMap((wood, index) => {
         const material = loop ? loop.woods[index].material : wood.material;

@@ -93,7 +93,7 @@ Use **Open** to load a project file exported from Ornament Studio.
   full footprint before adding their own material. An outlined star with a spiral
   takes over the star-shaped area of a solid disk on that sheet.
 - Drag a layer's grip to change its priority. The top row is the foreground.
-  Raise and Lower offer keyboard-accessible alternatives.
+  Focus a grip and use the up or down arrow key to reorder with the keyboard.
 - Drag a shape on the canvas to move it. Each axis snaps independently to the
   center of the nearest visible shape below it. Hold Alt while dragging to
   move freely. Arrow keys move the selected layer by 0.5 mm, or 5 mm with
@@ -176,14 +176,18 @@ assembly. Separate cutouts on a sheet can be glued to the next sheet wherever
 their faces overlap. Narrow-feature warnings estimate geometry with an erosion
 check. Actual strength depends on the stock, glue, and cutting settings.
 
-Open **Hanging loop** to add or remove the loop on the back sheet. New projects
-use a 2 mm hole and a 2 mm loop wall. The hole is cleared through the stack.
-Automatic placement uses the thickness-weighted
-center of the assembly and assumes the same density for each layer. For manual
-placement, use the slider or the loop handle in Design. The **3D preview**
-rotates the model about the hole to show its resting angle, and optional sway
-respects reduced-motion preferences. If automatic placement leaves a tilt,
-the editor reports it.
+Open **Hanging loop** and choose a layer under **Loop material**. **Backmost**
+uses the backmost visible layer with cut material, which is also the default
+for older projects. A named layer keeps its assignment when reordered. The loop
+is omitted while that layer is hidden or empty. Deleting the layer returns
+the selector to **Backmost**.
+
+New projects use a 2 mm hole and a 2 mm loop wall. The hole is cleared through
+any overlapping layers. Automatic placement uses the thickness-weighted center
+of the assembly and assumes the same density for each layer. For manual
+placement, drag the loop handle in Design. The **3D preview** rotates the model
+about the hole to show its resting angle. Optional sway respects reduced-motion
+preferences. If automatic placement leaves a tilt, the editor reports it.
 
 **Design** and **3D preview** show the assembled stack. In **Cut layout**, use
 **Cut material** to pick the sheet to inspect and click **Export SVG** to download

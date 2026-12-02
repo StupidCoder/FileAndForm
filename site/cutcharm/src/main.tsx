@@ -90,6 +90,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [bridgeStart, setBridgeStart] = useState<Point | null>(null);
     const [drawingBridge, setDrawingBridge] = useState(false);
     const [frame, setFrame] = useState(defaultFrame);
+    const [canvasAspect, setCanvasAspect] = useState(1);
     const [camera, setCamera] = useState(defaultCamera);
     const [panMode, setPanMode] = useState(false);
     const [spaceHeld, setSpaceHeld] = useState(false);
@@ -99,6 +100,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [traceSource, setTraceSource] = useState<TraceSource>();
     const undo = useRef<Project[]>([]), redo = useRef<Project[]>([]);
     const svg = useRef<SVGSVGElement>(null);
+    const canvasHost = useRef<HTMLDivElement>(null);
     const drag = useRef<Drag | null>(null);
     const panDrag = useRef<{ pointer: number; start: Point; offset: Point; units: number } | null>(null);
     const fitPending = useRef(true);
@@ -257,6 +259,14 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     }, [baseSpan]);
 
     useEffect(() => {
+        const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
+            if (width > 0 && height > 0) setCanvasAspect(width / height);
+        });
+        observer.observe(canvasHost.current!);
+        return () => observer.disconnect();
+    }, []);
+
+    useEffect(() => {
         const node = svg.current;
         if (!node || view === '3d') return;
         const wheel = (event: WheelEvent) => {
@@ -388,16 +398,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         setBridgeStart(null);
     }
 
-    function stepLayer(direction: number) {
-        if (chosen) {
-            const target = activeWood.layers[activeWood.layers.indexOf(chosen) + direction];
-            if (target) placeLayer(chosen.id, { woodId: activeWood.id, layerId: target.id, after: direction < 0 });
-        } else {
-            const target = p.woods[p.woods.indexOf(activeWood) + direction];
-            if (target) placeLayer(activeWood.id, { woodId: target.id, after: direction < 0 });
-        }
-    }
-
     function setVisibility(id: string, visible: boolean) {
         if (p.woods.some(wood => wood.id === id)) update(changeWood(p, id, { visible }));
         else {
@@ -410,7 +410,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         if (chosen) patchWood({ layers: activeWood.layers.filter(layer => layer !== chosen) });
         else if (p.woods.length > 1) {
             const woods = p.woods.filter(wood => wood !== activeWood);
-            patch({ woods });
+            patch({ woods, hangerLayerId: p.hangerLayerId === activeWood.id ? undefined : p.hangerLayerId });
             setWoodId(woods.at(-1)!.id);
         }
         selectLayer(null);
@@ -635,6 +635,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const span = baseSpan / camera.zoom;
     const left = frame.x + frame.w / 2 + camera.offset.X - span / 2;
     const top = frame.y + frame.h / 2 + camera.offset.Y - span / 2;
+    const gridWidth = span * Math.max(1, canvasAspect);
+    const gridHeight = span * Math.max(1, 1 / canvasAspect);
     const connected = r?.parts.length === 1;
     const pieceCount = r?.parts.length ?? 0;
     const renderedWoods = view === 'cut' ? activeCut ? [activeCut] : [] : r?.woods ?? [];
@@ -706,7 +708,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         <div className="workspace">
             <aside className="left" aria-label={t("Layers and fabrication")}>
                 <LayerStack woods={p.woods} activeWood={activeWood} selected={chosen?.id ?? null} onSelect={id => { selectLayer(id); if (view !== 'cut') selectView('material'); }}
-                    onVisibility={setVisibility} onDrop={placeLayer} onStep={stepLayer} onAddWood={addWood}
+                    onVisibility={setVisibility} onDrop={placeLayer} onAddWood={addWood}
                     onDuplicate={() => chosen && act(() => append({ ...chosen, id: uid(), name: t("{name} copy", { name: chosen.name }).slice(0, 80) }))}
                     onDelete={deleteSelection}/>
                 <details className="project-controls">
@@ -717,11 +719,16 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                             if (e.currentTarget.value === 'auto') patch({ hangerMode: 'auto' });
                             else patch({ hangerMode: 'manual', hangerPosition: loopPosition });
                         }}><option value="auto">{t("Automatic")}</option><option value="manual">{t("Manual")}</option></select></label>
-                        {p.hangerMode === 'manual' && <label className="hanger-position"><span>{t("Position around outline")}</span>
-                            <input type="range" min="0" max="100" step=".1" value={Math.round(loopPosition * 1000) / 10} onChange={e => patch({ hangerPosition: e.currentTarget.valueAsNumber / 100 })}/>
-                        </label>}
+                        <label className="field"><span>{t("Loop material")}</span>
+                            <select value={p.hangerLayerId ?? ''} onChange={e => patch({ hangerLayerId: e.currentTarget.value || undefined })}>
+                                <option value="">{t("Backmost")}</option>
+                                {[...p.woods].reverse().map(wood => <option key={wood.id} value={wood.id}>{wood.name}</option>)}
+                            </select>
+                        </label>
                         <Num label={t("Hole diameter (mm)")} value={p.hole} min={1} max={15} step={.5} onChange={hole => patch({ hole })}/>
                         <Num label={t("Loop wall (mm)")} value={p.rim} min={1} max={10} step={.5} onChange={rim => patch({ rim })}/>
+                        {p.hangerLayerId !== undefined && !pending && !hanging &&
+                            <p className="hint">{t("The selected layer needs visible material for the loop.")}</p>}
                         {hanging && !pending && <p className="hint">{connected ? resting : t("Connect loose pieces to confirm the hanging angle.")}</p>}
                     </>}
                 </details>
@@ -776,14 +783,17 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                             <button aria-label={t("Zoom in")} onClick={() => zoomBy(1.2)}>+</button>
                         </div>}
                 </div>
-                <div className="canvas">
+                <div className="canvas" ref={canvasHost}>
                     {view === '3d' && pieceCount && r ? <Preview result={r} sway={sway} onUnavailable={fallbackToDesign}/> :
                     <svg ref={svg} tabIndex={view !== '3d' ? 0 : undefined} role="img" aria-label={t("Ornament design preview")}
                         className={panning ? 'panning' : panMode || spaceHeld || view === 'cut' ? 'can-pan' : undefined}
                         viewBox={`${left} ${top} ${span} ${span}`} onPointerDown={pointerDown} onPointerMove={pointerMove}
                         onPointerUp={e => finishDrag(e.pointerId, true)} onPointerCancel={e => finishDrag(e.pointerId, false)} onLostPointerCapture={e => finishDrag(e.pointerId, false)}>
-                        <defs><pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse"><circle r=".33" fill="var(--frame-hover)" opacity=".42"/></pattern></defs>
-                        <rect x={left} y={top} width={span} height={span} fill="url(#grid)"/>
+                        <defs><pattern id="grid" x="-5" y="-5" width="10" height="10" patternUnits="userSpaceOnUse">
+                            <path className="canvas-grid-line" d="M5 0v10M0 5h10" vectorEffect="non-scaling-stroke"/>
+                        </pattern></defs>
+                        <rect className="canvas-grid" x={left + (span - gridWidth) / 2} y={top + (span - gridHeight) / 2}
+                            width={gridWidth} height={gridHeight} fill="url(#grid)"/>
                         {renderedWoods.map(wood => <g key={wood.id} data-wood-preview={wood.id}>
                             <path className="material-path" d={pathData(wood.material)} fill={view === 'cut' ? 'none' : wood.color}
                                 stroke={view === 'cut' ? p.cutColor : '#77512e'} strokeWidth={view === 'cut' ? .22 : .12}/>

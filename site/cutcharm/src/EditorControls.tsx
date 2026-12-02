@@ -1,5 +1,5 @@
 import { t } from './i18n';
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import {
     label, layerFillPattern, hasResizableAxes, shapeAspect, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, MIN_ASPECT, MAX_ASPECT,
     MODES, PATTERNS, SCORE_STYLES, MAZE_STYLES, TREE_STYLES, LEAF_STYLES, SNOWFLAKE_TIPS, PACKED_SHAPES, WOOD_LIMIT,
@@ -60,14 +60,30 @@ function SeedControl({ value, onChange, label = 'Random seed', action = 'Randomi
 }
 export type LayerDrop = { woodId: string; layerId?: string; after: boolean };
 
-export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility, onDrop, onStep, onDuplicate, onDelete, onAddWood }: {
+const layerActionIcons = {
+    add: 'M12 5v14M5 12h14',
+    duplicate: 'M8 16H4V4h12v4M8 8h12v12H8z',
+    delete: 'M4 6h16M9 6V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7',
+};
+
+function LayerAction({ icon, label, onClick, disabled }: {
+    icon: keyof typeof layerActionIcons;
+    label: string;
+    onClick: () => void;
+    disabled: boolean;
+}) {
+    return <button type="button" className="layer-action" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={layerActionIcons[icon]}/></svg>
+    </button>;
+}
+
+export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility, onDrop, onDuplicate, onDelete, onAddWood }: {
     woods: WoodLayer[];
     activeWood: WoodLayer;
     selected: string | null;
     onSelect: (id: string) => void;
     onVisibility: (id: string, visible: boolean) => void;
     onDrop: (id: string, target: LayerDrop) => void;
-    onStep: (direction: number) => void;
     onDuplicate: () => void;
     onDelete: () => void;
     onAddWood: () => void;
@@ -77,8 +93,6 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
     const drag = useRef<{ id: string; wood: boolean; drop: typeof drop } | null>(null);
     const scroll = useRef(0);
     useEffect(() => () => cancelAnimationFrame(scroll.current), []);
-    const items = selected ? activeWood.layers : woods;
-    const index = items.findIndex(item => item.id === (selected ?? activeWood.id));
     const start = (e: PointerEvent<HTMLButtonElement>, id: string, wood: boolean) => {
         if (e.button !== 0) return;
         drag.current = { id, wood, drop: null };
@@ -122,16 +136,27 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
         setDrop(null);
         if (apply && current?.drop) onDrop(current.id, current.drop);
     };
-    const grip = (id: string, name: string, wood = false) => <button className="layer-grip" type="button" aria-label={t("Reorder {name}", { name })} title={t("Drag to reorder {name}", { name })}
-        onPointerDown={e => start(e, id, wood)} onPointerMove={move} onPointerUp={() => end(true)}
+    const moveWithKeys = (event: KeyboardEvent<HTMLButtonElement>, id: string, material?: WoodLayer) => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        event.preventDefault();
+        const after = event.key === 'ArrowDown';
+        const items = material?.layers ?? woods;
+        const index = items.findIndex(item => item.id === id);
+        const neighbor = items[index + (after ? -1 : 1)];
+        if (neighbor) onDrop(id, material ? { woodId: material.id, layerId: neighbor.id, after } : { woodId: neighbor.id, after });
+    };
+    const grip = (id: string, name: string, material?: WoodLayer) => <button className="layer-grip" type="button" aria-label={t("Reorder {name}", { name })}
+        title={t("Drag or use arrow keys to reorder {name}", { name })}
+        onPointerDown={e => start(e, id, !material)} onPointerMove={move} onPointerUp={() => end(true)}
+        onKeyDown={e => moveWithKeys(e, id, material)}
         onPointerCancel={() => end(false)} onLostPointerCapture={() => end(false)}>⠿</button>;
     const dropMark = (match: boolean) => match && drop ? drop.after ? ' drop-after' : ' drop-before' : '';
     return <section className="layer-panel">
-        <div className="panel-heading"><h2>{t("Layers")}</h2><button onClick={onAddWood} disabled={woods.length >= WOOD_LIMIT}>{t("Add material")}</button></div>
+        <div className="panel-heading"><h2>{t("Layers")}</h2><LayerAction icon="add" label={t("Add material")} onClick={onAddWood} disabled={woods.length >= WOOD_LIMIT}/></div>
         <ul className="layers wood-stack" ref={list} aria-label={t("Material layers")}>
             {[...woods].reverse().map(wood => <li key={wood.id} data-wood-id={wood.id}>
                 <div data-wood-row="" className={`layer wood-row${activeWood.id === wood.id ? ' current-wood' : ''}${!selected && activeWood.id === wood.id ? ' selected' : ''}${drop?.woodId === wood.id && !drop.layerId ? drop.wood ? dropMark(true) : ' drop-inside' : ''}`}>
-                    {grip(wood.id, wood.name, true)}
+                    {grip(wood.id, wood.name)}
                     <button className="wood-name" aria-pressed={!selected && activeWood.id === wood.id} onClick={() => onSelect(wood.id)}>
                         <span className="wood-swatch" style={{ backgroundColor: wood.color }} aria-hidden="true"/>
                         <strong>{wood.name}</strong><small>{wood.thickness} mm</small>
@@ -142,7 +167,7 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
                 {!!wood.layers.length && <ul className="layers wood-children" aria-label={t("Shapes in {name}", { name: wood.name })}>
                     {[...wood.layers].reverse().map(layer => <li key={layer.id} data-layer-id={layer.id}
                         className={`layer${selected === layer.id ? ' selected' : ''}${dropMark(drop?.layerId === layer.id)}`}>
-                        {grip(layer.id, layer.name)}
+                        {grip(layer.id, layer.name, wood)}
                         <button className="layer-name" aria-pressed={selected === layer.id} onClick={() => onSelect(layer.id)}>
                             <strong>{layer.name}</strong><small>{layer.type === 'shape' ? t(label(layer.design)) : t("Scoring")}</small>
                         </button>
@@ -153,10 +178,8 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
             </li>)}
         </ul>
         <div className="layer-actions">
-            <button onClick={() => onStep(1)} disabled={index < 0 || index === items.length - 1} aria-label={t("Raise layer")} title={t("Raise layer")}>↑</button>
-            <button onClick={() => onStep(-1)} disabled={index <= 0} aria-label={t("Lower layer")} title={t("Lower layer")}>↓</button>
-            <button onClick={onDuplicate} disabled={!selected}>{t("Duplicate")}</button>
-            <button onClick={onDelete} disabled={!selected && woods.length < 2}>{selected ? t("Delete") : t("Delete material layer")}</button>
+            <LayerAction icon="duplicate" label={t("Duplicate")} onClick={onDuplicate} disabled={!selected}/>
+            <LayerAction icon="delete" label={t(selected ? "Delete" : "Delete material layer")} onClick={onDelete} disabled={!selected && woods.length < 2}/>
         </div>
     </section>;
 }

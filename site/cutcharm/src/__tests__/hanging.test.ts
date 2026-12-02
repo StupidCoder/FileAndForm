@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boolean, centerOfGravity, circle, compile, rect } from '../geometry';
+import { boolean, centerOfGravity, circle, compile, pathData, rect, svgExport } from '../geometry';
 import { initial, shapeLayer, parseProject, woodLayer } from '../model';
 import { perimeter } from '../perimeter';
 
@@ -62,6 +62,33 @@ describe('hanging loop', () => {
         expect(heavy.hanging!.center.X).toBeGreaterThan(light.hanging!.center.X + 3);
         const { X, Y } = heavy.hanging!.pivot;
         for (const wood of heavy.woods) expect(boolean(wood.material, [circle(p.hole * .4, X, Y)], 'intersection')).toEqual([]);
+    });
+
+    it('adds the loop to the chosen middle layer and clears overlapping sheets', () => {
+        const back = woodLayer('Back', [{ ...shapeLayer('rectangle'), size: 80, aspect: .6, y: -40 }]);
+        const middle = woodLayer('Middle', [{ ...shapeLayer('circle'), size: 120 }]);
+        const front = woodLayer('Front', [{ ...shapeLayer('circle'), size: 90, y: -24 }]);
+        const p = { ...initial(), woods: [back, middle, front], hangerLayerId: middle.id };
+        const before = compile({ ...p, hanger: false });
+        const result = compile(parseProject(JSON.stringify(p)));
+        expect(result.parts).toHaveLength(1);
+        const { pivot, angle } = result.hanging!;
+        expect(pivot.Y).toBeCloseTo(-61, 2);
+        expect(angle).toBeCloseTo(0, 3);
+
+        const hole = [circle(.4, pivot.X, pivot.Y)];
+        for (const [index, layer] of result.woods.entries()) {
+            const original = before.woods[index];
+            expect(boolean(layer.material, original.material, 'difference').length > 0).toBe(layer.id === middle.id);
+            expect(boolean(layer.material, hole, 'intersection')).toEqual([]);
+            expect(svgExport(p, result, layer.id)).toContain(`d="${pathData(layer.material)}"`);
+        }
+        expect(boolean(before.woods[0].material, hole, 'intersection')).not.toEqual([]);
+        expect(boolean(before.woods[2].material, hole, 'intersection')).not.toEqual([]);
+        expect(compile({ ...p, woods: [front, back, middle] }).hanging!.pivot).toEqual(pivot);
+        expect(compile({ ...p, woods: [back, { ...middle, visible: false }, front] }).hanging).toBeNull();
+        expect(compile({ ...p, woods: [back, { ...middle, layers: [] }, front] }).hanging).toBeNull();
+        expect(() => parseProject(JSON.stringify({ ...p, hangerLayerId: 'missing' }))).toThrow('hanging loop material');
     });
 
     it('accounts for a large loop on a thin frame when balancing', () => {
