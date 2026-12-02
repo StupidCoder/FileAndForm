@@ -140,6 +140,8 @@ language, register its name in `preferences.js`, add the shared strings in
 
 Use one dialog for opening a GLB, STL, or OBJ model and orbiting the live preview.
 For animated GLBs, users can choose an animation and scrub to a pose.
+For OBJ, users can select MTL and texture files with the model or attach them
+in the preview.
 Give each tool its own output controls
 inside the same dialog.
 

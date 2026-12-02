@@ -2,9 +2,10 @@ import * as T from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BitmapPixels } from './bitmap-pixels';
-import type { MeshData, MeshResponse } from './mesh-import-worker';
+import type { MeshResponse } from './mesh-import-worker';
+import { readOBJMaterials } from './obj-materials';
 
-type PreviewModel = Pick<GLTF, 'scene' | 'scenes' | 'animations'> & { cachedBounds?: boolean };
+type PreviewModel = Pick<GLTF, 'scene' | 'scenes' | 'animations'> & { cachedBounds?: boolean; missingFiles?: string[] };
 
 async function readGLB(file: File): Promise<GLTF> {
     if (file.size > 32 * 1024 * 1024) throw Error('Choose a GLB smaller than 32 MB.');
@@ -30,7 +31,7 @@ async function readGLB(file: File): Promise<GLTF> {
     return new GLTFLoader(manager).parseAsync(buffer, '');
 }
 
-export async function readModel(file: File, signal: AbortSignal): Promise<PreviewModel> {
+export async function readModel(file: File, files: File[], signal: AbortSignal): Promise<PreviewModel> {
     const extension = file.name.split('.').pop()?.toLowerCase();
     if (extension === 'glb') return readGLB(file);
     if (extension !== 'obj' && extension !== 'stl') throw Error('Choose a GLB, STL or OBJ model.');
@@ -39,35 +40,49 @@ export async function readModel(file: File, signal: AbortSignal): Promise<Previe
     signal.throwIfAborted();
     const worker = new Worker(new URL('./mesh-import-worker.ts', import.meta.url), { type: 'module' });
     let abort: (() => void) | undefined;
-    const meshes = await new Promise<MeshData[]>((resolve, reject) => {
+    const { meshes, libraries } = await new Promise<Exclude<MeshResponse, { error: string }>>((resolve, reject) => {
         abort = () => reject(signal.reason);
         signal.addEventListener('abort', abort, { once: true });
         worker.onmessage = ({ data }: MessageEvent<MeshResponse>) => {
             if ('error' in data) reject(Error(data.error));
-            else resolve(data.meshes);
+            else resolve(data);
         };
         worker.onerror = worker.onmessageerror = () => reject(Error('This model could not be opened.'));
-        worker.postMessage({ file, format: extension });
+        worker.postMessage({ file, format: extension, withMaterials: files.some(file => /\.mtl$/i.test(file.name)) });
     }).finally(() => {
         worker.terminate();
         if (abort) signal.removeEventListener('abort', abort);
     });
 
+    const obj = extension === 'obj' ? await readOBJMaterials(libraries, files, signal) : undefined;
     const scene = new T.Group();
-    for (const { positions, normals, colors, bounds } of meshes) {
-        const geometry = new T.BufferGeometry();
-        geometry.setAttribute('position', new T.BufferAttribute(positions, 3));
-        if (normals) geometry.setAttribute('normal', new T.BufferAttribute(normals, 3));
-        if (colors) geometry.setAttribute('color', new T.BufferAttribute(colors, 3));
-        geometry.boundingBox = new T.Box3(
-            new T.Vector3(bounds[0], bounds[1], bounds[2]),
-            new T.Vector3(bounds[3], bounds[4], bounds[5]),
-        );
-        scene.add(new T.Mesh(geometry, new T.MeshStandardMaterial({
-            side: T.DoubleSide, flatShading: !normals, vertexColors: !!colors,
-        })));
+    const model: PreviewModel = { scene, scenes: [scene], animations: [], cachedBounds: true };
+    try {
+        for (const { positions, normals, colors, bounds, uv, surfaces } of meshes) {
+            const geometry = new T.BufferGeometry();
+            geometry.setAttribute('position', new T.BufferAttribute(positions, 3));
+            if (normals) geometry.setAttribute('normal', new T.BufferAttribute(normals, 3));
+            if (colors) geometry.setAttribute('color', new T.BufferAttribute(colors, 3));
+            if (uv) geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
+            geometry.boundingBox = new T.Box3(
+                new T.Vector3(bounds[0], bounds[1], bounds[2]),
+                new T.Vector3(bounds[3], bounds[4], bounds[5]),
+            );
+            const fallback = new T.MeshStandardMaterial({
+                side: T.DoubleSide, flatShading: !normals, vertexColors: !!colors,
+            });
+            const materials = surfaces?.map(({ start, count, material, flatShading }, index) => {
+                geometry.addGroup(start, count, index);
+                return obj?.create(material, !!colors, flatShading || !normals, !!uv) ?? fallback;
+            });
+            scene.add(new T.Mesh(geometry, materials?.length ? materials : fallback));
+        }
+        model.missingFiles = await obj?.ready();
+        return model;
+    } catch (error) {
+        disposeModel(model);
+        throw error;
     }
-    return { scene, scenes: [scene], animations: [], cachedBounds: true };
 }
 
 export function disposeModel(model: PreviewModel) {
@@ -95,7 +110,7 @@ export function disposeModel(model: PreviewModel) {
 }
 
 export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (pixels: BitmapPixels) => void,
-    onPending: () => void, onError: (message: string) => void) {
+    onPending: () => void, onError: (message: string) => void, viewDirection?: T.Vector3) {
     let hasMesh = false;
     model.scene.traverseVisible(node => {
         if (node instanceof T.Mesh && node.geometry.getAttribute('position')?.count) {
@@ -122,7 +137,8 @@ export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (
     host.append(canvas);
 
     const scene = new T.Scene(), camera = new T.OrthographicCamera();
-    camera.position.z = 1;
+    if (viewDirection) camera.position.copy(viewDirection);
+    else camera.position.z = 1;
     const key = new T.DirectionalLight(0xffffff, 2.4);
     key.position.set(-1, 2, 1);
     key.target.position.z = -2;
@@ -186,6 +202,7 @@ export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (
 
     return {
         canvas,
+        viewDirection: () => camera.position.clone().sub(controls.target).normalize(),
         pose(index: number, seconds: number) {
             mixer.stopAllAction();
             const clip = model.animations[index];

@@ -156,8 +156,14 @@ as one undoable edit.
 
 Choose **3D model (GLB, STL, OBJ)** in the shape picker. Import a self-contained
 GLB 2.0 file up to 32 MB, or a binary or ASCII STL or a polygonal OBJ up to
-160 MB. STL and OBJ open as static meshes. OBJ uses the mesh and any vertex
-colors in the file. For textured detail, use a GLB with embedded textures.
+160 MB. STL and OBJ open as static meshes.
+
+For a textured OBJ, select the OBJ, its MTL files, and the referenced textures
+together. You can also open the OBJ first and use **Add MTL or textures…** in
+the preview. CutCharm matches the files by name and reports missing or
+unreadable companions. It renders available materials and vertex colors,
+including surface detail in the tone-band and edge traces. The import uses
+the files you select locally.
 
 Drag the model to rotate it, or focus the preview and use the arrow keys.
 For an animated GLB, select an **Animation** and scrub **Pose time** to pick
@@ -253,7 +259,8 @@ The browser suite uses installed Google Chrome. Pass a URL to
 `npm run cutcharm:test:browser -- URL` to test another origin. The suite exercises
 shape composition, linked and independent resizing, drag-and-drop across material
 layers, stack order, combined SVG export and optional layout guides, the assembled 3D preview,
-bitmap tracing, GLB pose scrubbing, STL and OBJ import, model rotation, project recovery, bridges,
+bitmap tracing, GLB pose scrubbing, STL and OBJ import, OBJ materials and textures,
+model rotation, project recovery, bridges,
 resting orientation, and mobile layout.
 Screenshots are saved under `test-results/ornament-*.png`.
 

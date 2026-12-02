@@ -1111,6 +1111,74 @@ try {
   await expect(glb.getByRole('button', { name: /^Add / })).toBeDisabled();
   await glb.getByRole('button', { name: 'Cancel' }).click();
 
+  console.log('Checking OBJ materials, texture attachment, and local file resolution');
+  const texturedOBJ = [
+    'mtllib materials/Fixture colors.mtl',
+    'v -3 -2 0', 'v 0 -2 0', 'v 0 2 0', 'v -3 2 0', 'v 3 -2 .7', 'v 3 2 .7',
+    'vt 0 0', 'vt 1 0', 'vt 1 1', 'vt 0 1',
+    'usemtl Grain', 'f 1/1 2/2 3/3 4/4',
+    'usemtl Paint', 'f 2/1 5/2 6/3 3/4',
+  ].join('\n');
+  const mtl = { name: 'Fixture colors.mtl', mimeType: 'text/plain', buffer: Buffer.from([
+    'newmtl Grain', 'Kd 0.9 0.9 0.9', 'map_Kd https://textures.invalid/Grain%20map.png',
+    'newmtl Paint', 'Kd 0.85 0.18 0.1',
+  ].join('\n')) };
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 32;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, 32, 32);
+    context.fillStyle = '#111';
+    context.fillRect(0, 0, 16, 16);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const texture = { name: 'Grain map.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') };
+  const objFile = { name: 'textured.obj', mimeType: 'model/obj', buffer: Buffer.from(texturedOBJ) };
+  let externalTextureRequests = 0;
+  await page.route('https://textures.invalid/**', route => {
+    externalTextureRequests++;
+    return route.abort();
+  });
+  const addSurfaceFiles = async (control, files) => {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), control.click()]);
+    assert(chooser.isMultiple());
+    await chooser.setFiles(files);
+  };
+  await importAsset(page, '3D model (GLB, STL, OBJ)', objFile.name, objFile.buffer, objFile.mimeType);
+  const modelTone = glb.locator('.bitmap-tone');
+  const modelCanvas = glb.locator('.model-sheet canvas');
+  const attachFiles = glb.getByRole('button', { name: 'Add MTL or textures…', exact: true });
+  const missingFiles = glb.getByText(/^Missing or unreadable files:/);
+  await expect(missingFiles).toHaveText('Missing or unreadable files: Fixture colors.mtl');
+  await expect(addModel).toBeEnabled();
+  const plain = await modelCanvas.screenshot();
+  await addSurfaceFiles(attachFiles, [mtl]);
+  await expect(missingFiles).toHaveText('Missing or unreadable files: Grain map.png');
+  await expect(addModel).toBeEnabled();
+  const painted = await modelCanvas.screenshot();
+  assert(!painted.equals(plain), 'MTL diffuse colors must change the preview');
+  const paintedTone = await modelTone.getAttribute('d');
+  await addSurfaceFiles(attachFiles, [texture]);
+  await expect(addModel).toBeEnabled();
+  await expect(missingFiles).toHaveCount(0);
+  await expect(modelTone).not.toHaveAttribute('d', paintedTone);
+  const textured = await modelCanvas.screenshot();
+  assert(!textured.equals(painted), 'The PNG must change the rendered texture');
+  await glb.getByRole('button', { name: 'Cancel' }).click();
+
+  const objPicker = await openShapePicker(page);
+  await addSurfaceFiles(objPicker.getByRole('button', { name: '3D model (GLB, STL, OBJ)', exact: true }),
+    [texture, mtl, objFile]);
+  await expect(addModel).toBeEnabled();
+  await expect(missingFiles).toHaveCount(0);
+  assert(textured.equals(await modelCanvas.screenshot()), 'Batch and incremental import must render the same materials');
+  await addModel.click();
+  await expect(stack).toHaveText(['textured tone 1', 'textured silhouette']);
+  await expect(exportSvg).toBeEnabled();
+  assert.equal(externalTextureRequests, 0, 'Texture references must resolve through selected local files');
+  await page.unroute('https://textures.invalid/**');
+
   console.log('Checking the two-level Layers list, stacked 3D preview, and combined SVG layout');
   await button('New').click();
   await openControls('Hanging loop');

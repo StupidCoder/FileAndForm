@@ -17,6 +17,7 @@ import { LayerStack, LayerProperties, WoodProperties, Num, type LayerDrop } from
 import { TraceImport, type TraceSource } from './TraceImport';
 import { ShapePicker } from '../../shared/ShapePicker';
 import { shapeIcons } from '../../shared/shape-icons';
+import { isModelFile, isOBJMaterialFile, modelAccept } from '../../shared/model-files';
 import { ProjectToolbar } from './ProjectToolbar';
 import { mountHeader } from '../../shared/header.js';
 import { mountFooter } from '../../shared/footer.js';
@@ -35,7 +36,7 @@ const arrows: Record<string, Point> = {
 const importOptions = {
     svg: { label: "SVG", accept: '.svg,image/svg+xml' },
     bitmap: { label: "Bitmap", accept: 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp' },
-    model: { label: "3D model (GLB, STL, OBJ)", accept: '.glb,.stl,.obj,model/gltf-binary,model/stl,model/obj' },
+    model: { label: "3D model (GLB, STL, OBJ)", accept: modelAccept },
     scoring: { label: "SVG as scoring", accept: '.svg,image/svg+xml' },
 } as const;
 type ImportKind = keyof typeof importOptions;
@@ -442,17 +443,26 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         const input = file.current!;
         importRequest.current = { kind, materialId };
         input.accept = importOptions[kind].accept;
+        input.multiple = kind === 'model';
         input.click();
     }
 
     async function importFile(input: HTMLInputElement) {
-        const source = input.files?.[0];
+        const files = [...input.files ?? []];
+        const [source] = files;
         const request = importRequest.current;
         importRequest.current = null;
         input.value = '';
         if (!source || !request) return;
         const { kind, materialId } = request;
-        if (kind === 'bitmap' || kind === 'model') {
+        if (kind === 'model') {
+            const models = files.filter(isModelFile);
+            if (models.length !== 1) { setMessage('Select one GLB, STL or OBJ model.'); return; }
+            const [file] = models;
+            setTraceSource({ kind, file, materialId, materialFiles: files.filter(isOBJMaterialFile) });
+            return;
+        }
+        if (kind === 'bitmap') {
             setTraceSource({ kind, file: source, materialId });
             return;
         }

@@ -16,7 +16,7 @@ const backgroundNames = {
 };
 const ink = ['#452d20', '#795031', '#a2734b', '#bd956d', '#d0b18b'];
 const ModelPreview = lazy(() => import('../../shared/ModelPreview'));
-export type TraceSource = { kind: 'bitmap' | 'model'; file: File };
+export type TraceSource = { kind: 'bitmap' | 'model'; file: File; materialFiles?: File[] };
 type LoadedImage = { url: string; pixels: BitmapPixels };
 type TraceJob = { image: BitmapPixels; settings: BitmapSettings };
 type TraceResult = { result?: BitmapTrace; error?: string };
@@ -51,7 +51,7 @@ function useTrace(image: BitmapPixels | undefined, settings: BitmapSettings) {
     return { trace: attempt?.result, error: attempt?.error, busy: !!job && attempt?.job !== job };
 }
 
-export function TraceImport({ source: { file, kind }, slots, onClose, onImport }: {
+export function TraceImport({ source: { file, kind, materialFiles }, slots, onClose, onImport }: {
     source: TraceSource;
     slots: number;
     onClose: () => void;
@@ -112,7 +112,8 @@ export function TraceImport({ source: { file, kind }, slots, onClose, onImport }
     return <ImportDialog title={t(model ? "Import 3D model" : "Import bitmap")} fileName={file.name}
         closeLabel={t(model ? "Close model import" : "Close bitmap import")} onClose={onClose}
         source={model ? <Suspense fallback={<figure><figcaption>{t("Model")}</figcaption><div className="bitmap-sheet"/></figure>}>
-                <ModelPreview file={file} t={t} onPixels={onPixels} onPending={onProjectionPending} onError={setReadError}/>
+                <ModelPreview file={file} materialFiles={materialFiles} t={t}
+                    onPixels={onPixels} onPending={onProjectionPending} onError={setReadError}/>
             </Suspense> : <figure><figcaption>{t("Original")}</figcaption><div className="bitmap-sheet">
                 {loaded && <img src={loaded.url} alt={t("Original bitmap")}/>}
             </div></figure>}
