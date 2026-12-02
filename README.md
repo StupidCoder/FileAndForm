@@ -120,6 +120,24 @@ printed pieces fit together.
 
 ## Shared code
 
+### Design and site preferences
+
+Use the landing page’s color and type tokens, header, buttons, and dialog styles
+in each editor. The reusable files live in [site/shared](site/shared). Load
+`preferences.js` before the shared stylesheet and mount the header with
+`mountHeader` from `header.js`.
+
+The header offers light and dark mode, fullscreen on browsers that support it,
+and a language selector. The theme starts with the system preference. The
+language starts with the first supported browser language and falls back to
+English. A user’s choices carry across tools and reloads on the same origin.
+
+English and German are the starting languages. Keep a tool’s translated labels,
+help text, accessibility labels, and messages in its own catalog. To add a
+language, register its name in `preferences.js`, add the header strings in
+`header.js`, and add the tool’s strings in its catalog. The landing page uses
+`landing-messages.js` and keeps English defaults in the HTML.
+
 ### GLB import dialog
 
 Use one dialog for opening a model, orbiting the live preview, choosing an

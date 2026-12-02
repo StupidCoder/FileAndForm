@@ -4,16 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#18362e">
-  <meta name="description" content="Explore File &amp; Form’s planned tools for laser cutting, UV printing, and CNC milling.">
-  <title>File &amp; Form — Tools for digital fabrication</title>
+  <meta name="description" data-i18n-content="pageDescription" content="Explore File &amp; Form’s planned tools for laser cutting, UV printing, and CNC milling.">
+  <title data-i18n="pageTitle">File &amp; Form — Tools for digital fabrication</title>
   <link rel="icon" type="image/png" href="assets/mark.png">
+  <script src="shared/preferences.js"></script>
+  <link rel="stylesheet" href="shared/styles.css">
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="tools.js"></script>
 </head>
 <body>
-  <header class="masthead">
+  <header class="masthead" id="site-header">
     <div class="page-width masthead-inner">
-      <a class="wordmark" href="./">
+      <a class="wordmark" href="/">
         <span class="bench-mark" aria-hidden="true"></span>
         File &amp; Form
       </a>
@@ -23,10 +25,10 @@
 
   <main class="page-width">
     <section class="intro" aria-labelledby="page-title">
-      <h1 id="page-title">Tools for digital<br class="desktop-break"> fabrication.</h1>
+      <h1 id="page-title"><span data-i18n="headingFirst">Tools for digital</span><br class="desktop-break"> <span data-i18n="headingSecond">fabrication.</span></h1>
       <div class="intro-copy">
-        <p>Turn artwork and 3D models into pieces you can cut, print, and carve.</p>
-        <p class="project-status">Explore the four tools in development.</p>
+        <p data-i18n="intro">Turn artwork and 3D models into pieces you can cut, print, and carve.</p>
+        <p class="project-status" data-i18n="projectStatus">Explore the four tools in development.</p>
       </div>
     </section>
 
@@ -34,102 +36,102 @@
       <article class="tool-card" data-tool>
         <div class="tool-art">
           <img src="assets/art/chromacarve.webp" width="1260" height="840" fetchpriority="high"
-            alt="Colored coastal mountains carved into a maple panel, with turquoise water below the ridges.">
+            data-i18n-alt="chromacarveArt" alt="Colored coastal mountains carved into a maple panel, with turquoise water below the ridges.">
         </div>
         <div class="tool-label">
           <div>
             <h2>ChromaCarve</h2>
-            <p>Colored reliefs for UV printing and CNC carving.</p>
+            <p data-i18n="chromacarveSummary">Colored reliefs for UV printing and CNC carving.</p>
           </div>
-          <button type="button" class="details-button" aria-label="About ChromaCarve" hidden>Details</button>
+          <button type="button" class="suite-button details-button" data-i18n="details" data-i18n-label="chromacarveAbout" aria-label="About ChromaCarve" hidden>Details</button>
         </div>
         <template>
-          <p>Give an image or model physical depth. Shape the relief and see how color and surface detail work together before fabrication.</p>
+          <p data-i18n="chromacarveIntro">Give an image or model physical depth. Shape the relief and see how color and surface detail work together before fabrication.</p>
           <ul>
-            <li>Shape the depth and proportions of a relief.</li>
-            <li>Preview color across the raised surface.</li>
-            <li>Prepare work for 3D UV printing or CNC carving.</li>
+            <li data-i18n="chromacarveDepth">Shape the depth and proportions of a relief.</li>
+            <li data-i18n="chromacarveColor">Preview color across the raised surface.</li>
+            <li data-i18n="chromacarveOutput">Prepare work for 3D UV printing or CNC carving.</li>
           </ul>
-          <p class="tool-status">ChromaCarve’s move to File &amp; Form is planned.</p>
+          <p class="tool-status" data-i18n="chromacarveStatus">ChromaCarve’s move to File &amp; Form is planned.</p>
         </template>
       </article>
 
       <article class="tool-card" data-tool>
         <div class="tool-art">
           <img src="assets/art/cutcharm.webp" width="1260" height="840"
-            alt="A round birch plywood ornament with a hanging loop and open botanical scrollwork.">
+            data-i18n-alt="cutcharmArt" alt="A round birch plywood ornament with a hanging loop and open botanical scrollwork.">
         </div>
         <div class="tool-label">
           <div>
             <h2>CutCharm</h2>
-            <p>Laser-cut ornaments with openwork and scoring.</p>
+            <p data-i18n="cutcharmSummary">Laser-cut ornaments with openwork and scoring.</p>
           </div>
-          <button type="button" class="details-button" aria-label="About CutCharm" hidden>Details</button>
+          <button type="button" class="suite-button details-button" data-i18n="details" data-i18n-label="cutcharmAbout" aria-label="About CutCharm" hidden>Details</button>
         </div>
         <template>
-          <p>Build an ornament from shapes, traced artwork, or a posed model. Combine openwork, scores, and stacked sheets of wood in one design.</p>
+          <p data-i18n="cutcharmIntro">Build an ornament from shapes, traced artwork, or a posed model. Combine openwork, scores, and stacked sheets of wood in one design.</p>
           <ul>
-            <li>Fill outlines with patterns and connect loose parts with bridges.</li>
-            <li>Place a hanging loop and preview how the ornament will hang.</li>
-            <li>Export cut and score paths for each wood layer.</li>
+            <li data-i18n="cutcharmPatterns">Fill outlines with patterns and connect loose parts with bridges.</li>
+            <li data-i18n="cutcharmLoop">Place a hanging loop and preview how the ornament will hang.</li>
+            <li data-i18n="cutcharmOutput">Export cut and score paths for each wood layer.</li>
           </ul>
-          <p class="tool-status">CutCharm will bring Playground’s Ornament Studio to File &amp; Form.</p>
+          <p class="tool-status" data-i18n="cutcharmStatus">CutCharm will bring Playground’s Ornament Studio to File &amp; Form.</p>
         </template>
       </article>
 
       <article class="tool-card" data-tool>
         <div class="tool-art">
           <img src="assets/art/slicestack.webp" width="1260" height="840" loading="lazy"
-            alt="A plywood rabbit assembled from horizontal slices, with loose cross-sections beside it.">
+            data-i18n-alt="slicestackArt" alt="A plywood rabbit assembled from horizontal slices, with loose cross-sections beside it.">
         </div>
         <div class="tool-label">
           <div>
             <h2>SliceStack</h2>
-            <p>Cut flat profiles and stack them into a 3D model.</p>
+            <p data-i18n="slicestackSummary">Cut flat profiles and stack them into a 3D model.</p>
           </div>
-          <button type="button" class="details-button" aria-label="About SliceStack" hidden>Details</button>
+          <button type="button" class="suite-button details-button" data-i18n="details" data-i18n-label="slicestackAbout" aria-label="About SliceStack" hidden>Details</button>
         </div>
         <template>
-          <p>Turn a 3D model into flat pieces you can cut from sheet stock and assemble in order.</p>
+          <p data-i18n="slicestackIntro">Turn a 3D model into flat pieces you can cut from sheet stock and assemble in order.</p>
           <ul>
-            <li>Choose the orientation and pose of a model.</li>
-            <li>Set the slice thickness to suit your stock.</li>
-            <li>Cut the profiles and stack them to recreate the form.</li>
+            <li data-i18n="slicestackPose">Choose the orientation and pose of a model.</li>
+            <li data-i18n="slicestackThickness">Set the slice thickness to suit your stock.</li>
+            <li data-i18n="slicestackOutput">Cut the profiles and stack them to recreate the form.</li>
           </ul>
-          <p class="tool-status">SliceStack will bring ChromaCarve’s slicing editor to File &amp; Form.</p>
+          <p class="tool-status" data-i18n="slicestackStatus">SliceStack will bring ChromaCarve’s slicing editor to File &amp; Form.</p>
         </template>
       </article>
 
       <article class="tool-card" data-tool>
         <div class="tool-art">
           <img src="assets/art/inlayfit.webp" width="1260" height="840" loading="lazy"
-            alt="A dark walnut cat and crescent inlaid flush into a pale maple board.">
+            data-i18n-alt="inlayfitArt" alt="A dark walnut cat and crescent inlaid flush into a pale maple board.">
         </div>
         <div class="tool-label">
           <div>
             <h2>InlayFit</h2>
-            <p>Fitted inlays in wood, veneer, or acrylic.</p>
+            <p data-i18n="inlayfitSummary">Fitted inlays in wood, veneer, or acrylic.</p>
           </div>
-          <button type="button" class="details-button" aria-label="About InlayFit" hidden>Details</button>
+          <button type="button" class="suite-button details-button" data-i18n="details" data-i18n-label="inlayfitAbout" aria-label="About InlayFit" hidden>Details</button>
         </div>
         <template>
-          <p>Turn artwork into fitted inserts and matching openings or pockets. Use a photo of your stock to place each piece over the grain you want.</p>
+          <p data-i18n="inlayfitIntro">Turn artwork into fitted inserts and matching openings or pockets. Use a photo of your stock to place each piece over the grain you want.</p>
           <ul>
-            <li>Assign materials and preview the finished picture.</li>
-            <li>Cut a numbered fit test to choose the right clearance.</li>
-            <li>Export the matching geometry for cutting or milling.</li>
+            <li data-i18n="inlayfitMaterials">Assign materials and preview the finished picture.</li>
+            <li data-i18n="inlayfitClearance">Cut a numbered fit test to choose the right clearance.</li>
+            <li data-i18n="inlayfitOutput">Export the matching geometry for cutting or milling.</li>
           </ul>
-          <p class="tool-status">InlayFit is a planned File &amp; Form tool.</p>
+          <p class="tool-status" data-i18n="inlayfitStatus">InlayFit is a planned File &amp; Form tool.</p>
         </template>
       </article>
     </div>
   </main>
 
-  <dialog class="tool-dialog" aria-labelledby="tool-title">
+  <dialog class="suite-dialog tool-dialog" aria-labelledby="tool-title">
     <div class="dialog-heading">
       <h2 id="tool-title"></h2>
       <form method="dialog">
-        <button type="submit" class="close-button" autofocus>Close</button>
+        <button type="submit" class="suite-button" data-i18n="close" autofocus>Close</button>
       </form>
     </div>
     <div class="tool-description"></div>
