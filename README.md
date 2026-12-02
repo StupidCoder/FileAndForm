@@ -182,7 +182,7 @@ bitmap output controls.
 ## CutCharm migration
 
 Open an existing Ornament Studio project file with **Open** in CutCharm. The
-old Playground URL offers a download if that browser has an automatic save.
+old Playground URL redirects to CutCharm.
 The [CutCharm license](site/cutcharm/LICENSE.md) covers the editor and the
 shared components distributed with it. Its production page links to the
 corresponding source archive.

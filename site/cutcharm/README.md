@@ -7,9 +7,7 @@ Use the gear in the upper right for English or German and light or dark mode.
 Those preferences are shared with the landing page. Use the adjacent fullscreen
 button where supported by your browser.
 
-Use **Open** to load an Ornament Studio project file. To recover an autosaved
-project, visit the old Playground URL in the browser you used to design it and
-download the save there.
+Use **Open** to load a project file exported from Ornament Studio.
 
 ## Draw and arrange
 
