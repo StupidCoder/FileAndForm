@@ -16,7 +16,7 @@ Use **Open** to load a project file exported from Ornament Studio.
   name, stock thickness, and color. The top material row is the front of the assembly.
 - Open **Add shape** above the canvas, or use **Add shape…** from a material
   row’s **⋯** menu. The picker names the destination material and groups built-in
-  shapes and text under **Create**. SVG, bitmap, GLB, and SVG scoring are under
+  shapes and text under **Create**. SVG, bitmap, 3D models, and SVG scoring are under
   **Import**. Click a shape or its row to edit its properties.
 - Open **⋯** on the selected row to duplicate or delete a shape layer, or to
   delete a material layer. Right-clicking a row opens the same actions.
@@ -152,19 +152,23 @@ up to 720 pixels on the longest side. Limits are 12 MB and
 The silhouette and scoring layers share the same frame and are added together
 as one undoable edit.
 
-## GLB import
+## 3D model import
 
-Choose **3D model (GLB)** in the shape picker to open a self-contained GLB 2.0
-model under 32 MB. Drag the
-model to rotate it, or focus the preview and use the arrow keys. Select an
-**Animation** and scrub **Pose time** to pick a frame, or use **Rest pose**.
-The vector preview updates as you change the pose or viewing angle.
+Choose **3D model (GLB, STL, OBJ)** in the shape picker. Import a self-contained
+GLB 2.0 file up to 32 MB, or a binary or ASCII STL or a polygonal OBJ up to
+160 MB. STL and OBJ open as static meshes. OBJ uses the mesh and any vertex
+colors in the file. For textured detail, use a GLB with embedded textures.
+
+Drag the model to rotate it, or focus the preview and use the arrow keys.
+For an animated GLB, select an **Animation** and scrub **Pose time** to pick
+a frame, or use **Rest pose**. The vector preview updates as you change the
+pose or viewing angle.
 
 Potrace traces a transparent orthographic render of the selected pose.
 Use the same silhouette, tone band, and edge controls as in bitmap import.
 **Add layers** inserts editable cut and scoring geometry into the project.
-The model stays local and the project stores the traced paths. GLB import
-requires WebGL and supports uncompressed meshes with embedded textures.
+The model stays local and the project stores the traced paths. Model import
+requires WebGL. GLB import supports uncompressed meshes.
 
 ## Fabrication
 
@@ -249,7 +253,7 @@ The browser suite uses installed Google Chrome. Pass a URL to
 `npm run cutcharm:test:browser -- URL` to test another origin. The suite exercises
 shape composition, linked and independent resizing, drag-and-drop across material
 layers, stack order, combined SVG export and optional layout guides, the assembled 3D preview,
-bitmap tracing, GLB pose scrubbing and rotation, project recovery, bridges,
+bitmap tracing, GLB pose scrubbing, STL and OBJ import, model rotation, project recovery, bridges,
 resting orientation, and mobile layout.
 Screenshots are saved under `test-results/ornament-*.png`.
 

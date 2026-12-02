@@ -15,8 +15,8 @@ const backgroundNames = {
     alpha: 'Transparency', border: 'Border colors', dark: 'Dark subject', light: 'Light subject',
 };
 const ink = ['#452d20', '#795031', '#a2734b', '#bd956d', '#d0b18b'];
-const GLBPreview = lazy(() => import('../../shared/GLBPreview'));
-export type TraceSource = { kind: 'bitmap' | 'glb'; file: File };
+const ModelPreview = lazy(() => import('../../shared/ModelPreview'));
+export type TraceSource = { kind: 'bitmap' | 'model'; file: File };
 type LoadedImage = { url: string; pixels: BitmapPixels };
 type TraceJob = { image: BitmapPixels; settings: BitmapSettings };
 type TraceResult = { result?: BitmapTrace; error?: string };
@@ -57,7 +57,7 @@ export function TraceImport({ source: { file, kind }, slots, onClose, onImport }
     onClose: () => void;
     onImport: (layers: Layer[]) => void;
 }) {
-    const model = kind === 'glb';
+    const model = kind === 'model';
     const [loaded, setLoaded] = useState<LoadedImage>();
     const [projection, setProjection] = useState<BitmapPixels>();
     const [projectionPending, setProjectionPending] = useState(false);
@@ -95,7 +95,7 @@ export function TraceImport({ source: { file, kind }, slots, onClose, onImport }
     const edges = settings.details === 'edges' ? trace?.edges ?? [] : [];
     const count = Number(includeSilhouette) + tones.length + Number(edges.length > 0);
     const busy = projectionPending || tracing;
-    const traceError = model && error?.startsWith('No subject found.') ? 'No silhouette at this angle. Rotate the model or choose another pose.' : error;
+    const traceError = model && error?.startsWith('No subject found.') ? 'No silhouette at this angle. Rotate the model and try again.' : error;
     const problem = readError || (!busy && traceError) || '';
     const frame = trace?.frame;
     const name = file.name.replace(/\.[^.]+$/, '').slice(0, 62) || t(model ? "Model" : "Bitmap");
@@ -109,10 +109,10 @@ export function TraceImport({ source: { file, kind }, slots, onClose, onImport }
         onImport(layers);
     }
 
-    return <ImportDialog title={t(model ? "Import GLB" : "Import bitmap")} fileName={file.name}
-        closeLabel={t(model ? "Close GLB import" : "Close bitmap import")} onClose={onClose}
+    return <ImportDialog title={t(model ? "Import 3D model" : "Import bitmap")} fileName={file.name}
+        closeLabel={t(model ? "Close model import" : "Close bitmap import")} onClose={onClose}
         source={model ? <Suspense fallback={<figure><figcaption>{t("Model")}</figcaption><div className="bitmap-sheet"/></figure>}>
-                <GLBPreview file={file} t={t} onPixels={onPixels} onPending={onProjectionPending} onError={setReadError}/>
+                <ModelPreview file={file} t={t} onPixels={onPixels} onPending={onProjectionPending} onError={setReadError}/>
             </Suspense> : <figure><figcaption>{t("Original")}</figcaption><div className="bitmap-sheet">
                 {loaded && <img src={loaded.url} alt={t("Original bitmap")}/>}
             </div></figure>}

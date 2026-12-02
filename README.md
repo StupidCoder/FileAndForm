@@ -56,7 +56,7 @@ across the images.
 
 ### Artwork, materials, and fabrication
 
-Start with artwork, a traced bitmap, or a view of a posed GLB model. Edit the
+Start with artwork, a traced bitmap, or a view of a GLB, STL, or OBJ model. Edit the
 regions and assign each one a stock material. A walnut cat set into maple is
 one example. The preview should show the seam between the insert and the
 background, and let the user rotate the walnut grain to follow the cat’s body.
@@ -136,10 +136,11 @@ language, register its name in `preferences.js`, add the shared strings in
 `header.js` and `footer.js`, and add the tool’s strings in its catalog. The landing page uses
 `landing-messages.js` and keeps English defaults in the HTML.
 
-### GLB import dialog
+### 3D model import dialog
 
-Use one dialog for opening a model, orbiting the live preview, choosing an
-animation, and scrubbing to a pose. Give each tool its own output controls
+Use one dialog for opening a GLB, STL, or OBJ model and orbiting the live preview.
+For animated GLBs, users can choose an animation and scrub to a pose.
+Give each tool its own output controls
 inside the same dialog.
 
 | Tool | What it gets from the import |
@@ -150,7 +151,7 @@ inside the same dialog.
 | **InlayFit** | Editable regions for fitted pieces, traced from the rendered pose. |
 
 CutCharm uses [the shared import dialog](site/shared/ImportDialog.tsx) and
-[GLB pose preview](site/shared/GLBPreview.tsx). Vectorization controls are in
+[3D model preview](site/shared/ModelPreview.tsx). Vectorization controls are in
 [CutCharm’s import panel](site/cutcharm/src/TraceImport.tsx).
 
 ### Bitmap import dialog

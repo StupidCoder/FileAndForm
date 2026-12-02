@@ -10,7 +10,7 @@
 - Helvetiker font data is imported from Three.js's bundled examples, copyright
   Magenta Ltd. 2004. See FONT-LICENSE.txt. The data includes the license notice.
 - The single-line drafting alphabet in `single-line-text.ts` is original project code.
-- The bitmap and GLB trace worker uses `esm-potrace-wasm` 0.5.1 under GPL-2.0.
+- The bitmap and model trace worker uses `esm-potrace-wasm` 0.5.1 under GPL-2.0.
   Potrace is by Peter Selinger. The browser build is maintained by Thomas
   Steiner. Its source is provided in the File & Form repository at
   site/cutcharm/upstream/esm-potrace-wasm-0.5.1-source.tar.gz.

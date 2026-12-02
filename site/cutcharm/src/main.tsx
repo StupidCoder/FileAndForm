@@ -35,7 +35,7 @@ const arrows: Record<string, Point> = {
 const importOptions = {
     svg: { label: "SVG", accept: '.svg,image/svg+xml' },
     bitmap: { label: "Bitmap", accept: 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp' },
-    glb: { label: "3D model (GLB)", accept: '.glb,model/gltf-binary' },
+    model: { label: "3D model (GLB, STL, OBJ)", accept: '.glb,.stl,.obj,model/gltf-binary,model/stl,model/obj' },
     scoring: { label: "SVG as scoring", accept: '.svg,image/svg+xml' },
 } as const;
 type ImportKind = keyof typeof importOptions;
@@ -452,7 +452,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         input.value = '';
         if (!source || !request) return;
         const { kind, materialId } = request;
-        if (kind === 'bitmap' || kind === 'glb') {
+        if (kind === 'bitmap' || kind === 'model') {
             setTraceSource({ kind, file: source, materialId });
             return;
         }

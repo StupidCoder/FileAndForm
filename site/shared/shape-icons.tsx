@@ -18,6 +18,6 @@ export const shapeIcons = {
     text: <path d="M4 7V4h16v3M12 4v16m-4 0h8"/>,
     svg: <path d="M5 3h10l4 4v14H5zM14 3v5h5m-9 4-2 2 2 2m4-4 2 2-2 2"/>,
     bitmap: <><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m3 17 5-4 4 3 4-5 5 5"/></>,
-    glb: <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3zm0 9 8-4.5M12 12 4 7.5m8 4.5v9"/>,
+    model: <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3zm0 9 8-4.5M12 12 4 7.5m8 4.5v9"/>,
     scoring: <path d="M5 3h10l4 4v14H5zM14 3v5h5m-8 3-3 3m7-3-7 7m7-3-3 3"/>,
 };

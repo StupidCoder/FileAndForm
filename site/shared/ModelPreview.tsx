@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { AnimationClip } from 'three';
 import type { BitmapPixels } from './bitmap-pixels';
 import { useLanguage } from './locale';
-import { disposeGLB, projectGLB, readGLB } from './glb';
+import { disposeModel, projectModel, readModel } from './model-preview';
 
-export default function GLBPreview({ file, onPixels, onPending, onError, t }: {
+export default function ModelPreview({ file, onPixels, onPending, onError, t }: {
     file: File;
     t: (key: string, values?: Record<string, string | number>) => string;
     onPixels: (pixels: BitmapPixels) => void;
@@ -13,28 +13,30 @@ export default function GLBPreview({ file, onPixels, onPending, onError, t }: {
 }) {
     const language = useLanguage();
     const host = useRef<HTMLDivElement>(null);
-    const projection = useRef<ReturnType<typeof projectGLB>>(undefined);
+    const projection = useRef<ReturnType<typeof projectModel>>(undefined);
     const [clips, setClips] = useState<AnimationClip[]>([]);
     const [pose, setPose] = useState({ index: -1, seconds: 0 });
     const clip = clips[pose.index];
 
     useEffect(() => {
-        let canceled = false;
+        const controller = new AbortController();
         let dispose: (() => void) | undefined;
-        void readGLB(file).then(model => {
-            if (canceled) { disposeGLB(model); return; }
+        void readModel(file, controller.signal).then(model => {
+            if (controller.signal.aborted) { disposeModel(model); return; }
             dispose = () => {
                 projection.current?.dispose();
                 projection.current = undefined;
-                disposeGLB(model);
+                disposeModel(model);
             };
-            projection.current = projectGLB(model, host.current!, onPixels, onPending, onError);
+            projection.current = projectModel(model, host.current!, onPixels, onPending, onError);
             setClips(model.animations);
             projection.current.pose(-1, 0);
         }).catch(error => {
-            if (!canceled) onError(error instanceof Error ? error.message : 'This GLB could not be opened.');
+            dispose?.();
+            dispose = undefined;
+            if (!controller.signal.aborted) onError(error instanceof Error ? error.message : 'This model could not be opened.');
         });
-        return () => { canceled = true; dispose?.(); };
+        return () => { controller.abort(); dispose?.(); };
     }, [file, onPixels, onPending, onError]);
 
     useEffect(() => {

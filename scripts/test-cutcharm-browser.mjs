@@ -977,8 +977,8 @@ try {
   await expect(noWebGL.getByText('3D needs WebGL. You can continue editing in Design.')).toBeVisible();
   await expect(noWebGL.getByRole('button', { name: 'Design', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const modelFixture = animatedGLB();
-  await importAsset(noWebGL, '3D model (GLB)', 'fixture.glb', modelFixture, 'model/gltf-binary');
-  await expect(noWebGL.getByRole('dialog', { name: 'Import GLB' }).getByRole('status')).toHaveText('GLB import needs WebGL. You can still import a bitmap.');
+  await importAsset(noWebGL, '3D model (GLB, STL, OBJ)', 'fixture.glb', modelFixture, 'model/gltf-binary');
+  await expect(noWebGL.getByRole('dialog', { name: 'Import 3D model' }).getByRole('status')).toHaveText('Model import needs WebGL. You can still import a bitmap.');
   await noWebGL.close();
 
   console.log('Checking bitmap import, edge preview, editable tones, undo and SVG export');
@@ -1037,8 +1037,8 @@ try {
   console.log('Checking animated GLB import, pose scrubbing, orbit, and editable layers');
   await button('New').click();
   await field('Add hanging loop').uncheck();
-  await importAsset(page, '3D model (GLB)', 'fixture.glb', modelFixture, 'model/gltf-binary');
-  const glb = page.getByRole('dialog', { name: 'Import GLB' });
+  await importAsset(page, '3D model (GLB, STL, OBJ)', 'fixture.glb', modelFixture, 'model/gltf-binary');
+  const glb = page.getByRole('dialog', { name: 'Import 3D model' });
   const animation = glb.getByRole('combobox', { name: 'Animation' });
   const modelPath = glb.locator('.bitmap-silhouette');
   const addModel = glb.getByRole('button', { name: 'Add 2 layers' });
@@ -1065,8 +1065,50 @@ try {
   await button('Undo').click();
   await expect(stack).toHaveCount(0);
 
-  await importAsset(page, '3D model (GLB)', 'invalid.glb', 'invalid', 'model/gltf-binary');
+  await importAsset(page, '3D model (GLB, STL, OBJ)', 'invalid.glb', 'invalid', 'model/gltf-binary');
   await expect(glb.getByRole('status')).toHaveText('Choose a valid GLB 2.0 model.');
+  await glb.getByRole('button', { name: 'Cancel' }).click();
+
+  console.log('Checking binary and ASCII STL and OBJ import');
+  const vertices = [[-2, -1, 0], [1, -1, 0], [0, 2, 1]];
+  const binarySTL = Buffer.alloc(84 + 50);
+  binarySTL.writeUInt32LE(1, 80);
+  vertices.flat().forEach((value, i) => binarySTL.writeFloatLE(value, 96 + 4 * i));
+  const asciiSTL = [
+    'solid sample', 'facet normal 0 0 1', 'outer loop',
+    ...vertices.map(vertex => 'vertex ' + vertex.join(' ')),
+    'endloop', 'endfacet', 'endsolid sample',
+  ].join('\n');
+  const obj = [
+    'mtllib ignored.mtl', 'o sample',
+    ...vertices.map(vertex => 'v ' + vertex.join(' ')),
+    'usemtl Example', 'f -3 -2 -1',
+  ].join('\r\n');
+  const meshInputs = [
+    ['binary.STL', binarySTL, 'model/stl'],
+    ['ascii.stl', asciiSTL, 'model/stl'],
+    ['sample.obj', obj, 'model/obj'],
+  ];
+  for (const [fileName, source, mimeType] of meshInputs) {
+    await importAsset(page, '3D model (GLB, STL, OBJ)', fileName, source, mimeType);
+    await expect(glb.getByRole('combobox', { name: 'Animation' })).toHaveCount(0);
+    await glb.getByRole('combobox', { name: 'Details' }).selectOption('none');
+    const addSilhouette = glb.getByRole('button', { name: 'Add layer', exact: true });
+    await expect(addSilhouette).toBeEnabled();
+    const before = await modelPath.getAttribute('d');
+    await glb.getByLabel('Model preview. Use the arrow keys to rotate.', { exact: true }).press('ArrowRight');
+    await expect(modelPath).not.toHaveAttribute('d', before);
+    await addSilhouette.click();
+    await expect(stack).toHaveText([fileName.split('.')[0] + ' silhouette']);
+    await expect(exportSvg).toBeEnabled();
+    await button('Undo').click();
+    await expect(stack).toHaveCount(0);
+  }
+  const corruptSTL = Buffer.from(binarySTL);
+  corruptSTL.writeUInt32LE(0xffffffff, 80);
+  await importAsset(page, '3D model (GLB, STL, OBJ)', 'invalid.stl', corruptSTL, 'model/stl');
+  await expect(glb.getByRole('status')).toHaveText('Choose a valid STL mesh.');
+  await expect(glb.getByRole('button', { name: /^Add / })).toBeDisabled();
   await glb.getByRole('button', { name: 'Cancel' }).click();
 
   console.log('Checking the two-level Layers list, stacked 3D preview, and combined SVG layout');
@@ -1273,8 +1315,8 @@ try {
   await expect(mobileBitmap.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
   assert(await mobileBitmap.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
   await mobileBitmap.getByRole('button', { name: 'Cancel' }).tap();
-  await importAsset(mobile, '3D model (GLB)', 'fixture.glb', modelFixture, 'model/gltf-binary');
-  const mobileGLB = mobile.getByRole('dialog', { name: 'Import GLB' });
+  await importAsset(mobile, '3D model (GLB, STL, OBJ)', 'fixture.glb', modelFixture, 'model/gltf-binary');
+  const mobileGLB = mobile.getByRole('dialog', { name: 'Import 3D model' });
   await mobileGLB.getByRole('combobox', { name: 'Animation' }).selectOption({ label: 'Turn' });
   await expect(mobileGLB.getByRole('slider', { name: 'Pose time' })).toBeVisible();
   await expect(mobileGLB.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
@@ -1319,7 +1361,7 @@ try {
   await mobile.getByRole('button', { name: 'Form hinzufügen', exact: true }).tap();
   const germanPicker = mobile.getByRole('dialog', { name: 'Form hinzufügen' });
   await expect(germanPicker.getByRole('button', { name: 'Kreis', exact: true })).toBeVisible();
-  await expect(germanPicker.getByRole('button', { name: '3D-Modell (GLB)' })).toBeVisible();
+  await expect(germanPicker.getByRole('button', { name: '3D-Modell (GLB, STL, OBJ)' })).toBeVisible();
   await germanPicker.getByRole('button', { name: 'Formauswahl schließen' }).tap();
   await mobile.getByRole('button', { name: '3D-Vorschau' }).tap();
   await expect(mobile.locator('.three-preview canvas')).toBeVisible();
@@ -1391,7 +1433,7 @@ try {
   await exitPage.close();
 
   assert.deepEqual(errors, []);
-  console.log('PASS: shape editor, leaf and Christmas tree styles, uniform and independent scaling, scoring, bitmap, SVG and GLB import, project files, bridge editing, 2D navigation, 3D and mobile.');
+  console.log('PASS: shape editor, leaf and Christmas tree styles, uniform and independent scaling, scoring, bitmap, SVG and 3D model import, project files, bridge editing, 2D navigation, 3D and mobile.');
 } finally {
   await browser.close();
 }

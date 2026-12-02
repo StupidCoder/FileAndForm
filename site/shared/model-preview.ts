@@ -2,8 +2,11 @@ import * as T from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BitmapPixels } from './bitmap-pixels';
+import type { MeshData, MeshResponse } from './mesh-import-worker';
 
-export async function readGLB(file: File): Promise<GLTF> {
+type PreviewModel = Pick<GLTF, 'scene' | 'scenes' | 'animations'> & { cachedBounds?: boolean };
+
+async function readGLB(file: File): Promise<GLTF> {
     if (file.size > 32 * 1024 * 1024) throw Error('Choose a GLB smaller than 32 MB.');
     const buffer = await file.arrayBuffer();
     const header = new DataView(buffer);
@@ -27,7 +30,47 @@ export async function readGLB(file: File): Promise<GLTF> {
     return new GLTFLoader(manager).parseAsync(buffer, '');
 }
 
-export function disposeGLB(model: GLTF) {
+export async function readModel(file: File, signal: AbortSignal): Promise<PreviewModel> {
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    if (extension === 'glb') return readGLB(file);
+    if (extension !== 'obj' && extension !== 'stl') throw Error('Choose a GLB, STL or OBJ model.');
+    if (file.size > 160 * 1024 * 1024) throw Error('Choose an STL or OBJ smaller than 160 MB.');
+
+    signal.throwIfAborted();
+    const worker = new Worker(new URL('./mesh-import-worker.ts', import.meta.url), { type: 'module' });
+    let abort: (() => void) | undefined;
+    const meshes = await new Promise<MeshData[]>((resolve, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, { once: true });
+        worker.onmessage = ({ data }: MessageEvent<MeshResponse>) => {
+            if ('error' in data) reject(Error(data.error));
+            else resolve(data.meshes);
+        };
+        worker.onerror = worker.onmessageerror = () => reject(Error('This model could not be opened.'));
+        worker.postMessage({ file, format: extension });
+    }).finally(() => {
+        worker.terminate();
+        if (abort) signal.removeEventListener('abort', abort);
+    });
+
+    const scene = new T.Group();
+    for (const { positions, normals, colors, bounds } of meshes) {
+        const geometry = new T.BufferGeometry();
+        geometry.setAttribute('position', new T.BufferAttribute(positions, 3));
+        if (normals) geometry.setAttribute('normal', new T.BufferAttribute(normals, 3));
+        if (colors) geometry.setAttribute('color', new T.BufferAttribute(colors, 3));
+        geometry.boundingBox = new T.Box3(
+            new T.Vector3(bounds[0], bounds[1], bounds[2]),
+            new T.Vector3(bounds[3], bounds[4], bounds[5]),
+        );
+        scene.add(new T.Mesh(geometry, new T.MeshStandardMaterial({
+            side: T.DoubleSide, flatShading: !normals, vertexColors: !!colors,
+        })));
+    }
+    return { scene, scenes: [scene], animations: [], cachedBounds: true };
+}
+
+export function disposeModel(model: PreviewModel) {
     const geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>();
     const skeletons = new Set<T.Skeleton>(), textures = new Set<T.Texture>(), images = new Set<ImageBitmap>();
     for (const scene of model.scenes) scene.traverse(node => {
@@ -51,7 +94,7 @@ export function disposeGLB(model: GLTF) {
     images.forEach(image => image.close());
 }
 
-export function projectGLB(model: GLTF, host: HTMLElement, onPixels: (pixels: BitmapPixels) => void,
+export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (pixels: BitmapPixels) => void,
     onPending: () => void, onError: (message: string) => void) {
     let hasMesh = false;
     model.scene.traverseVisible(node => {
@@ -61,7 +104,7 @@ export function projectGLB(model: GLTF, host: HTMLElement, onPixels: (pixels: Bi
             node.frustumCulled = false;
         }
     });
-    if (!hasMesh) throw Error('This GLB has no visible mesh to trace.');
+    if (!hasMesh) throw Error('This model has no visible mesh to trace.');
 
     const size = 512;
     const raster = document.createElement('canvas');
@@ -70,7 +113,7 @@ export function projectGLB(model: GLTF, host: HTMLElement, onPixels: (pixels: Bi
     if (!context) throw Error('This browser could not capture the model.');
     let renderer: T.WebGLRenderer;
     try { renderer = new T.WebGLRenderer({ alpha: true, antialias: true }); }
-    catch { throw Error('GLB import needs WebGL. You can still import a bitmap.'); }
+    catch { throw Error('Model import needs WebGL. You can still import a bitmap.'); }
     renderer.setSize(size, size, false);
     renderer.setClearColor(0x000000, 0);
     renderer.toneMapping = T.NeutralToneMapping;
@@ -135,7 +178,7 @@ export function projectGLB(model: GLTF, host: HTMLElement, onPixels: (pixels: Bi
     const lost = () => {
         contextLost = true;
         clearTimeout(capture);
-        onError('The model preview lost WebGL. Reopen the GLB to try again.');
+        onError('The model preview lost WebGL. Reopen the file to try again.');
     };
     controls.addEventListener('change', update);
     canvas.addEventListener('keydown', keys);
@@ -153,7 +196,8 @@ export function projectGLB(model: GLTF, host: HTMLElement, onPixels: (pixels: Bi
                 mixer.setTime(seconds);
             }
             model.scene.updateMatrixWorld(true);
-            const box = new T.Box3().setFromObject(model.scene, true);
+            // Static imports have exact per-mesh bounds calculated by the worker.
+            const box = new T.Box3().setFromObject(model.scene, !model.cachedBounds);
             const bounds = box.getBoundingSphere(new T.Sphere());
             if (!Number.isFinite(bounds.radius) || bounds.radius <= 0) throw Error('This pose has no measurable mesh.');
             box.getSize(halfSize).multiplyScalar(.5);
