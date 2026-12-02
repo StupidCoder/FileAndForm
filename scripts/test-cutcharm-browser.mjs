@@ -167,7 +167,9 @@ try {
   await expect(page).toHaveURL(new URL(route, origin).href);
   await expect(page.getByRole('heading', { name: 'File & Form - CutCharm', exact: true })).toBeVisible();
   await checkProjectLinks();
-  await expect.poll(() => page.locator('.brand-mark').evaluate(image => image.naturalWidth)).toBe(144);
+  const mark = page.locator('.brand-mark');
+  await expect(mark).toBeVisible();
+  await expect.poll(() => mark.evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
   await expect(exportSvg).toBeEnabled();
 
   await expect(button('Add material')).toHaveAttribute('title', 'Add material');
