@@ -5,8 +5,21 @@ models into things people can make with a laser cutter, UV printer, or CNC mill.
 It would bring ChromaCarve, its model slicing tool, and Playground’s Ornament
 Studio into one app alongside InlayFit, a new tool for fitted inlays.
 
-The suite is at the design stage. Playground is intended to remain a place to try
-new web app ideas before they need a project of their own.
+The landing page introduces the four tools. The editors are planned for later
+phases. Playground is intended to remain a place to try new web app ideas
+before they need a project of their own.
+
+## Preview the landing page
+
+Serve the static site from the repository root.
+
+```sh
+python3 -m http.server 4183 --bind 127.0.0.1 --directory site
+```
+
+Open [the local preview](http://127.0.0.1:4183/). The `site/` directory is the
+publishable output and requires no build. The [artwork prompts](docs/artwork.md)
+document all four illustrations.
 
 ## Four tools
 
