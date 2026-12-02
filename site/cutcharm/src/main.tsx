@@ -851,13 +851,15 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                             width={gridWidth} height={gridHeight} fill="url(#grid)"/>
                         {renderedWoods.map(wood => <g key={wood.id} data-wood-preview={wood.id}>
                             <path className="material-path" d={pathData(wood.material)} fill={view === 'cut' ? 'none' : wood.color}
-                                stroke={view === 'cut' ? p.cutColor : '#77512e'} strokeWidth={view === 'cut' ? .22 : .12}/>
+                                stroke={view === 'cut' ? p.cutColor : '#77512e'} strokeWidth={view === 'cut' ? 1 : .12}
+                                vectorEffect={view === 'cut' ? 'non-scaling-stroke' : undefined}/>
                             {view === 'cut' && wasteRelief.enabled && !!wood.wasteCuts.length &&
                                 <path className="waste-cuts" d={pathData(wood.wasteCuts, false)} fill="none"
-                                    stroke={wasteRelief.color} strokeWidth=".22" pointerEvents="none"/>}
+                                    stroke={wasteRelief.color} strokeWidth="1" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
                             <path className="score-fill" d={pathData(wood.scoreFills.flat())} fill={view === 'cut' ? p.scoreColor : '#795031'}
                                 fillOpacity={view === 'cut' ? 1 : .57} fillRule="evenodd"/>
-                            <path className="score-path" d={pathData(wood.scores, false)} fill="none" stroke={view === 'cut' ? p.scoreColor : '#644226'} strokeWidth=".28"/>
+                            <path className="score-path" d={pathData(wood.scores, false)} fill="none" stroke={view === 'cut' ? p.scoreColor : '#644226'}
+                                strokeWidth={view === 'cut' ? 1 : .28} vectorEffect={view === 'cut' ? 'non-scaling-stroke' : undefined}/>
                         </g>)}
                         {view === 'cut' && layout && layout.sections.length > 1 && <g className="cut-layout-guides">
                             <path className="cut-layout-divider" d={pathData(layout.dividers, false)} vectorEffect="non-scaling-stroke"/>
