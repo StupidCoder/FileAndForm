@@ -83,8 +83,7 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
   }
 
   const modelControls = <aside className="slices-sidebar" aria-label={t('Model settings')}>
-    {asset && document && <PhysicalSetup setup={setup} plan={plan} onReview={() => go('stack')}/>}
-    <section className="workbench-panel model-source" aria-labelledby="source-heading">
+    <section className="workbench-panel" aria-labelledby="source-heading">
       <h2 id="source-heading">{t('Source model')}</h2>
       {document && <p className="slices-filename" title={document.source.name}>{document.source.name}</p>}
       <div className="slices-source-actions">
@@ -105,6 +104,7 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
             'Browser storage is unavailable or full. This model is open, but changes may not survive a reload.')}</p>
       </>}
     </section>
+    {asset && document && <PhysicalSetup setup={setup} plan={plan}/>}
   </aside>;
 
   return <>

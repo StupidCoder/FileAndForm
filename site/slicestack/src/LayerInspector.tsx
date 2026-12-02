@@ -13,7 +13,9 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
   const layer = result.layers[index];
   const { min, max } = result.bounds;
   const width = max[0] - min[0], height = max[1] - min[1];
-  const pad = Math.max(width, height) * 0.08 || 1;
+  const span = Math.max(width, height) || 1;
+  const pad = span * 0.08;
+  const frameSize = span * 0.075;
   const issues = result.issues.filter(issue => issue.layer === index);
   const pieces = layer.valid ? layer.pieces : layer.suggestion?.pieces ?? [];
   const original = layer.invalidSegments ?? (showOriginal ? layer.repair?.originalSegments : undefined);
@@ -36,6 +38,12 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
         {bridges && <path className="slice-bridges" vectorEffect="non-scaling-stroke" d={bridges.map(line => path(line)).join(' ')}/>}
         {markings.map(mark => <path key={`${mark.below}:${mark.above}`} className="slice-markings" vectorEffect="non-scaling-stroke"
           d={[...mark.guides, ...mark.label].map(line => path(line)).join(' ')}/>)}
+        {layer.contourFaults?.map(({ point: [x, y], kind }) => <g key={`${x}:${y}:${kind}`} className="slice-fault">
+          <title>{t(kind === 'junction' ? 'Branching junction' : 'Open end')}</title>
+          <rect x={x - frameSize / 2} y={y - frameSize / 2} width={frameSize} height={frameSize}
+            rx={frameSize / 9} vectorEffect="non-scaling-stroke"/>
+          <circle cx={x} cy={y} r={frameSize / 11} vectorEffect="non-scaling-stroke"/>
+        </g>)}
       </g>
     </svg>
     {layer.valid && !!layer.pieces.length && <label className="field">{t('Inspect piece')}
@@ -47,6 +55,7 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
     {layer.valid && !layer.pieces.length && <p className="muted">{t('No material at this sampling plane.')}</p>}
     {layer.valid && layer.repair && <label className="toggle"><input type="checkbox" checked={showOriginal}
       onChange={event => setShowOriginal(event.target.checked)}/>{t('Show original contours and repair connections')}</label>}
+    {!!layer.contourFaults?.length && <p className="muted">{t('Red frames mark branching junctions and open ends.')}</p>}
     {layer.suggestion && <p className="muted">{t('Blue shows the proposed outline and repair connections.')}</p>}
     {issues.map(issue => <p className="warn" key={issue.code}>{t(issue.message)}</p>)}
     {markings.filter(mark => !piece || piece === mark.below).flatMap(mark => mark.warnings

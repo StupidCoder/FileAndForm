@@ -41,7 +41,7 @@
 .workbench-panel { display: grid; align-content: start; gap: 12px; min-width: 0; }
 .workbench-panel h2 { margin: 0; font: 700 1.38rem/1.15 var(--display); }
 .workbench-panel p { margin: 0; }
-.model-source:not(:first-child) { margin-top: 20px; padding-top: 15px; border-top: 1px solid var(--frame); }
+.slices-sidebar > .workbench-panel + .workbench-panel { margin-top: 20px; padding-top: 15px; border-top: 1px solid var(--frame); }
 .slices-source-actions, .slices-direction, .workbench-segmented, .row { display: flex; flex-wrap: wrap; gap: 6px; }
 .row > .field, .workbench-segmented > button { flex: 1; min-width: 0; }
 .slices-filename { font-weight: 600; overflow-wrap: anywhere; }
@@ -132,6 +132,9 @@
 .slice-bridges, .slice-markings { fill: none; stroke: var(--mark-ink); stroke-width: 1.7; pointer-events: none; }
 .slice-bridges { stroke-dasharray: 4 3; }
 .slice-invalid { stroke: var(--issue-ink); stroke-width: 2; fill: none; }
+.slice-fault { color: var(--cut-ink); }
+.slice-fault rect { fill: none; stroke: currentColor; stroke-width: 1.8; }
+.slice-fault circle { fill: currentColor; stroke: var(--surface); stroke-width: 1; }
 .slice-suggestion { fill: var(--mark-ink); fill-opacity: .18; stroke: var(--mark-ink); stroke-width: 2; stroke-dasharray: 4 3; }
 .piece-review { padding-top: 10px; border-top: 1px solid var(--frame); }
 

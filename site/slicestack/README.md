@@ -13,9 +13,9 @@ and optionally smooth the posed surface.
    slab or piece to inspect its cross-section, assembly contacts, and optional
    hidden markings. SliceStack tries local contour repair when exact slicing
    fails. Unresolved slots stay open and have amber markers. Select a marker
-   to inspect the failed contours and apply a wider repair to that layer when
-   a candidate is available. You can also adjust the sampling offset or
-   change the orientation in Model.
+   to inspect the failed contours. Red frames pinpoint branching junctions
+   and open ends in the cross-section. Apply a wider repair to that layer
+   when a candidate is available, or adjust the sampling offset or orientation.
 3. **Cut layout** packs verified pieces onto the stock dimensions you specify.
    Set margin and part spacing, and open the grain and kerf settings when
    needed. Select a cut piece to locate it in Stack. Export the entire ZIP

@@ -56,6 +56,11 @@ export interface SlicePiece {
   areaMm2: number;
 }
 
+export interface ContourFault {
+  point: Point2;
+  kind: 'junction' | 'open-end';
+}
+
 export interface SliceLayer {
   index: number;
   bottomMm: number;
@@ -65,6 +70,7 @@ export interface SliceLayer {
   valid: boolean;
   /** Failed contours are shown as lines, never silently closed or filled. */
   invalidSegments?: [Point2, Point2][];
+  contourFaults?: ContourFault[];
   suggestion?: { gapMm: number; pieces: SlicePiece[]; bridges: [Point2, Point2][] };
   repair?: {
     originalSegments: [Point2, Point2][];

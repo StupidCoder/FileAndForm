@@ -1,6 +1,6 @@
 import { polygonBoolean, type MultiPolygon, type Polygon } from './polygonBoolean';
-import { PointWelder, signedArea } from './contours';
-import type { Point2, SlicePiece } from './types';
+import { contourGraph, signedArea } from './contours';
+import type { ContourFault, Point2, SlicePiece } from './types';
 
 type Segment = [Point2, Point2];
 const cross = (a: Point2, b: Point2) => a[0] * b[1] - a[1] * b[0];
@@ -57,24 +57,25 @@ function supported(a: Point2, b: Point2, polygons: MultiPolygon, gap: number, ep
   return true;
 }
 
-function pathsFromSegments(segments: Segment[], epsilon: number) {
-  const weld = new PointWelder(epsilon), edges = new Map<string, { a: number; b: number; count: number }>();
-  for (const [p, q] of segments) {
-    const a = weld.add([...p, 0]), b = weld.add([...q, 0]);
-    if (a === b) continue;
-    const key = a < b ? `${a}:${b}` : `${b}:${a}`, old = edges.get(key);
-    if (old) old.count++; else edges.set(key, { a, b, count: 1 });
+export class BranchingContourError extends Error {
+  constructor(readonly faults: ContourFault[]) {
+    super('Branching paths need manual repair or a different sampling offset.');
   }
-  const boundary = [...edges.values()].filter((edge) => edge.count % 2);
-  const graph = new Map<number, number[]>();
-  for (const { a, b } of boundary) { graph.set(a, [...(graph.get(a) ?? []), b]); graph.set(b, [...(graph.get(b) ?? []), a]); }
-  if ([...graph.values()].some((neighbors) => neighbors.length > 2)) throw new Error('Branching paths need manual repair or a different sampling offset.');
+}
+
+function pathsFromSegments(segments: Segment[], epsilon: number) {
+  const { boundary, graph, point } = contourGraph(segments, epsilon);
+  const junctions: ContourFault[] = [];
+  for (const [id, neighbors] of graph) {
+    if (neighbors.length > 2) junctions.push({ point: point(id), kind: 'junction' });
+  }
+  if (junctions.length) throw new BranchingContourError(junctions);
   const directed = new Set(boundary.map(({ a, b }) => `${a}:${b}`));
   const used = new Set<number>(), rings: Point2[][] = [], chains: Point2[][] = [];
   const walk = (start: number, next?: number) => {
     const path: Point2[] = []; const ids: number[] = []; let current = start, previous = -1;
     while (!used.has(current)) {
-      used.add(current); ids.push(current); path.push(weld.points[current].slice(0, 2) as Point2);
+      used.add(current); ids.push(current); path.push(point(current));
       const neighbors = graph.get(current)!;
       const following = next ?? neighbors.find((id) => id !== previous);
       next = undefined; if (following === undefined) break;
@@ -132,6 +133,7 @@ export interface ContourRepair {
   attachedPaths: number;
   shortGaps: number;
   unresolvedPaths: number;
+  faults: ContourFault[];
   bridges: Segment[];
 }
 
@@ -205,5 +207,9 @@ export function repairContours(segments: Segment[], epsilon: number, layer: numb
   const minimum = (piece: SlicePiece, axis: number) => piece.outer.reduce((value, p) => Math.min(value, p[axis]), Infinity);
   pieces.sort((a, b) => minimum(a, 0) - minimum(b, 0) || minimum(a, 1) - minimum(b, 1));
   pieces.forEach((piece, i) => { piece.id = `${layer + 1}.${i + 1}`; });
-  return { pieces, closedLoops: rings.length, attachedPaths, shortGaps, unresolvedPaths: pending.length, bridges };
+  const faults = pending.flatMap((chain): ContourFault[] => [
+    { point: chain[0], kind: 'open-end' },
+    { point: chain[chain.length - 1], kind: 'open-end' },
+  ]);
+  return { pieces, closedLoops: rings.length, attachedPaths, shortGaps, unresolvedPaths: pending.length, bridges, faults };
 }

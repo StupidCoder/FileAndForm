@@ -65,8 +65,10 @@ try {
   await field('Longest side (mm)').fill('60');
   await field('Stock thickness (mm)').fill('5');
   await expect(page.locator('.model-viewport canvas')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Source model', 'Model setup']);
+  await expect(button('Review stack')).toHaveCount(0);
   await page.screenshot({ path: 'test-results/slicestack-model.png' });
-  await button('Review stack').click();
+  await tab('Stack').click();
   await expect(page.getByRole('status').filter({ hasText: '6 of 6 layers ready' })).toBeVisible({ timeout: 15000 });
   await expect(page.locator('.stack-canvas canvas')).toBeVisible();
   await button('Source model').click();
@@ -124,17 +126,31 @@ try {
   await expect(dialog).toHaveCount(0, { timeout: 15000 });
   await expect(field('Stock thickness (mm)')).toHaveValue('5');
   await field('Longest side (mm)').fill('60');
-  await button('Review stack').click();
+  await tab('Stack').click();
   await expect(page.getByRole('status').filter({ hasText: '5 of 6 layers ready' })).toBeVisible({ timeout: 15000 });
   await expect(page.locator('.stack-canvas canvas')).toBeVisible();
   await button('Review layer 4').click();
   await expect(page.getByRole('img', { name: 'Layer 4 cross-section' })).toBeVisible();
+  await expect(page.locator('.slice-fault rect')).toHaveCount(2);
   await expect(button('Arrange cut layout')).toBeDisabled();
   await page.screenshot({ path: 'test-results/slicestack-partial.png' });
   await tab('Cut layout').click();
   await expect(button('Download all (ZIP)')).toHaveCount(0);
   await button('Review stack').click();
   await expect(page.getByRole('img', { name: 'Layer 4 cross-section' })).toBeVisible();
+  console.log('Finding the branching junction on the Roman bust at 5 mm');
+  await tab('Model').click();
+  await button('3D model samples').click();
+  await page.getByRole('dialog', { name: '3D model samples', exact: true }).getByRole('button', { name: 'Roman bust', exact: true }).click();
+  await button('Use model').click({ timeout: 30000 });
+  await expect(dialog).toHaveCount(0, { timeout: 30000 });
+  await expect(field('Stock thickness (mm)')).toHaveValue('5');
+  await tab('Stack').click();
+  await button('Review layer 11').click({ timeout: 30000 });
+  await expect(page.getByText('Branching paths need manual repair or a different sampling offset.', { exact: true })).toBeVisible();
+  const junction = page.locator('.slice-fault').filter({ hasText: 'Branching junction' });
+  await expect(junction.first().locator('rect')).toBeVisible();
+  await page.screenshot({ path: 'test-results/slicestack-roman-junction.png' });
   assert.deepEqual(errors, [], 'Browser errors');
 
   const localModel = process.env.SLICES_CAPTAIN_TOAD_GLB;
@@ -146,7 +162,7 @@ try {
     const [chooser] = await Promise.all([local.waitForEvent('filechooser'), localButton('Open 3D model').click()]);
     await chooser.setFiles(localModel);
     await localButton('Use model').click({ timeout: 15000 });
-    await localButton('Review stack').click({ timeout: 15000 });
+    await local.getByRole('tab', { name: 'Stack', exact: true }).click({ timeout: 15000 });
     await expect(local.getByRole('status').filter({ hasText: '49 of 50 layers ready' })).toBeVisible({ timeout: 15000 });
     await localButton('Review layer 26').click();
     await expect(local.locator('.slice-suggestion').first()).toBeVisible();
@@ -156,7 +172,7 @@ try {
     await expect(localButton('Arrange cut layout')).toBeEnabled();
     await expect(local.locator('.stack-canvas canvas')).toBeVisible();
     await local.reload();
-    await localButton('Review stack').click({ timeout: 15000 });
+    await local.getByRole('tab', { name: 'Stack', exact: true }).click({ timeout: 15000 });
     await expect(local.getByRole('status').filter({ hasText: '50 of 50 layers ready' })).toBeVisible({ timeout: 15000 });
     await local.close();
   }
@@ -177,7 +193,7 @@ try {
   await useModel(mobile, choose, apply);
   await apply.click();
   await expect(mobile.getByRole('spinbutton', { name: 'Materialdicke (mm)', exact: true })).toBeVisible();
-  await mobile.getByRole('button', { name: 'Stapel prüfen', exact: true }).click();
+  await mobile.getByRole('tab', { name: 'Stapel', exact: true }).click();
   await expect(mobile.locator('.stack-canvas canvas')).toBeVisible({ timeout: 15000 });
   assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await mobile.screenshot({ path: 'test-results/slicestack-mobile-de.png', fullPage: true });

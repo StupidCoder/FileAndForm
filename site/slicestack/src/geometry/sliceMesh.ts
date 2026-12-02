@@ -1,4 +1,4 @@
-import { repairContours } from './repairContours';
+import { BranchingContourError, repairContours } from './repairContours';
 import { buildContours, PointWelder } from './contours';
 import { validSliceSetup, type Point2, type Point3, type SliceInput, type SliceIssue, type SliceLayer, type SliceProgress, type SliceResult } from './types';
 import { MAX_SLICE_TRIANGLES } from './limits';
@@ -127,15 +127,17 @@ export function sliceMesh(input: SliceInput, progress: (value: SliceProgress) =>
     if (totalSegments > 2_000_000) throw new Error('This setup produces too many contour segments. Increase thickness or simplify the model.');
     const contours = setup.repairMode === 'automatic' ? undefined : buildContours(segments, epsilon, index);
     let pieces = contours?.pieces ?? [], error = contours?.error, code = contours?.code;
+    let faults = contours?.faults;
     let repair: SliceLayer['repair'];
     let suggestion: SliceLayer['suggestion'];
     const gap = setup.layerRepairs?.[index] ?? setup.repairGapMm ??
       (assisted ? Math.min(0.5, setup.thicknessMm / 6) : 0.5);
     if (setup.repairMode === 'automatic' || (assisted && error)) {
       try {
-        const { pieces: fixed, ...details } = repairContours(segments, epsilon, index, gap);
+        const { pieces: fixed, faults: unresolvedEnds, ...details } = repairContours(segments, epsilon, index, gap);
         pieces = fixed; repair = { ...details, originalSegments: segments };
         if (details.unresolvedPaths) {
+          faults = unresolvedEnds;
           code = 'unresolved-repair';
           error = `${details.unresolvedPaths} open paths still need attention.`;
           const widerGap = Math.min(2 * gap, setup.thicknessMm / 2, 1);
@@ -146,13 +148,17 @@ export function sliceMesh(input: SliceInput, progress: (value: SliceProgress) =>
           }
         } else if (!assisted || fixed.length) error = undefined;
       } catch (failure) {
-        if (!repair) { code = 'repair-failed'; error = failure instanceof Error ? failure.message : 'Could not repair this layer.'; }
+        if (!repair) {
+          code = 'repair-failed';
+          error = failure instanceof Error ? failure.message : 'Could not repair this layer.';
+          if (failure instanceof BranchingContourError) faults = failure.faults;
+        }
       }
     }
     if (error) issues.push({ code: code!, severity: 'error', layer: index, message: error });
     layers.push({ index, sampleMm, bottomMm: plan.bottom + index * setup.thicknessMm,
       topMm: plan.bottom + (index + 1) * setup.thicknessMm, pieces, valid: !error,
-      ...(repair ? { repair } : {}), ...(suggestion ? { suggestion } : {}), ...(error ? { invalidSegments: segments } : {}) });
+      ...(repair ? { repair } : {}), ...(suggestion ? { suggestion } : {}), ...(error ? { invalidSegments: segments, ...(faults?.length ? { contourFaults: faults } : {}) } : {}) });
     progress({ fraction: 0.4 + 0.6 * (index + 1) / plan.count, phase: `Slicing layer ${index + 1} of ${plan.count}` });
   }
   if (setup.repairMode === 'automatic') {

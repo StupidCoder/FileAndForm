@@ -1,4 +1,4 @@
-import type { Point2, Point3, SlicePiece } from './types';
+import type { ContourFault, Point2, Point3, SlicePiece } from './types';
 
 /** Tolerance-aware welding checks neighboring cells, including hash boundaries. */
 export class PointWelder {
@@ -77,10 +77,8 @@ function intersectingRings(rings: Point2[][], epsilon: number): boolean {
   return false;
 }
 
-export interface ContourResult { pieces: SlicePiece[]; error?: string; code?: string }
-
-/** Segment direction follows plane-normal × surface-normal; it preserves shell orientation. */
-export function buildContours(segments: [Point2, Point2][], epsilon: number, layer: number): ContourResult {
+/** Join segment endpoints and cancel the paired contributions of tangent edges. */
+export function contourGraph(segments: [Point2, Point2][], epsilon: number) {
   const weld = new PointWelder(epsilon);
   const edges = new Map<string, { a: number; b: number; count: number }>();
   for (const [p, q] of segments) {
@@ -98,8 +96,21 @@ export function buildContours(segments: [Point2, Point2][], epsilon: number, lay
     graph.set(a, [...(graph.get(a) ?? []), b]);
     graph.set(b, [...(graph.get(b) ?? []), a]);
   }
-  if ([...graph.values()].some((neighbors) => neighbors.length !== 2)) {
-    return { pieces: [], code: 'open-contour', error: 'Open or branching contour. Repair the mesh, or move the sampling plane away from a touching feature.' };
+  const point = (id: number): Point2 => [weld.points[id][0], weld.points[id][1]];
+  return { boundary, graph, point };
+}
+
+export interface ContourResult { pieces: SlicePiece[]; error?: string; code?: string; faults?: ContourFault[] }
+
+/** Segment direction follows plane-normal × surface-normal; it preserves shell orientation. */
+export function buildContours(segments: [Point2, Point2][], epsilon: number, layer: number): ContourResult {
+  const { boundary, graph, point } = contourGraph(segments, epsilon);
+  const faults: ContourFault[] = [];
+  for (const [id, neighbors] of graph) {
+    if (neighbors.length !== 2) faults.push({ point: point(id), kind: neighbors.length > 2 ? 'junction' : 'open-end' });
+  }
+  if (faults.length) {
+    return { pieces: [], code: 'open-contour', error: 'Open or branching contour. Repair the mesh, or move the sampling plane away from a touching feature.', faults };
   }
   const used = new Set<number>();
   const rings: Point2[][] = [];
@@ -115,7 +126,7 @@ export function buildContours(segments: [Point2, Point2][], epsilon: number, lay
       const next = neighbors[0] === previous ? neighbors[1] : neighbors[0];
       previous = current; current = next;
     }
-    const ring = simplify(ids.map((id) => [weld.points[id][0], weld.points[id][1]]), epsilon);
+    const ring = simplify(ids.map(point), epsilon);
     if (ring.length < 3 || Math.abs(signedArea(ring)) <= epsilon * epsilon) {
       return { pieces: [], code: 'degenerate-contour', error: 'A contour has no reliable area at this sampling plane.' };
     }

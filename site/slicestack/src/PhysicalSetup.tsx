@@ -12,8 +12,8 @@ const directions: { label: string; rotation: Point3 }[] = [
   { label: 'Side to side', rotation: [0, 0, 90] },
 ];
 
-export function PhysicalSetup({ setup, plan, onReview }: {
-  setup: SliceSetup; plan?: WorkbenchPlan; onReview: () => void;
+export function PhysicalSetup({ setup, plan }: {
+  setup: SliceSetup; plan?: WorkbenchPlan;
 }) {
   return <section className="workbench-panel" aria-labelledby="physical-heading">
     <h2 id="physical-heading">{t('Model setup')}</h2>
@@ -45,7 +45,6 @@ export function PhysicalSetup({ setup, plan, onReview }: {
       <div><dt>{t('Planned stack')}</dt><dd>{mm(plan.stack)} mm</dd></div>
       <div><dt>{t('Rotated model')}</dt><dd>{plan.dimensions.map(mm).join(' × ')} mm</dd></div>
     </dl>}
-    <button className="suite-button workbench-primary" type="button" onClick={onReview}>{t('Review stack')}</button>
     <SliceOptions setup={setup}/>
   </section>;
 }
