@@ -3,6 +3,7 @@ import { createTranslator } from '../../shared/locale';
 export const t = createTranslator({
     de: {
         "3D model (GLB, STL, OBJ)": "3D-Modell (GLB, STL, OBJ)",
+        "3D model samples": "3D-Modellbeispiele",
         "3D needs WebGL. You can continue editing in Design.": "Die 3D-Vorschau benötigt WebGL. Du kannst im Entwurf weiterarbeiten.",
         "3D preview": "3D-Vorschau",
         "Accept {count}": "{count} übernehmen",
@@ -32,6 +33,7 @@ export const t = createTranslator({
         "Base shape": "Grundform",
         "Bell": "Glocke",
         "Bitmap": "Bild",
+        "Bitmap (PNG, JPG)": "Bild (PNG, JPG)",
         "Blunt tips": "Stumpfe Spitzen",
         "Border colors": "Randfarben",
         "Border tolerance": "Randtoleranz",
@@ -244,7 +246,6 @@ export const t = createTranslator({
         "Model": "Modell",
         "Randomize clover seed": "Klee-Startwert würfeln",
         "Roman bust": "Römische Büste",
-        "Sample models": "Beispielmodelle",
         "Trinity knot": "Dreifaltigkeitsknoten",
         "Model preview. Use the arrow keys to rotate.": "Modellvorschau. Drehe das Modell mit den Pfeiltasten.",
         "Move pattern center": "Mustermitte verschieben",
@@ -309,7 +310,8 @@ export const t = createTranslator({
         "Rim flare (%)": "Glockenöffnung (%)",
         "Rotate layer": "Ebene drehen",
         "Rotation (°)": "Drehung (°)",
-        "SVG as scoring": "SVG als Gravur",
+        "Vector (SVG)": "Vektor (SVG)",
+        "Vector as scoring (SVG)": "Vektor als Gravur (SVG)",
         "SVG contains invalid coordinates.": "Die SVG-Datei enthält ungültige Koordinaten.",
         "SVG document declarations are not supported.": "SVG-Dokumentdeklarationen werden nicht unterstützt.",
         "SVG exceeds the 500 KB limit.": "Die SVG-Datei ist größer als 500 KB.",

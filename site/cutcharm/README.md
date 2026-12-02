@@ -136,13 +136,13 @@ share the controls for width, center, rotation, and layout.
 Maze scoring offers circular and right-angle walls.
 
 **Text** in the shape picker provides outlined lettering and an original
-single-line font for A–Z, 0–9, spaces, periods, and hyphens. **SVG as scoring** accepts open SVG
+single-line font for A–Z, 0–9, spaces, periods, and hyphens. **Vector as scoring (SVG)** accepts open SVG
 paths. All scores are clipped to retained material on their sheet. Higher shapes
 on that sheet cover lower scoring within their footprints.
 
 ## Bitmap import
 
-Choose **Bitmap** in the shape picker and open a PNG, JPEG, or WebP. The dialog
+Choose **Bitmap (PNG, JPG)** in the shape picker and open a PNG, JPEG, or WebP. The dialog
 shows the
 original beside the vector preview. Automatic subject detection uses real
 transparency when present and removes matching colors connected to the image
@@ -172,7 +172,7 @@ Choose **3D model (GLB, STL, OBJ)** in the shape picker. Import a self-contained
 GLB 2.0 file up to 32 MB, or a binary or ASCII STL or a polygonal OBJ up to
 160 MB. STL and OBJ open as static meshes.
 
-Choose **Sample models** from the shape picker to open Horse, Rose, Koi,
+Choose **3D model samples** from the shape picker to open Horse, Rose, Koi,
 Trinity knot, Roman bust, or Lighthouse in the same preview. The picker
 downloads the selected GLB on demand. The GLBs were converted from
 [ChromaCarve's bundled meshes](https://github.com/StupidCoder/ChromaCarve/tree/bb52c4926d6253647d291b1bb812e66e0fe7d16a/public/models).

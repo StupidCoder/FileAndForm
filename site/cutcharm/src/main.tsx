@@ -35,10 +35,10 @@ const arrows: Record<string, Point> = {
     ArrowUp: { X: 0, Y: -1 }, ArrowDown: { X: 0, Y: 1 },
 };
 const importOptions = {
-    svg: { label: "SVG", accept: '.svg,image/svg+xml' },
-    bitmap: { label: "Bitmap", accept: 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp' },
+    bitmap: { label: "Bitmap (PNG, JPG)", accept: 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp' },
+    svg: { label: "Vector (SVG)", accept: '.svg,image/svg+xml' },
+    scoring: { label: "Vector as scoring (SVG)", accept: '.svg,image/svg+xml' },
     model: { label: "3D model (GLB, STL, OBJ)", accept: modelAccept },
-    scoring: { label: "SVG as scoring", accept: '.svg,image/svg+xml' },
 } as const;
 type ImportKind = keyof typeof importOptions;
 type ImportRequest = { materialId: string; kind: ImportKind };
@@ -761,7 +761,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                         id: kind, label: t(importOptions[kind].label), icon: shapeIcons[kind],
                         onChoose: () => chooseImport(kind, pickerMaterial.id),
                     })),
-                    { id: 'sample-models', label: t("Sample models"), icon: shapeIcons.model,
+                    { id: 'sample-models', label: t("3D model samples"), icon: shapeIcons.model,
                         onChoose: () => setSampleMaterialId(pickerMaterial.id) },
                 ] },
             ]}/>}

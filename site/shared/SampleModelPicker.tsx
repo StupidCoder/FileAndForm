@@ -42,7 +42,7 @@ export function SampleModelPicker({ t, onClose, onSelect }: {
         }
     }
 
-    return <ShapePicker title={t("Sample models")} closeLabel={t("Close sample models")} closeOnChoose={false}
+    return <ShapePicker title={t("3D model samples")} closeLabel={t("Close sample models")} closeOnChoose={false}
         busy={!!loading} status={loading ? t("Loading {name}…", { name: t(loading) }) : failed ? t("Could not load the sample model. Try again.") : ''}
         onClose={() => { request.current?.abort(); onClose(); }}
         sections={[{ choices: models.map(model => ({
