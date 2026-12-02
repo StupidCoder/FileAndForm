@@ -11,6 +11,7 @@ import {
 import { mazeWalls } from './maze';
 import { seededRange } from './patternRandom';
 import { perimeter } from './perimeter';
+import { singleText } from './single-line-text';
 import { voronoiOpenings } from './voronoi';
 import { growScrollwork } from './scrollwork';
 import { leafOutline } from './leaf';
@@ -969,20 +970,88 @@ export function suggestBridges(p: Project, woodId = p.woods[0].id): Bridge[] {
 }
 const f = (v: number) => String(+v.toFixed(3));
 export const pathData = (paths: Paths, closed = true) => paths.map(p => p.length ? `M${p.map(v => `${f(v.X)},${f(v.Y)}`).join('L')}${closed ? 'Z' : ''}` : '').join('');
-export function svgExport(p: Project, result = compile(p), woodId = result.woods[0]?.id): string {
-    const wood = result.woods.find(wood => wood.id === woodId);
-    if (!wood) throw Error('Add retained material before exporting.');
+type Compiled = ReturnType<typeof compile>;
+type CutSection = Pick<Compiled['woods'][number], 'id' | 'color' | 'bounds' | 'material' | 'scores' | 'scoreFills' | 'wasteCuts'> & {
+    name: string;
+    label: Paths;
+};
+
+export function cutLayout(materials: WoodLayer[], result: Compiled) {
+    const gap = 10, padding = 3, labelHeight = 5, cutTop = padding + labelHeight + 3;
+    const multi = result.woods.length > 1;
+    let x = padding;
+    const dividers: Paths = [];
+    const height = multi ? cutTop + Math.max(...result.woods.map(wood => wood.bounds.h)) + padding : 0;
+    const sections: CutSection[] = result.woods.map((wood, index) => {
+        const name = materials.find(material => material.id === wood.id)?.name.trim() || `Material ${index + 1}`;
+        if (!multi) return { ...wood, name, label: [] };
+        if (index > 0) dividers.push([{ X: x - gap / 2, Y: padding }, { X: x - gap / 2, Y: height - padding }]);
+
+        const { bounds: b } = wood;
+        const dx = x - b.x, dy = cutTop - b.y;
+        const shift = (paths: Paths) => paths.map(path => path.map(({ X, Y }) => ({ X: X + dx, Y: Y + dy })));
+        // The group name keeps the full material name. The guides use the single-stroke alphabet.
+        const letters = name.toUpperCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Z0-9 .-]/g, ' ').trim();
+        const text = singleText(/[A-Z0-9]/.test(letters) ? letters : `Material ${index + 1}`);
+        const textBox = bounds(text);
+        const scale = Math.min(labelHeight / textBox.h, b.w / textBox.w);
+        const label = text.map(path => path.map(({ X, Y }) => ({
+            X: x + (b.w - textBox.w * scale) / 2 + (X - textBox.x) * scale,
+            Y: padding + (Y - textBox.y) * scale,
+        })));
+        const section = {
+            id: wood.id, name, color: wood.color, label, bounds: { x, y: cutTop, w: b.w, h: b.h },
+            material: shift(wood.material), scores: shift(wood.scores), scoreFills: wood.scoreFills.map(shift),
+            wasteCuts: shift(wood.wasteCuts),
+        };
+        x += b.w + gap;
+        return section;
+    });
+    const layoutBounds = multi ? { x: 0, y: 0, w: x - gap + padding, h: height } : sections[0]?.bounds;
+    return { sections, dividers, bounds: layoutBounds };
+}
+
+function xmlName(name: string) {
+    const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
+    return name.replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '�')
+        .replace(/[&<>"']/g, character => entities[character]);
+}
+
+export function svgExport(p: Project, result = compile(p), layout = cutLayout(p.woods, result)): string {
+    if (!layout.bounds) throw Error('Add retained material before exporting.');
     if (result.parts.length !== 1) throw Error('Connect all retained pieces before exporting.');
     if (p.cutColor.toLowerCase() === p.scoreColor.toLowerCase()) throw Error('Choose different colors for cutting and scoring.');
     const reliefColor = (p.wasteRelief ?? DEFAULT_WASTE_RELIEF).color;
-    if (wood.wasteCuts.length && [p.cutColor, p.scoreColor].some(color => color.toLowerCase() === reliefColor.toLowerCase()))
+    const colors = [p.cutColor.toLowerCase(), p.scoreColor.toLowerCase(), reliefColor.toLowerCase()];
+    if (layout.sections.some(section => section.wasteCuts.length) && colors.slice(0, 2).includes(colors[2]))
         throw Error('Choose a different color for waste relief cuts.');
-    const b = wood.bounds;
-    const relief = wood.wasteCuts.length
-        ? `<g id="waste-relief" fill="none" stroke="${reliefColor}" stroke-width="0.01"><path d="${pathData(wood.wasteCuts, false)}"/></g>`
-        : '';
-    const filled = wood.scoreFills.length
-        ? `<g id="score-fill"><path d="${pathData(wood.scoreFills.flat())}" fill="${p.scoreColor}" fill-rule="evenodd" stroke="none"/></g>`
-        : '';
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${f(b.w)}mm" height="${f(b.h)}mm" viewBox="${[b.x, b.y, b.w, b.h].map(f).join(' ')}"><title>CutCharm</title>${relief}<g id="cut" fill="none" stroke="${p.cutColor}" stroke-width="0.01"><path d="${pathData(wood.material)}"/></g><g id="score" fill="none" stroke="${p.scoreColor}" stroke-width="0.01"><path d="${pathData(wood.scores, false)}"/></g>${filled}</svg>`;
+
+    const multi = layout.sections.length > 1;
+    const sheets = layout.sections.map((sheet, index) => {
+        const slug = sheet.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        const groupId = `material-${index + 1}${slug ? '-' + slug : ''}`;
+        const prefix = multi ? `${groupId}-` : '';
+        const relief = sheet.wasteCuts.length
+            ? `<g id="${prefix}waste-relief" fill="none" stroke="${reliefColor}" stroke-width="0.01"><path d="${pathData(sheet.wasteCuts, false)}"/></g>`
+            : '';
+        const filled = sheet.scoreFills.length
+            ? `<g id="${prefix}score-fill"><path d="${pathData(sheet.scoreFills.flat())}" fill="${p.scoreColor}" fill-rule="evenodd" stroke="none"/></g>`
+            : '';
+        const cut = `<g id="${prefix}cut" fill="none" stroke="${p.cutColor}" stroke-width="0.01"><path d="${pathData(sheet.material)}"/></g>`;
+        const score = `<g id="${prefix}score" fill="none" stroke="${p.scoreColor}" stroke-width="0.01"><path d="${pathData(sheet.scores, false)}"/></g>`;
+        const paths = relief + cut + score + filled;
+        const name = xmlName(sheet.name);
+        return multi ? `<g id="${groupId}" inkscape:groupmode="layer" inkscape:label="${name}"><title>${name}</title>${paths}</g>` : paths;
+    }).join('');
+
+    let guides = '';
+    if (multi && p.includeLayoutGuides) {
+        const guideColor = ['#7a7a7a', '#8a6e58', '#7a679b', '#528286'].find(color => !colors.includes(color));
+        const guidePaths = [layout.dividers, ...layout.sections.map(sheet => sheet.label)]
+            .map(paths => `<path d="${pathData(paths, false)}"/>`).join('');
+        guides = `<g id="layout-guides" inkscape:groupmode="layer" inkscape:label="Layout guides" fill="none" stroke="${guideColor}" stroke-width="0.12"><title>Layout guides</title>${guidePaths}</g>`;
+    }
+    const namespace = multi ? ' xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"' : '';
+    const b = layout.bounds;
+    return `<svg xmlns="http://www.w3.org/2000/svg"${namespace} width="${f(b.w)}mm" height="${f(b.h)}mm" viewBox="${[b.x, b.y, b.w, b.h].map(f).join(' ')}"><title>CutCharm</title>${sheets}${guides}</svg>`;
 }

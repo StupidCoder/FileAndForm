@@ -1048,7 +1048,7 @@ try {
   await expect(glb.getByRole('status')).toHaveText('Choose a valid GLB 2.0 model.');
   await glb.getByRole('button', { name: 'Cancel' }).click();
 
-  console.log('Checking the two-level Layers list, stacked 3D preview, and per-wood SVGs');
+  console.log('Checking the two-level Layers list, stacked 3D preview, and combined SVG layout');
   await button('New').click();
   await openControls('Hanging loop');
   await field('Add hanging loop').uncheck();
@@ -1102,14 +1102,29 @@ try {
   await ready();
 
   await button('Cut layout').click();
-  await select('Cut material').selectOption({ label: 'Walnut' });
-  await expect(material).toHaveCount(1);
-  const walnutSvg = await downloadText(page, exportSvg, 'ornament-2-walnut.svg');
-  assert(walnutSvg.includes(`d="${await material.getAttribute('d')}"`));
-  await select('Cut material').selectOption({ label: 'Maple' });
-  const mapleSvg = await downloadText(page, exportSvg, 'ornament-1-maple.svg');
-  assert(mapleSvg.includes('width="110mm"') && mapleSvg.includes(`d="${await material.getAttribute('d')}"`));
-  assert.notEqual(walnutSvg, mapleSvg);
+  await expect(material).toHaveCount(2);
+  await expect(preview.locator('.cut-layout-label title')).toHaveText(['Maple', 'Walnut']);
+  const boxes = await material.evaluateAll(paths => paths.map(path => {
+    const { x, y, width, height } = path.getBBox();
+    return { x, y, width, height };
+  }));
+  assert(Math.abs(boxes[1].x - (boxes[0].x + boxes[0].width) - 10) < .01);
+  assert(Math.abs(boxes[1].y - boxes[0].y) < .01);
+  const stackSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  assert.match(stackSvg, /id="material-1-maple"[^>]+inkscape:label="Maple"/);
+  assert.match(stackSvg, /id="material-2-walnut"[^>]+inkscape:label="Walnut"/);
+  for (const path of await material.evaluateAll(nodes => nodes.map(node => node.getAttribute('d')))) {
+    assert(stackSvg.includes(`d="${path}"`), 'Export must match the cut preview path coordinates');
+  }
+  assert(!stackSvg.includes('id="layout-guides"'));
+  await openControls('Export settings');
+  await field('Include layout guides in SVG').check();
+  const annotatedSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  assert(annotatedSvg.includes('id="layout-guides"'));
+  const separator = await preview.locator('.cut-layout-divider').getAttribute('d');
+  assert(annotatedSvg.includes(`d="${separator}"`));
+  assert.equal(annotatedSvg.split('<g id="layout-guides"')[0], stackSvg.replace('</svg>', ''));
+  await page.screenshot({ path: 'test-results/ornament-woods-cut-layout.png' });
   const stackedProject = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
   assert.deepEqual(stackedProject.woods.map(wood => [wood.name, wood.thickness, wood.layers[0].name]),
     [['Maple', 4, 'Backing disc'], ['Walnut', 6, 'Front star']]);
@@ -1136,17 +1151,13 @@ try {
   await expect(canvas).toBeVisible();
 
   await button('Cut layout').click();
-  for (const [layer, fileName, expectedHeight] of [
-    ['Back', 'ornament-1-back.svg', 70],
-    ['Middle', 'ornament-2-middle.svg', 106],
-    ['Front', 'ornament-3-front.svg', 85],
-  ]) {
-    await select('Cut material').selectOption({ label: layer });
-    const output = await downloadText(page, exportSvg, fileName);
-    const height = Number(output.match(/height="([\d.]+)mm"/)?.[1]);
-    assert(Math.abs(height - expectedHeight) < .01, `Unexpected SVG height for ${layer}: ${height} mm`);
+  await expect(preview.locator('.cut-layout-label title')).toHaveText(['Back', 'Middle', 'Front']);
+  const middleSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  for (const [index, layer, expectedHeight] of [[0, 'back', 70], [1, 'middle', 106], [2, 'front', 85]]) {
+    const height = await material.nth(index).evaluate(path => path.getBBox().height);
+    assert(Math.abs(height - expectedHeight) < .01, `Unexpected outline height for ${layer}: ${height} mm`);
+    assert(middleSvg.includes(`id="material-${index + 1}-${layer}-cut"`));
   }
-  await select('Cut material').selectOption({ label: 'Front' });
   await field('Show Middle').uncheck();
   await expect(page.getByText('The selected layer needs visible material for the loop.')).toBeVisible();
   await field('Show Middle').check();
@@ -1251,7 +1262,8 @@ try {
   await mobileGLB.getByRole('button', { name: 'Cancel' }).tap();
   await mobile.getByRole('button', { name: 'Add material' }).tap();
   await mobile.getByRole('button', { name: 'Cut layout' }).tap();
-  await expect(mobile.getByRole('combobox', { name: 'Cut material' })).toBeVisible();
+  await expect(mobile.getByRole('button', { name: 'Cut layout' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(mobile.getByRole('combobox', { name: 'Cut material' })).toHaveCount(0);
   assert(await mobile.locator('.viewbar').evaluate(element => element.scrollWidth <= element.clientWidth));
   await mobile.getByRole('button', { name: 'Exit CutCharm' }).tap();
   const mobileExit = mobile.getByRole('dialog', { name: 'Leave CutCharm?' });

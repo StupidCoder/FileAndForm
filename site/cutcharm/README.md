@@ -193,11 +193,16 @@ placement, drag the loop handle in Design. The **3D preview** rotates the model
 about the hole to show its resting angle. Optional sway respects reduced-motion
 preferences. If automatic placement leaves a tilt, the editor reports it.
 
-**Design** and **3D preview** show the assembled stack. In **Cut layout**, use
-**Cut material** to pick the sheet to inspect and click **Export SVG** to download
-that sheet's file. Repeat for the other sheets. **Export settings** sets the cut
-and score colors. SVG export uses millimetres and separate groups for cutting,
-stroked scores, and filled scores.
+**Design** and **3D preview** show the assembled stack. **Cut layout** places
+all visible material layers with cut geometry side by side, with 10 mm between
+the sheet outlines. **Export SVG** downloads the entire layout as one SVG in
+millimetres, with named groups for the materials and separate cut, scored line,
+filled score, and waste-relief paths. Each piece stays at its designed size.
+
+Dividers and single-stroke material names mark the sections in the preview.
+Enable **Include layout guides in SVG** under **Export settings** to add them to
+a separate group with its own color. Disable the Layout guides group before
+cutting if you export it. The material groups carry the full layer names.
 
 Enable **Add waste grid** under **Export settings** to divide enclosed scrap
 into smaller pieces. Review the waste cuts in **Cut layout**. **Grid spacing** defaults to 15 mm.
@@ -243,7 +248,7 @@ npm run cutcharm:test:browser
 The browser suite uses installed Google Chrome. Pass a URL to
 `npm run cutcharm:test:browser -- URL` to test another origin. The suite exercises
 shape composition, linked and independent resizing, drag-and-drop across material
-layers, stack order, per-layer SVG export, the assembled 3D preview,
+layers, stack order, combined SVG export and optional layout guides, the assembled 3D preview,
 bitmap tracing, GLB pose scrubbing and rotation, project recovery, bridges,
 resting orientation, and mobile layout.
 Screenshots are saved under `test-results/ornament-*.png`.

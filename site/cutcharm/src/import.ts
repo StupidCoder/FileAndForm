@@ -2,6 +2,7 @@ import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
 import { FontLoader } from 'three/examples/jsm/loaders/FontLoader.js';
 import fontData from 'three/examples/fonts/helvetiker_regular.typeface.json';
 import { type Paths } from './model';
+import { singleText } from './single-line-text';
 import { boolean, bounds, fit, solid } from './geometry';
 const font = new FontLoader().parse(fontData);
 export function textPaths(text: string, single = false): Paths {
@@ -19,16 +20,6 @@ export function textPaths(text: string, single = false): Paths {
     const b = bounds(paths);
     return paths.map(p => [...p, p[0]].map(v => ({ X: v.X - b.x - b.w / 2, Y: v.Y - b.y - b.h / 2 })));
 }
-// Original compact single-stroke lettering. Coordinates are a 4 x 6 drafting grid.
-const letters: Record<string, string> = { A: '0,6 2,0 4,6|1,3 3,3', B: '0,6 0,0 3,0 4,1 3,3 0,3|3,3 4,4 4,5 3,6 0,6', C: '4,0 1,0 0,1 0,5 1,6 4,6', D: '0,6 0,0 2,0 4,2 4,4 2,6 0,6', E: '4,0 0,0 0,6 4,6|0,3 3,3', F: '4,0 0,0 0,6|0,3 3,3', G: '4,1 3,0 1,0 0,1 0,5 1,6 4,6 4,3 2,3', H: '0,0 0,6|4,0 4,6|0,3 4,3', I: '0,0 4,0|2,0 2,6|0,6 4,6', J: '0,0 4,0 4,5 3,6 1,6 0,5', K: '0,0 0,6|4,0 0,3 4,6', L: '0,0 0,6 4,6', M: '0,6 0,0 2,3 4,0 4,6', N: '0,6 0,0 4,6 4,0', O: '1,0 3,0 4,1 4,5 3,6 1,6 0,5 0,1 1,0', P: '0,6 0,0 3,0 4,1 4,2 3,3 0,3', Q: '1,0 3,0 4,1 4,5 3,6 1,6 0,5 0,1 1,0|2,4 4,6', R: '0,6 0,0 3,0 4,1 4,2 3,3 0,3|2,3 4,6', S: '4,0 1,0 0,1 0,2 4,4 4,5 3,6 0,6', T: '0,0 4,0|2,0 2,6', U: '0,0 0,5 1,6 3,6 4,5 4,0', V: '0,0 2,6 4,0', W: '0,0 1,6 2,3 3,6 4,0', X: '0,0 4,6|4,0 0,6', Y: '0,0 2,3 4,0|2,3 2,6', Z: '0,0 4,0 0,6 4,6', '0': '0,0 4,0 4,6 0,6 0,0|0,6 4,0', '1': '1,1 2,0 2,6', '2': '0,0 4,0 4,3 0,6 4,6', '3': '0,0 4,0 2,3 4,3 4,6 0,6', '4': '0,0 0,3 4,3|3,0 3,6', '5': '4,0 0,0 0,3 4,3 4,6 0,6', '6': '4,0 0,0 0,6 4,6 4,3 0,3', '7': '0,0 4,0 1,6', '8': '0,0 4,0 4,6 0,6 0,0|0,3 4,3', '9': '4,6 4,0 0,0 0,3 4,3', '-': '0,3 4,3', '.': '2,5.8 2,6' };
-function singleText(text: string): Paths { const result: Paths = []; for (const [i, c] of [...text.toUpperCase()].entries()) {
-    if (c === ' ')
-        continue;
-    if (!letters[c])
-        throw Error('Single-line font supports A–Z, 0–9, spaces, periods and hyphens.');
-    for (const line of letters[c].split('|'))
-        result.push(line.split(' ').map(pair => { const [x, y] = pair.split(',').map(Number); return { X: (x + i * 6 - text.length * 3) * 1.6, Y: (y - 3) * 1.6 }; }));
-} return result; }
 export function importSVG(source: string, score: boolean, targetSize: number): Paths {
     if (/<!DOCTYPE|<!ENTITY/i.test(source))
         throw Error('SVG document declarations are not supported.');

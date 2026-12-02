@@ -10,20 +10,19 @@ const icons = {
     exit: 'M10 3H4v18h6m-1-9h12m-4-4 4 4-4 4',
 };
 
-function ProjectButton({ icon, label, tooltip = label, disabled, onClick }: {
+function ProjectButton({ icon, label, disabled, onClick }: {
     icon: keyof typeof icons;
     label: string;
-    tooltip?: string;
     disabled?: boolean;
     onClick: () => void;
 }) {
     return <button type="button" className={icon === 'export' ? 'header-button export-button' : 'header-button'}
-        title={tooltip} aria-label={label} disabled={disabled} onClick={onClick}>
+        title={label} aria-label={label} disabled={disabled} onClick={onClick}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[icon]}/></svg>
     </button>;
 }
 
-export function ProjectToolbar({ onNew, onOpen, onSave, onExport, onUndo, onRedo, onExit, canExport, canUndo, canRedo, materialName }: {
+export function ProjectToolbar({ onNew, onOpen, onSave, onExport, onUndo, onRedo, onExit, canExport, canUndo, canRedo }: {
     onNew: () => void;
     onOpen: () => void;
     onSave: () => void;
@@ -34,15 +33,13 @@ export function ProjectToolbar({ onNew, onOpen, onSave, onExport, onUndo, onRedo
     canExport: boolean;
     canUndo: boolean;
     canRedo: boolean;
-    materialName?: string;
 }) {
-    const exportLabel = t("Export SVG");
     return <div className="project-toolbar" role="group" aria-label={t("Project controls")}>
         <div className="project-tools">
             <ProjectButton icon="new" label={t("New")} onClick={onNew}/>
             <ProjectButton icon="open" label={t("Open")} onClick={onOpen}/>
             <ProjectButton icon="save" label={t("Save project")} onClick={onSave}/>
-            <ProjectButton icon="export" label={exportLabel} tooltip={materialName ? t("Export {name} as SVG", { name: materialName }) : exportLabel}
+            <ProjectButton icon="export" label={t("Export SVG")}
                 disabled={!canExport} onClick={onExport}/>
         </div>
         <div className="project-tools">

@@ -8,7 +8,7 @@ import {
     MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, WOOD_LIMIT, SHAPES, DEFAULT_WASTE_RELIEF, MIN_WASTE_GRID_SPACING, MAX_WASTE_GRID_SPACING,
     type Project, type Layer, type ShapeLayer, type WoodLayer, type Bridge, type Point, type WasteRelief,
 } from './model';
-import { pathData, svgExport, layerOutline, bounds, patternOrigin, transform } from './geometry';
+import { pathData, svgExport, cutLayout, layerOutline, bounds, patternOrigin, transform } from './geometry';
 import { importSVG, textPaths } from './import';
 import { Preview } from './Preview';
 import { perimeter } from './perimeter';
@@ -129,8 +129,12 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const chosenBridge = activeWood.bridges.find(bridge => bridge.id === selectedBridge);
     const layerCount = p.woods.reduce((sum, wood) => sum + wood.layers.length, 0);
     const bridgeCount = p.woods.reduce((sum, wood) => sum + wood.bridges.length, 0);
-    const baseSpan = Math.max(frame.w, frame.h, 24) * 1.22;
     const { result: r, pending, error } = useGeometry(p);
+    const layout = useMemo(() => r && cutLayout(p.woods, r), [p.woods, r]);
+    const viewport = view === 'cut' ? layout?.bounds ?? defaultFrame : frame;
+    const baseSpan = view === 'cut'
+        ? Math.max(viewport.w / Math.max(1, canvasAspect), viewport.h / Math.max(1, 1 / canvasAspect), 24) * 1.22
+        : Math.max(viewport.w, viewport.h, 24) * 1.22;
     const activeCut = r?.woods.find(wood => wood.id === activeWood.id);
     const wasteRelief = p.wasteRelief ?? DEFAULT_WASTE_RELIEF;
     const hanging = p.hanger ? r?.hanging : null;
@@ -180,8 +184,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 setProposals([]);
                 setDrawingBridge(false);
                 setBridgeStart(null);
-                const cut = view === 'cut' && r?.woods.find(item => item.id === wood.id);
-                if (cut) { setFrame(cut.bounds); setCamera(defaultCamera); }
             }
         }
         setSelected(wood?.id === id ? null : id);
@@ -248,8 +250,10 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     });
 
     function fit() {
-        const visible = [...outlines.values()].flat();
-        setFrame(view === 'cut' && activeCut ? activeCut.bounds : visible.length ? bounds([...visible, ...(r?.material ?? [])]) : defaultFrame);
+        if (view !== 'cut') {
+            const visible = [...outlines.values()].flat();
+            setFrame(visible.length ? bounds([...visible, ...(r?.material ?? [])]) : defaultFrame);
+        }
         setCamera(defaultCamera);
     }
 
@@ -331,6 +335,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     });
 
     function selectView(next: View) {
+        if ((view === 'cut') !== (next === 'cut')) setCamera(defaultCamera);
         setView(next);
         setDrawingBridge(false);
         setBridgeStart(null);
@@ -662,14 +667,14 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     }
 
     const span = baseSpan / camera.zoom;
-    const left = frame.x + frame.w / 2 + camera.offset.X - span / 2;
-    const top = frame.y + frame.h / 2 + camera.offset.Y - span / 2;
+    const left = viewport.x + viewport.w / 2 + camera.offset.X - span / 2;
+    const top = viewport.y + viewport.h / 2 + camera.offset.Y - span / 2;
     const gridWidth = span * Math.max(1, canvasAspect);
     const gridHeight = span * Math.max(1, 1 / canvasAspect);
     const connected = r?.parts.length === 1;
     const pieceCount = r?.parts.length ?? 0;
-    const renderedWoods = view === 'cut' ? activeCut ? [activeCut] : [] : r?.woods ?? [];
-    const displayBounds = view === 'cut' ? activeCut?.bounds : pieceCount ? r?.bounds : undefined;
+    const renderedWoods = (view === 'cut' ? layout?.sections : r?.woods) ?? [];
+    const displayBounds = view === 'cut' ? layout?.bounds : pieceCount ? r?.bounds : undefined;
     let stageHint = chosen ? 'Drag to move · Arrow keys nudge 0.5 mm' : 'Select a layer to edit';
     if (showLoop) stageHint = 'Drag the loop along the outline';
     if (chosenBridge) stageHint = 'Drag the bridge ends · Delete to remove';
@@ -677,11 +682,9 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     if (view === '3d') stageHint = connected && hanging && !pending ? resting : 'Drag to orbit · Scroll to zoom';
     if (drawingBridge) stageHint = bridgeStart ? 'Choose the second bridge endpoint' : 'Choose the first bridge endpoint';
 
-    function exportWood() {
-        if (pending || !r || !activeCut) return;
-        const name = activeWood.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'material';
-        const filename = p.woods.length === 1 ? 'ornament.svg' : `ornament-${p.woods.indexOf(activeWood) + 1}-${name}.svg`;
-        act(() => download(svgExport(p, r, activeWood.id), filename, 'image/svg+xml'));
+    function exportLayout() {
+        if (pending || !r || !layout) return;
+        act(() => download(svgExport(p, r, layout), 'ornament.svg', 'image/svg+xml'));
     }
 
     function updateWasteRelief(changes: Partial<WasteRelief>) {
@@ -706,9 +709,9 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
 
     return <div className="studio">
         {createPortal(<ProjectToolbar onNew={() => newProject(initial([]))} onOpen={() => projectFile.current?.click()}
-            onSave={saveProject} onExport={exportWood} onUndo={() => applyHistory(true)} onRedo={() => applyHistory(false)}
+            onSave={saveProject} onExport={exportLayout} onUndo={() => applyHistory(true)} onRedo={() => applyHistory(false)}
             onExit={requestExit} canUndo={!!undo.current.length} canRedo={!!redo.current.length}
-            canExport={!pending && !!connected && !!activeCut} materialName={p.woods.length > 1 ? activeWood.name : undefined}/>, toolbar)}
+            canExport={!pending && !!connected && !!layout?.bounds}/>, toolbar)}
         <dialog ref={exitDialog} className="suite-dialog exit-dialog" aria-labelledby="exit-title" aria-describedby="exit-description">
             <h2 id="exit-title">{t("Leave CutCharm?")}</h2>
             <p id="exit-description">{t("You have unsaved changes in this project.")}</p>
@@ -793,6 +796,11 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                     <summary>{t("Export settings")}</summary>
                     <label className="field"><span>{t("Cut color")}</span><input type="color" value={p.cutColor} onChange={e => patch({ cutColor: e.currentTarget.value })}/></label>
                     <label className="field"><span>{t("Score color")}</span><input type="color" value={p.scoreColor} onChange={e => patch({ scoreColor: e.currentTarget.value })}/></label>
+                    {p.woods.length > 1 && <label className="check">
+                        <input type="checkbox" checked={p.includeLayoutGuides ?? false}
+                            onChange={e => patch({ includeLayoutGuides: e.currentTarget.checked })}/>
+                        {t("Include layout guides in SVG")}
+                    </label>}
                     <div className="property-section">
                         <label className="check"><input type="checkbox" checked={wasteRelief.enabled}
                             onChange={e => updateWasteRelief({ enabled: e.currentTarget.checked })}/>{t("Add waste grid")}</label>
@@ -801,8 +809,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                                 max={MAX_WASTE_GRID_SPACING} step={.5} onChange={spacing => updateWasteRelief({ spacing })}/>
                             <label className="field"><span>{t("Waste cut color")}</span><input type="color" value={wasteRelief.color}
                                 onChange={e => updateWasteRelief({ color: e.currentTarget.value })}/></label>
-                            {view === 'cut' && !pending && activeCut && !activeCut.wasteCuts.length
-                                ? <p className="hint">{t("No enclosed cutouts on this sheet are larger than the grid spacing.")}</p>
+                            {view === 'cut' && !pending && layout?.bounds && !layout.sections.some(sheet => sheet.wasteCuts.length)
+                                ? <p className="hint">{t("No enclosed cutouts are larger than the grid spacing.")}</p>
                                 : <p className="hint">{t("In your laser software, cut this color before the other cut lines.")}</p>}
                         </>}
                     </div>
@@ -822,9 +830,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                             <button aria-pressed={view === '3d'} onClick={() => selectView('3d')}>{t("3D preview")}</button>
                         </div>
                     </div>
-                    {view === 'cut' && p.woods.length > 1 && <label className="cut-wood"><span>{t("Cut material")}</span><select value={activeWood.id} onChange={e => selectLayer(e.currentTarget.value)}>
-                        {[...p.woods].reverse().map(wood => <option key={wood.id} value={wood.id}>{wood.name}</option>)}
-                    </select></label>}
                     {view === '3d' ? <label className="check"><input type="checkbox" checked={sway} onChange={e => setSway(e.currentTarget.checked)}/>{t("Sway")}</label> :
                         <div className="zoom">
                             {view === 'material' && <button className="pan-tool" aria-pressed={panMode} title={t("Pan canvas (hold Space or drag with middle button)")} onClick={() => setPanMode(!panMode)}>{t("Pan")}</button>}
@@ -854,8 +859,15 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                                 fillOpacity={view === 'cut' ? 1 : .57} fillRule="evenodd"/>
                             <path className="score-path" d={pathData(wood.scores, false)} fill="none" stroke={view === 'cut' ? p.scoreColor : '#644226'} strokeWidth=".28"/>
                         </g>)}
+                        {view === 'cut' && layout && layout.sections.length > 1 && <g className="cut-layout-guides">
+                            <path className="cut-layout-divider" d={pathData(layout.dividers, false)} vectorEffect="non-scaling-stroke"/>
+                            {layout.sections.map(sheet => <g key={sheet.id} className="cut-layout-label">
+                                <title>{sheet.name}</title>
+                                <path d={pathData(sheet.label, false)} vectorEffect="non-scaling-stroke"/>
+                            </g>)}
+                        </g>}
                         {view === 'material' && r?.parts.slice(1).map((part, i) => <path key={i} d={pathData(part)} fill="#df6848" opacity=".48" pointerEvents="none"/>)}
-                        {proposals.map(bridge => <path key={bridge.id} d={pathData([[bridge.a, bridge.b]], false)} stroke="#3a91c1" opacity=".8" strokeWidth={bridge.width}/>)}
+                        {view === 'material' && proposals.map(bridge => <path key={bridge.id} d={pathData([[bridge.a, bridge.b]], false)} stroke="#3a91c1" opacity=".8" strokeWidth={bridge.width}/>)}
                         {view === 'material' && visibleLayers.map(layer => <path key={layer.id}
                             data-canvas-layer={layer.id} d={pathData(outlines.get(layer.id) ?? [], layer.type === 'shape')}
                             fill={layer.type === 'shape' ? 'transparent' : 'none'} stroke="transparent" strokeWidth={span / 75}/>)}
@@ -901,7 +913,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                         {bridgeStart && <circle cx={bridgeStart.X} cy={bridgeStart.Y} r="1.5" fill="#237d75"/>}
                     </svg>}
                     {!layerCount && <div className="empty-canvas">{t("Add a shape to start")}</div>}
-                    {!!layerCount && view === 'cut' && !pending && !activeCut && <div className="empty-canvas">{t("No cut paths in {material}", { material: activeWood.name || t("this material layer") })}</div>}
+                    {!!layerCount && view === 'cut' && !pending && !layout?.bounds && <div className="empty-canvas">{t("No cut paths in visible materials")}</div>}
                 </div>
                 <div className="stage-footer">
                     <span>{displayBounds ? `${displayBounds.w.toFixed(1)} × ${displayBounds.h.toFixed(1)} mm` : t("Millimetres")}</span>

@@ -178,6 +178,7 @@ export interface Project {
     cutColor: string;
     scoreColor: string;
     wasteRelief?: WasteRelief;
+    includeLayoutGuides?: boolean;
 }
 
 type SingleWoodProject = Omit<Project, 'version' | 'woods'> & {
@@ -265,6 +266,8 @@ export function parseProject(text: string): Project {
     finite(p.hole, 1, 15);
     finite(p.rim, 1, 10);
     finite(p.bridgeWidth, .5, 10);
+    if (p.includeLayoutGuides !== undefined && typeof p.includeLayoutGuides !== 'boolean')
+        throw Error('Invalid layout guide setting.');
     if (p.wasteRelief !== undefined) {
         const relief = p.wasteRelief;
         if (!relief || typeof relief.enabled !== 'boolean' || typeof relief.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(relief.color))

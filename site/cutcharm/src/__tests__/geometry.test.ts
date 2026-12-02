@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { area, boolean, bounds, circle, clipLines, compile, components, layerOutline, offset, pathData, rect, solid, stroke, suggestBridges, svgExport, transform } from '../geometry';
+import { area, boolean, bounds, circle, clipLines, compile, components, cutLayout, layerOutline, offset, pathData, rect, solid, stroke, suggestBridges, svgExport, transform } from '../geometry';
 import { DEFAULT_WASTE_RELIEF, initial, parseProject, scoreLayer, shapeLayer, woodLayer, FILL_PATTERNS, LEAF_STYLES, PACKED_SHAPES, SHAPES, type Bridge, type Layer, type Project } from '../model';
 import nested from '../../examples/nested.ornament.json';
 import snowman from '../../examples/snowman.ornament.json';
@@ -55,8 +55,11 @@ describe('manufacturing geometry', () => {
             if (a.X === b.X) expect(b.Y <= 0 || a.Y >= 10).toBe(true);
             else expect(b.X <= -10 || a.X >= 10).toBe(true);
         }
-        expect(svgExport(p, result, backing.id)).not.toContain('id="waste-relief"');
-        expect(svgExport(p, result, face.id)).toContain('id="waste-relief"');
+        const svg = svgExport(p, result);
+        expect(svg).not.toContain('id="material-1-backing-waste-relief"');
+        expect(svg).toContain('id="material-2-face-waste-relief"');
+        expect(svg.indexOf('id="material-2-face-waste-relief"')).toBeLessThan(svg.indexOf('id="material-2-face-cut"'));
+        expect(() => svgExport({ ...p, scoreColor: p.wasteRelief.color }, result)).toThrow('different color for waste relief');
     });
 
     it('preserves holes and winding through union and offsets', () => {
@@ -154,11 +157,43 @@ describe('wood stacks', () => {
         expect(hasWood(top.material, 0, 0)).toBe(false);
         expect(back.scores).toHaveLength(1);
         expect(top.scores).toHaveLength(0);
-        const backFile = svgExport(saved, result, back.id), topFile = svgExport(saved, result, top.id);
-        expect(backFile).toContain('width="120mm"');
-        expect(topFile).toContain('width="70mm"');
-        expect(topFile).toContain(`d="${pathData(top.material)}"`);
-        expect(backFile).toContain(`d="${pathData(back.scores, false)}"`);
+        const layout = cutLayout(saved.woods, result);
+        const [backSection, frontSection] = layout.sections;
+        expect(backSection.bounds).toMatchObject({ w: 120, h: 120 });
+        expect(frontSection.bounds).toMatchObject({ w: 70, h: 70 });
+        expect(frontSection.bounds.x).toBeGreaterThan(backSection.bounds.x + backSection.bounds.w);
+        expect(bounds(backSection.scores).w).toBe(40);
+        expect(bounds(frontSection.material)).toEqual(frontSection.bounds);
+        expect(layout.dividers).toHaveLength(1);
+        expect(bounds(backSection.label).y + bounds(backSection.label).h).toBeLessThan(backSection.bounds.y);
+
+        const svg = svgExport(saved, result, layout);
+        expect(svg).toContain('width="206mm" height="134mm" viewBox="0 0 206 134"');
+        expect(svg).toContain('id="material-1-maple" inkscape:groupmode="layer" inkscape:label="Maple"');
+        expect(svg).toContain('id="material-2-walnut" inkscape:groupmode="layer" inkscape:label="Walnut"');
+        expect(svg).toContain(`d="${pathData(frontSection.material)}"`);
+        expect(svg).toContain(`d="${pathData(backSection.scores, false)}"`);
+        expect(svg).not.toContain('id="layout-guides"');
+    });
+
+    it('exports layout guides separately and escapes material names', () => {
+        const layer = { ...shapeLayer('circle'), size: 60 };
+        const before = woodLayer('Birch & <felt>', [layer]);
+        const after = woodLayer('Wölfe "foam"', [{ ...layer, id: 'foam-shape' }]);
+        const hidden = { ...woodLayer('Hidden', [{ ...layer, id: 'hidden-shape' }]), visible: false };
+        const empty = woodLayer('Empty');
+        const projectWithGuides = { ...project([]), woods: [before, after, hidden, empty], includeLayoutGuides: true, cutColor: '#7a7a7a' };
+        const saved = parseProject(JSON.stringify(projectWithGuides));
+        const layout = cutLayout(saved.woods, compile(saved));
+        expect(layout.sections.map(section => section.name)).toEqual([before.name, after.name]);
+        expect(layout.sections.every(section => section.label.length > 0)).toBe(true);
+        const svg = svgExport(saved);
+        expect(svg).toContain('inkscape:label="Birch &amp; &lt;felt&gt;"');
+        expect(svg).toContain('inkscape:label="Wölfe &quot;foam&quot;"');
+        expect(svg).toContain('id="layout-guides" inkscape:groupmode="layer" inkscape:label="Layout guides" fill="none" stroke="#8a6e58"');
+        expect(svg).toContain(`d="${pathData(layout.dividers, false)}"`);
+        expect(svg).toContain(`d="${pathData(layout.sections[1].label, false)}"`);
+        expect(() => parseProject(JSON.stringify({ ...saved, includeLayoutGuides: 'yes' }))).toThrow('layout guide');
     });
 
     it('allows separate cutouts to be glued to backing and detects gaps between wood faces', () => {

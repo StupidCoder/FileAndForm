@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boolean, centerOfGravity, circle, compile, pathData, rect, svgExport } from '../geometry';
+import { boolean, centerOfGravity, circle, compile, cutLayout, pathData, rect, svgExport } from '../geometry';
 import { initial, shapeLayer, parseProject, woodLayer } from '../model';
 import { perimeter } from '../perimeter';
 
@@ -77,11 +77,13 @@ describe('hanging loop', () => {
         expect(angle).toBeCloseTo(0, 3);
 
         const hole = [circle(.4, pivot.X, pivot.Y)];
+        const layout = cutLayout(p.woods, result);
+        const svg = svgExport(p, result, layout);
         for (const [index, layer] of result.woods.entries()) {
             const original = before.woods[index];
             expect(boolean(layer.material, original.material, 'difference').length > 0).toBe(layer.id === middle.id);
             expect(boolean(layer.material, hole, 'intersection')).toEqual([]);
-            expect(svgExport(p, result, layer.id)).toContain(`d="${pathData(layer.material)}"`);
+            expect(svg).toContain(`d="${pathData(layout.sections[index].material)}"`);
         }
         expect(boolean(before.woods[0].material, hole, 'intersection')).not.toEqual([]);
         expect(boolean(before.woods[2].material, hole, 'intersection')).not.toEqual([]);
