@@ -18,6 +18,8 @@ Use **Open** to load a project file exported from Ornament Studio.
   egg, snowflake, crescent moon, bell, scalloped medallion, ghost, flower,
   butterfly, or imported SVG to the selected material layer. Click a shape or its row to
   edit its properties.
+- Open **⋯** on the selected row to duplicate or delete a shape layer, or to
+  delete a material layer. Right-clicking a row opens the same actions.
 - **Uniform scaling** in Properties links the width and height of a Circle or
   Rectangle. Turn it off to edit the dimensions independently or drag the
   corner along either of the shape's axes. Start with a Circle to make an

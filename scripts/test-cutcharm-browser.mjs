@@ -127,15 +127,31 @@ try {
   await expect.poll(() => page.locator('.brand-mark').evaluate(image => image.naturalWidth)).toBe(144);
   await expect(exportSvg).toBeEnabled();
 
-  for (const action of ['Add material', 'Duplicate', 'Delete']) {
-    await expect(button(action)).toHaveAttribute('title', action);
-    await expect(button(action).locator('svg')).toHaveCount(1);
-  }
+  await expect(button('Add material')).toHaveAttribute('title', 'Add material');
+  await expect(button('Add material').locator('svg')).toHaveCount(1);
   await expect(button('Raise layer')).toHaveCount(0);
   await expect(button('Lower layer')).toHaveCount(0);
-  await button('Duplicate').click();
+  const circleActions = button('Actions for Circle');
+  await expect(circleActions.locator('svg')).toHaveCount(1);
+  const circleMenu = page.getByRole('menu', { name: 'Actions for Circle', exact: true });
+  await circleActions.press('Enter');
+  const duplicateCircle = circleMenu.getByRole('menuitem', { name: 'Duplicate layer' });
+  await expect(duplicateCircle).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(circleMenu.getByRole('menuitem', { name: 'Delete layer' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(circleMenu).toBeHidden();
+  await expect(circleActions).toBeFocused();
+  await circleActions.press('Enter');
+  await expect(duplicateCircle).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(circleMenu).toBeHidden();
+  await circleActions.click();
+  await page.screenshot({ path: 'test-results/cutcharm-layer-menu.png' });
+  await duplicateCircle.click();
   await expect(stack.first()).toHaveText('Circle copy');
-  await button('Delete').click();
+  await button('Actions for Circle copy').click();
+  await page.getByRole('menuitem', { name: 'Delete layer', exact: true }).click();
   await expect(stack).toHaveText(['Circle']);
 
   for (const view of ['Design', 'Cut layout']) {
@@ -1112,13 +1128,16 @@ try {
     const height = Number(output.match(/height="([\d.]+)mm"/)?.[1]);
     assert(Math.abs(height - expectedHeight) < .01, `Unexpected SVG height for ${layer}: ${height} mm`);
   }
-  await select('Cut material').selectOption({ label: 'Middle' });
-  await expect(button('Delete material layer').locator('svg')).toHaveCount(1);
+  await select('Cut material').selectOption({ label: 'Front' });
   await field('Show Middle').uncheck();
   await expect(page.getByText('The selected layer needs visible material for the loop.')).toBeVisible();
   await field('Show Middle').check();
   await expect(page.getByText('The selected layer needs visible material for the loop.')).toBeHidden();
-  await button('Delete material layer').click();
+  await woodRow('Middle').click({ button: 'right' });
+  const middleMenu = page.getByRole('menu', { name: 'Actions for Middle' });
+  await expect(middleMenu.getByRole('menuitem', { name: 'Duplicate layer' })).toHaveCount(0);
+  await middleMenu.getByRole('menuitem', { name: 'Delete material layer' }).click();
+  await expect(woodNames).toHaveText(['Front', 'Back']);
   await expect(loopMaterial).toHaveValue('');
   await button('Undo').click();
   await expect(loopMaterial.locator('option:checked')).toHaveText('Middle');
@@ -1135,6 +1154,16 @@ try {
       elements.every(element => element.scrollWidth <= element.clientWidth)), `Controls must fit at ${width}px`);
   }
   await mobile.setViewportSize({ width: 390, height: 844 });
+  await mobile.getByRole('button', { name: 'Actions for Circle', exact: true }).tap();
+  const mobileMenu = mobile.getByRole('menu', { name: 'Actions for Circle', exact: true });
+  const menuBounds = await mobileMenu.boundingBox();
+  assert(menuBounds.x >= 0 && menuBounds.y >= 0 && menuBounds.x + menuBounds.width <= 390 && menuBounds.y + menuBounds.height <= 844);
+  await mobile.screenshot({ path: 'test-results/cutcharm-layer-menu-mobile.png' });
+  await mobileMenu.getByRole('menuitem', { name: 'Duplicate layer' }).tap();
+  await expect(mobile.locator('.layer-name strong').first()).toHaveText('Circle copy');
+  await mobile.getByRole('button', { name: 'Actions for Circle copy', exact: true }).tap();
+  await mobile.getByRole('menuitem', { name: 'Delete layer', exact: true }).tap();
+  await expect(mobile.locator('.layer-name strong')).toHaveText(['Circle']);
   await mobile.getByRole('button', { name: 'New', exact: true }).tap();
   await mobile.getByRole('button', { name: 'Add Christmas tree', exact: true }).tap();
   await mobile.getByRole('combobox', { name: 'Tree style' }).selectOption('detailed');

@@ -92,7 +92,10 @@
     position: relative; display: grid; align-items: center; grid-template-columns: 28px minmax(0, 1fr) 28px;
     min-height: 46px; background: var(--surface); border: 1px solid var(--edge); border-radius: 5px;
 }
-.layer.selected { background: var(--selected); border-color: var(--accent); }
+.layer.selected {
+    grid-template-columns: 28px minmax(0, 1fr) 24px 28px;
+    background: var(--selected); border-color: var(--accent);
+}
 .wood-row { background: var(--soft); }
 .wood-row.current-wood { border-color: var(--accent); }
 .wood-row.drop-inside { box-shadow: inset 0 0 0 2px var(--accent); }
@@ -113,7 +116,28 @@
 }
 .layer.drop-before::before { top: -4px; }
 .layer.drop-after::after { bottom: -4px; }
-.layer-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+.studio .layer-menu-trigger {
+    display: grid; place-items: center; padding: 0; width: 26px; min-height: 34px;
+    background: transparent; border-color: transparent; anchor-name: --layer-actions;
+}
+.layer-menu-trigger svg { width: 17px; height: 17px; fill: currentColor; }
+.layer-menu {
+    position: fixed; inset: auto; margin: 0; padding: 4px; min-width: max-content;
+    border: 1px solid var(--edge); border-radius: 6px; background: var(--surface); color: var(--ink);
+    box-shadow: 0 4px 12px #0002;
+}
+@supports (position-area: bottom span-left) {
+    .layer-menu {
+        position-anchor: --layer-actions; position-area: bottom span-left;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+        margin-block-start: 4px;
+    }
+}
+.studio .layer-menu button {
+    display: block; width: 100%; min-height: 36px; text-align: start;
+    border-color: transparent; background: transparent; padding-inline: 10px;
+}
+.studio .layer-menu button:focus-visible { background: var(--selected); outline-offset: -2px; }
 .cut-wood { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .cut-wood select { max-width: 130px; min-width: 0; border: 1px solid var(--edge); border-radius: 5px; padding: 4px; background: var(--surface); }
 .project-controls { border-top: 1px solid var(--edge); padding: 9px 0; }

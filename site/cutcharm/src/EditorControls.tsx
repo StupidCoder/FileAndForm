@@ -1,5 +1,5 @@
 import { t } from './i18n';
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import {
     label, layerFillPattern, hasResizableAxes, shapeAspect, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, MIN_ASPECT, MAX_ASPECT,
     MODES, PATTERNS, SCORE_STYLES, MAZE_STYLES, TREE_STYLES, LEAF_STYLES, SNOWFLAKE_TIPS, PACKED_SHAPES, WOOD_LIMIT,
@@ -60,21 +60,70 @@ function SeedControl({ value, onChange, label = 'Random seed', action = 'Randomi
 }
 export type LayerDrop = { woodId: string; layerId?: string; after: boolean };
 
-const layerActionIcons = {
-    add: 'M12 5v14M5 12h14',
-    duplicate: 'M8 16H4V4h12v4M8 8h12v12H8z',
-    delete: 'M4 6h16M9 6V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7',
-};
-
-function LayerAction({ icon, label, onClick, disabled }: {
-    icon: keyof typeof layerActionIcons;
-    label: string;
-    onClick: () => void;
-    disabled: boolean;
-}) {
+function AddMaterialButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
+    const label = t("Add material");
     return <button type="button" className="layer-action" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={layerActionIcons[icon]}/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </button>;
+}
+
+function LayerMenu({ name, onDuplicate, onDelete, canDelete }: {
+    name: string;
+    onDuplicate?: () => void;
+    onDelete: () => void;
+    canDelete: boolean;
+}) {
+    const id = useId();
+    const trigger = useRef<HTMLButtonElement>(null);
+    const menu = useRef<HTMLDivElement>(null);
+    const label = t("Actions for {name}", { name: name || t(onDuplicate ? "Layer" : "Material layer") });
+    const actions = (panel: HTMLDivElement) => [...panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const handleKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+        event.stopPropagation();
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const items = actions(event.currentTarget);
+        if (!items.length) return;
+        const index = items.findIndex(item => item === document.activeElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+            : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[next].focus();
+    };
+    const run = (action: () => void) => {
+        menu.current?.hidePopover();
+        action();
+    };
+    return <>
+        <button ref={trigger} type="button" className="layer-menu-trigger" popoverTarget={id}
+            aria-label={label} aria-haspopup="menu" title={label}>
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+                <circle cx="4" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="16" cy="10" r="1.5"/>
+            </svg>
+        </button>
+        <div ref={menu} className="layer-menu" id={id} popover="auto" role="menu" aria-label={label} tabIndex={-1}
+            onToggle={event => {
+                if (event.newState !== 'open') return;
+                const panel = event.currentTarget;
+                if (!CSS.supports('position-area', 'bottom span-left')) {
+                    const anchor = trigger.current!.getBoundingClientRect();
+                    const top = anchor.bottom + panel.offsetHeight + 4 > window.innerHeight
+                        ? anchor.top - panel.offsetHeight - 4 : anchor.bottom + 4;
+                    panel.style.left = `${Math.max(4, anchor.right - panel.offsetWidth)}px`;
+                    panel.style.top = `${Math.max(4, top)}px`;
+                }
+                (actions(panel)[0] ?? panel).focus({ preventScroll: true });
+            }}
+            onKeyDown={handleKeys}
+            onBlur={event => {
+                if (event.relatedTarget && event.relatedTarget !== trigger.current &&
+                    !event.currentTarget.contains(event.relatedTarget) && event.currentTarget.matches(':popover-open'))
+                    event.currentTarget.hidePopover();
+            }}>
+            {onDuplicate && <button type="button" role="menuitem" tabIndex={-1} onClick={() => run(onDuplicate)}>{t("Duplicate layer")}</button>}
+            <button type="button" role="menuitem" tabIndex={-1} disabled={!canDelete}
+                onClick={() => run(onDelete)}>{t(onDuplicate ? "Delete layer" : "Delete material layer")}</button>
+        </div>
+    </>;
 }
 
 export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility, onDrop, onDuplicate, onDelete, onAddWood }: {
@@ -89,10 +138,33 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
     onAddWood: () => void;
 }) {
     const list = useRef<HTMLUListElement>(null);
+    const [contextRow, setContextRow] = useState<string | null>(null);
     const [drop, setDrop] = useState<(LayerDrop & { wood: boolean }) | null>(null);
     const drag = useRef<{ id: string; wood: boolean; drop: typeof drop } | null>(null);
     const scroll = useRef(0);
     useEffect(() => () => cancelAnimationFrame(scroll.current), []);
+    useLayoutEffect(() => {
+        if (contextRow !== (selected ?? activeWood.id)) return;
+        const trigger = list.current?.querySelector<HTMLButtonElement>('.layer.selected .layer-menu-trigger');
+        if (trigger && !trigger.nextElementSibling?.matches(':popover-open')) {
+            trigger.focus({ preventScroll: true });
+            trigger.click();
+        }
+        setContextRow(null);
+    }, [contextRow, selected, activeWood.id]);
+
+    function openContext(event: MouseEvent, id: string) {
+        event.preventDefault();
+        onSelect(id);
+        setContextRow(id);
+    }
+
+    function runLayerAction(action: () => void) {
+        action();
+        requestAnimationFrame(() => {
+            list.current?.querySelector<HTMLButtonElement>('.layer.selected :is(.layer-name, .wood-name)')?.focus({ preventScroll: true });
+        });
+    }
     const start = (e: PointerEvent<HTMLButtonElement>, id: string, wood: boolean) => {
         if (e.button !== 0) return;
         drag.current = { id, wood, drop: null };
@@ -152,10 +224,10 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
         onPointerCancel={() => end(false)} onLostPointerCapture={() => end(false)}>⠿</button>;
     const dropMark = (match: boolean) => match && drop ? drop.after ? ' drop-after' : ' drop-before' : '';
     return <section className="layer-panel">
-        <div className="panel-heading"><h2>{t("Layers")}</h2><LayerAction icon="add" label={t("Add material")} onClick={onAddWood} disabled={woods.length >= WOOD_LIMIT}/></div>
+        <div className="panel-heading"><h2>{t("Layers")}</h2><AddMaterialButton onClick={onAddWood} disabled={woods.length >= WOOD_LIMIT}/></div>
         <ul className="layers wood-stack" ref={list} aria-label={t("Material layers")}>
             {[...woods].reverse().map(wood => <li key={wood.id} data-wood-id={wood.id}>
-                <div data-wood-row="" className={`layer wood-row${activeWood.id === wood.id ? ' current-wood' : ''}${!selected && activeWood.id === wood.id ? ' selected' : ''}${drop?.woodId === wood.id && !drop.layerId ? drop.wood ? dropMark(true) : ' drop-inside' : ''}`}>
+                <div data-wood-row="" onContextMenu={event => openContext(event, wood.id)} className={`layer wood-row${activeWood.id === wood.id ? ' current-wood' : ''}${!selected && activeWood.id === wood.id ? ' selected' : ''}${drop?.woodId === wood.id && !drop.layerId ? drop.wood ? dropMark(true) : ' drop-inside' : ''}`}>
                     {grip(wood.id, wood.name)}
                     <button className="wood-name" aria-pressed={!selected && activeWood.id === wood.id} onClick={() => onSelect(wood.id)}>
                         <span className="wood-swatch" style={{ backgroundColor: wood.color }} aria-hidden="true"/>
@@ -163,9 +235,11 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
                     </button>
                     <input className="layer-visible" type="checkbox" checked={wood.visible} aria-label={t("Show {name}", { name: wood.name })}
                         onChange={e => onVisibility(wood.id, e.currentTarget.checked)}/>
+                    {!selected && activeWood.id === wood.id && <LayerMenu name={wood.name} canDelete={woods.length > 1}
+                        onDelete={() => runLayerAction(onDelete)}/>}
                 </div>
                 {!!wood.layers.length && <ul className="layers wood-children" aria-label={t("Shapes in {name}", { name: wood.name })}>
-                    {[...wood.layers].reverse().map(layer => <li key={layer.id} data-layer-id={layer.id}
+                    {[...wood.layers].reverse().map(layer => <li key={layer.id} data-layer-id={layer.id} onContextMenu={event => openContext(event, layer.id)}
                         className={`layer${selected === layer.id ? ' selected' : ''}${dropMark(drop?.layerId === layer.id)}`}>
                         {grip(layer.id, layer.name, wood)}
                         <button className="layer-name" aria-pressed={selected === layer.id} onClick={() => onSelect(layer.id)}>
@@ -173,14 +247,12 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
                         </button>
                         <input className="layer-visible" type="checkbox" checked={layer.visible} aria-label={t("Show {name}", { name: layer.name })}
                             onChange={e => onVisibility(layer.id, e.currentTarget.checked)}/>
+                        {selected === layer.id && <LayerMenu name={layer.name} canDelete
+                            onDuplicate={() => runLayerAction(onDuplicate)} onDelete={() => runLayerAction(onDelete)}/>}
                     </li>)}
                 </ul>}
             </li>)}
         </ul>
-        <div className="layer-actions">
-            <LayerAction icon="duplicate" label={t("Duplicate")} onClick={onDuplicate} disabled={!selected}/>
-            <LayerAction icon="delete" label={t(selected ? "Delete" : "Delete material layer")} onClick={onDelete} disabled={!selected && woods.length < 2}/>
-        </div>
     </section>;
 }
 
