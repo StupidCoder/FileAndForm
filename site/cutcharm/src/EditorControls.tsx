@@ -365,6 +365,8 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                 </>}
                 {layer.shape === 'ghost' && <label className="check"><input type="checkbox" checked={layer.ghostFace ?? true}
                     onChange={e => onChange({ ...layer, ghostFace: e.currentTarget.checked })}/>{t("Face cutouts")}</label>}
+                {layer.shape === 'gingerbread-man' && <label className="check"><input type="checkbox" checked={layer.gingerbreadIcing ?? true}
+                    onChange={e => onChange({ ...layer, gingerbreadIcing: e.currentTarget.checked })}/>{t("Icing cutouts")}</label>}
                 {layer.shape === 'flower' && <Num label={t("Petal rings")} min={1} max={3} value={layer.flowerRings ?? DEFAULT_FLOWER_RINGS}
                     onChange={rings => onChange({ ...layer, flowerRings: Math.round(rings) })}/>}
                 {layer.shape === 'butterfly' && <label className="check"><input type="checkbox" checked={layer.butterflyAntennae ?? true}
@@ -476,7 +478,7 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                             <Num label={t("Overlap (%)")} min={0} max={90} value={layer.guillocheOverlap ?? DEFAULT_GUILLOCHE_OVERLAP}
                                 onChange={guillocheOverlap => onChange({ ...layer, guillocheOverlap })}/>
                         </> :
-                        <Num label={t({ rays: 'Rays', spiral: 'Spiral arms', grid: 'Grid divisions' }[pattern])} min={1} max={24}
+                        <Num label={t({ rays: 'Rays', spiral: 'Spiral arms', grid: 'Grid divisions', 'easter-egg': 'Zigzags' }[pattern])} min={1} max={24}
                         value={layer.count} onChange={count => onChange({ ...layer, count: Math.round(count) })}/>}
                     <Num label={t("Pattern width (mm)")} min={.4} max={12} step={.1} value={layer.width} onChange={width => onChange({ ...layer, width })}/>
                     {pattern === 'spiral' && <Num label={t("Turns")} min={.15} max={3} step={.05} value={layer.turns} onChange={turns => onChange({ ...layer, turns })}/>}

@@ -1,4 +1,4 @@
-import { cubicPoints } from './curves';
+import { cubicPoints, taperedStroke } from './curves';
 import { seededRange } from './patternRandom';
 import type { Paths, Point, SnowflakeTip } from './model';
 
@@ -69,6 +69,28 @@ function oval(x: number, y: number, width: number, height: number, samples = 40)
         const angle = 2 * Math.PI * i / samples;
         return point(x + width * Math.cos(angle), y + height * Math.sin(angle));
     });
+}
+
+export function gingerbreadProfile() {
+    const side = curvedPath(point(0, -1), [
+        [point(.23, -1), point(.36, -.87), point(.36, -.67)],
+        [point(.36, -.56), point(.29, -.48), point(.20, -.43)],
+        [point(.40, -.46), point(.62, -.52), point(.76, -.43)],
+        [point(.90, -.35), point(.91, -.18), point(.77, -.12)],
+        [point(.63, -.06), point(.42, -.14), point(.31, -.12)],
+        [point(.29, .20), point(.40, .42), point(.51, .65)],
+        [point(.59, .82), point(.49, .92), point(.36, .92)],
+        [point(.18, .92), point(.18, .63), point(.11, .53)],
+        [point(.07, .46), point(.035, .43), point(0, .43)],
+    ]);
+    const outline = [...side, ...side.slice(1, -1).reverse().map(({ X, Y }) => point(-X, Y))];
+    const smile = cubicPoints(point(-.13, -.64), point(-.075, -.55), point(.075, -.55), point(.13, -.64), 20);
+    const openings = [
+        oval(-.12, -.77, .043, .048), oval(.12, -.77, .043, .048),
+        taperedStroke(smile, .052, .052),
+        ...[-.21, 0, .21].map(y => oval(0, y, .056, .056)),
+    ];
+    return { outline, openings };
 }
 
 export function cloudParts(puffs: number, flatBase: boolean, seed: number): Paths {

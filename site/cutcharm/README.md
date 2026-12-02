@@ -45,6 +45,8 @@ Use **Open** to load a project file exported from Ornament Studio.
 - **Crescent moon** has adjustable thickness and a **Blunt tips** option.
   **Bell** has a flared rim and an optional clapper. **Scalloped medallion**
   has independent controls for scallop count and depth.
+- **Gingerbread Man** has rounded arms and legs, with optional cutouts for
+  the eyes, smile, and buttons.
 - **Ghost** has a curved hood, a wavy hem, and optional face cutouts.
   **Flower** has a petal-shaped edge and one to three rings of petal openings.
   **Butterfly** has mirrored wings and optional antennae. Each has a seed
@@ -90,6 +92,9 @@ Use **Open** to load a project file exported from Ornament Studio.
   thinnest vein.
 - **Guilloché** makes wavy concentric bands with controls for lobes, spacing,
   and overlap. Cut Guilloché adds short links where neighboring bands do not meet.
+- **Easter Egg** adds stripes, a zigzag, and two rows of dots. Use **Zigzags**
+  to adjust the repeat across the shape. Cut fills punch the dots through
+  connected bands, and scoring marks the dots directly on the material.
 - **Maze**, **Packed shapes**, **Voronoi**, **Branching scrollwork**, and
   **Truchet curves** save a **Random seed**. Enter a seed to reuse a layout, or
   click the dice to generate a new one. This works in fill and scoring.

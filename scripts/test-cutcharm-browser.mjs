@@ -308,6 +308,35 @@ try {
   await expect(field('Branch pairs')).toHaveValue('6');
   await expect(field('Trunk length (%)')).toHaveValue('128');
 
+  console.log('Checking Gingerbread Man and Easter Egg');
+  await button('New').click();
+  await add('Gingerbread Man', undefined, 100);
+  await expect(exportSvg).toBeEnabled();
+  const decorated = await material.getAttribute('d');
+  await page.screenshot({ path: 'test-results/cutcharm-gingerbread-man.png' });
+  await field('Icing cutouts').uncheck();
+  await expect(material).not.toHaveAttribute('d', decorated);
+  await expect(exportSvg).toBeEnabled();
+
+  await button('New').click();
+  await add('Egg', undefined, 110);
+  await select('Mode').selectOption('outlined');
+  await expect(exportSvg).toBeEnabled();
+  const eggRim = await material.getAttribute('d');
+  await select('Fill pattern').selectOption('easter-egg');
+  await expect(material).not.toHaveAttribute('d', eggRim);
+  await expect(exportSvg).toBeEnabled();
+  await page.screenshot({ path: 'test-results/cutcharm-easter-egg.png' });
+  const bandedEgg = await material.getAttribute('d');
+  await field('Zigzags').fill('5');
+  await expect(material).not.toHaveAttribute('d', bandedEgg);
+  await expect(exportSvg).toBeEnabled();
+  await add('Egg', undefined, 110);
+  await select('Mode').selectOption('scoring');
+  await select('Score pattern').selectOption('easter-egg');
+  await expect(scoreFill).toHaveAttribute('d', /^M/);
+  await expect(exportSvg).toBeEnabled();
+
   console.log('Checking Star-and-cross lattice, Leaf veins, Truchet curves, and Guilloché');
   for (const [shape, pattern, setting, value] of [
     ['Scalloped medallion', 'star-and-cross', 'Tile size (mm)', '20'],

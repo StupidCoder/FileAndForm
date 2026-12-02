@@ -16,9 +16,9 @@ import { singleText } from './single-line-text';
 import { voronoiOpenings } from './voronoi';
 import { growScrollwork } from './scrollwork';
 import { leafOutline } from './leaf';
-import { bellOutline, butterflyProfile, cloudParts, flowerProfile, ghostProfile, scallopedOutline, snowflakeArms, treeParts } from './ornamentShapes';
+import { bellOutline, butterflyProfile, cloudParts, flowerProfile, ghostProfile, gingerbreadProfile, scallopedOutline, snowflakeArms, treeParts } from './ornamentShapes';
 import { leaflessTreeParts, reshapeTree } from './treeShapes';
-import { guillochePaths, starLattice, truchetLines } from './geometricFills';
+import { easterEggBands, guillochePaths, starLattice, truchetLines } from './geometricFills';
 import { taperedVein, veinFork, veinGuides } from './leafVeins';
 const S = 1000;
 const ints = (ps: Paths) => ps.map(p => p.map(v => ({ X: Math.round(v.X * S), Y: Math.round(v.Y * S) })));
@@ -209,6 +209,10 @@ function localOutline(l: ShapeLayer): Paths {
         case 'ghost': {
             const { outline, openings } = ghostProfile(l.shapeSeed ?? 0);
             return fitProfile(outline, l.ghostFace === false ? [] : openings, l.size);
+        }
+        case 'gingerbread-man': {
+            const { outline, openings } = gingerbreadProfile();
+            return fitProfile(outline, l.gingerbreadIcing === false ? [] : openings, l.size);
         }
         case 'flower': {
             const { outline, openings } = flowerProfile(Math.round(l.flowerRings ?? DEFAULT_FLOWER_RINGS), l.shapeSeed ?? 0);
@@ -515,6 +519,17 @@ function patternStrips(l: ShapeLayer, pattern: FillPattern, shape: Paths, rotati
     const origin = rotation ? transform([[center]], inverse)[0][0] : center;
     const patternSpace = rotation ? transform(shape, inverse) : shape;
     const box = bounds(patternSpace);
+    if (pattern === 'easter-egg') {
+        const { lines, dotLines, dotCenters, dotRadius } = easterEggBands(box, rotation ? bounds(shape) : box, origin, count, l.width);
+        const strokes = strokePattern(lines, l.width, C.EndType.etOpenSquare);
+        const dots = dotCenters.map(({ X, Y }) => circle(dotRadius, X, Y));
+        if (l.design === 'scoring') return boolean(strokes, dots);
+        // Perforate a continuous band to keep the dots from becoming loose pieces.
+        const bands = strokePattern(dotLines, 2 * (dotRadius + l.width), C.EndType.etOpenSquare);
+        const safeDots = offset(patternSpace, -(l.border + l.width / 2));
+        const holes = dots.filter(dot => !boolean([dot], safeDots, 'difference').length);
+        return boolean(boolean(strokes, bands), holes, 'difference');
+    }
     if (pattern === 'star-and-cross' || pattern === 'truchet') {
         const defaultSize = pattern === 'star-and-cross' ? DEFAULT_LATTICE_TILE : DEFAULT_TRUCHET_TILE;
         const pitch = Math.max(l.tileSize ?? defaultSize, 4 * l.width, Math.max(box.w, box.h) / 40);

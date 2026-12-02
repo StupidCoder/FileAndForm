@@ -105,3 +105,22 @@ export function guillochePaths(origin: Point, near: number, far: number, pitch: 
     }
     return { rings, links };
 }
+
+export function easterEggBands(box: Bounds, size: Bounds, origin: Point, count: number, width: number) {
+    const pitch = Math.max(size.w / count, width * 3);
+    const grid = tiles(box, origin, pitch);
+    const left = box.x - width, right = box.x + box.w + width;
+    const line = (y: number) => [{ X: left, Y: y }, { X: right, Y: y }];
+    const amplitude = Math.min(size.h * .085, pitch * .47);
+    const zigzag = Array.from({ length: 2 * (grid.right - grid.left) + 1 }, (_, step) => ({
+        X: origin.X + (grid.left + step / 2) * pitch,
+        Y: origin.Y + (step % 2 ? amplitude : -amplitude),
+    }));
+    const stripeLines = [-.37, .37].map(at => line(origin.Y + at * size.h));
+    const dotRows = [-.22, .22].map(at => origin.Y + at * size.h);
+    const dotCenters = dotRows.flatMap((Y, row) => Array.from({ length: grid.right - grid.left }, (_, i) => ({
+        X: origin.X + (grid.left + i + row * .5) * pitch, Y,
+    })));
+    const dotRadius = Math.min(pitch * .24, size.h * .042);
+    return { lines: [zigzag, ...stripeLines], dotLines: dotRows.map(line), dotCenters, dotRadius };
+}

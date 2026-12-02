@@ -603,6 +603,39 @@ describe('shape layers', () => {
         expect(layerOutline(butterfly)).not.toEqual(layerOutline({ ...butterfly, butterflyAntennae: false }));
     });
 
+    it('cuts the gingerbread outline as one piece with optional icing details', () => {
+        const layer = { ...shapeLayer('gingerbread-man'), size: 95 };
+        const decorated = compile(project([layer]));
+        expect(decorated.parts).toHaveLength(1);
+        expect(decorated.parts[0]).toHaveLength(7);
+        const saved = parseProject(JSON.stringify(project([{ ...layer, gingerbreadIcing: false }])));
+        const plain = compile(saved);
+        expect(plain.parts).toHaveLength(1);
+        expect(plain.parts[0]).toHaveLength(1);
+        expect(plain.bounds).toEqual(decorated.bounds);
+        expect(svgExport(saved, plain)).toContain('id="cut"');
+    });
+
+    it('keeps Easter Egg dots in connected cut bands and marks them in scoring mode', () => {
+        const egg = { ...shapeLayer('egg'), size: 100 };
+        const outline = { ...egg, design: 'outlined' as const, pattern: 'easter-egg' as const };
+        const saved = parseProject(JSON.stringify(project([outline])));
+        const cut = compile(saved);
+        expect(cut.parts).toHaveLength(1);
+        expect(hasWood(cut.material, 0, -22)).toBe(false);
+        expect(hasWood(cut.material, 0, -25)).toBe(true);
+        expect(hasWood(cut.material, 0, -37)).toBe(true);
+
+        const turned = compile(project([{ ...outline, patternRotation: 37, patternX: 5, patternY: -9, count: 6 }]));
+        expect(turned.parts).toHaveLength(1);
+        expect(turned.material).not.toEqual(cut.material);
+        const scoring = { ...egg, id: crypto.randomUUID(), design: 'scoring' as const, scoreStyle: 'easter-egg' as const };
+        const scored = compile(project([egg, scoring]));
+        expect(hasWood(scored.scoreFills.flat(), 0, -22)).toBe(true);
+        expect(hasWood(scored.scoreFills.flat(), 0, -25)).toBe(false);
+        expect(scored.material).toEqual(compile(project([egg])).material);
+    });
+
     it.each(SHAPES.filter(name => name !== 'svg'))('computes all fills for a %s', shape => {
         for (const pattern of FILL_PATTERNS) {
             const result = compile(project([{ ...shapeLayer(shape), design: 'outlined', pattern }]));
