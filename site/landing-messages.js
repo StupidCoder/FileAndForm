@@ -8,6 +8,7 @@ export const landingMessages = {
     projectStatus: 'Entdecke die vier Werkzeuge, die gerade entstehen.',
     details: 'Details',
     close: 'Schließen',
+    notes: 'Projektinfo',
 
     chromacarveArt: 'Ein farbiges Relief einer Bergküste auf Ahornholz mit türkisfarbenem Wasser.',
     chromacarveSummary: 'Farbige Reliefs für UV-Druck und CNC-Fräsen.',

@@ -127,9 +127,10 @@ in each editor. The reusable files live in [site/shared](site/shared). Load
 `preferences.js` before the shared stylesheet and mount the header with
 `mountHeader` from `header.js`.
 
-The header offers light and dark mode, fullscreen on browsers that support it,
-and a language selector. The theme starts with the system preference. The
-language starts with the first supported browser language and falls back to
+The shared header has icon buttons for fullscreen and settings. The settings
+dialog holds the light and dark mode toggle and the language selector. The
+theme starts with the system preference. The language starts with the first
+supported browser language and falls back to
 English. A user’s choices carry across tools and reloads on the same origin.
 
 English and German are the starting languages. Keep a tool’s translated labels,

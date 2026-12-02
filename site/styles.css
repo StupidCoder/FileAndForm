@@ -97,12 +97,11 @@ h2 {
   color: var(--control-hover-ink);
 }
 
-.dialog-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 1rem;
+.landing-footer {
+  padding-block: 0 2rem;
+  color: var(--muted);
+  font-weight: 600;
+  text-underline-offset: .25em;
 }
 
 .tool-description {
