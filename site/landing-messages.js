@@ -26,7 +26,7 @@ export const landingMessages = {
     cutcharmOutput: 'Exportiere Schnitt- und Gravurlinien für jede Holzlage.',
     cutcharmStatus: 'CutCharm bringt Ornament Studio aus dem Playground zu File & Form.',
 
-    slicestackArt: 'Ein Hase aus gestapelten Sperrholzschichten mit einzelnen Querschnitten daneben.',
+    slicestackArt: 'Ein Hase mit gestufter Kontur aus Sperrholzschichten, daneben drei einzelne Querschnitte.',
     slicestackSummary: 'Schneide flache Profile und setze sie zu einem 3D-Modell zusammen.',
     slicestackAbout: 'Über SliceStack',
     slicestackIntro: 'Zerlege ein 3D-Modell in flache Teile, die du aus Plattenmaterial schneiden und der Reihe nach zusammensetzen kannst.',
