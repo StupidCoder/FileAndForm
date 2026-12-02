@@ -257,8 +257,18 @@ try {
     await field(`${shape} seed`).press('Enter');
     await expect(material).toHaveAttribute('d', original);
     if (shape === 'Flower') await field(control).fill('3');
-    else if (shape === 'Tree') await field(control).fill('32');
-    else if (shape === 'Cloud') {
+    else if (shape === 'Tree') {
+      await field(control).fill('32');
+      await expect(material).not.toHaveAttribute('d', original);
+      const withBranches = await material.getAttribute('d');
+      const branches = field('Side branches');
+      await expect(branches).toBeChecked();
+      await branches.uncheck();
+      await expect(material).not.toHaveAttribute('d', withBranches);
+      await expect(exportSvg).toBeEnabled();
+      await branches.check();
+      await expect(material).toHaveAttribute('d', withBranches);
+    } else if (shape === 'Cloud') {
       await field(control).check();
       await expect(material).not.toHaveAttribute('d', original);
       const flat = await material.getAttribute('d');

@@ -103,7 +103,7 @@ export function cloudParts(puffs: number, flatBase: boolean, seed: number): Path
     return parts;
 }
 
-export function treeParts(trunkRatio: number, seed: number): Paths {
+export function treeParts(trunkRatio: number, seed: number, sideBranches: boolean): Paths {
     const vary = seededRange(seed);
     const crown = [
         [-.58, -.52, .33, .34], [-.28, -.75, .36, .34],
@@ -126,6 +126,8 @@ export function treeParts(trunkRatio: number, seed: number): Paths {
         [point(lean - trunk * .10, -.37), point(lean + trunk * .15, -.37), point(lean + trunk * .32, -.34)],
         [point(lean + trunk * .25, .51), point(root + trunk * .30, .75), rightRoot],
     ], 32));
+
+    if (!sideBranches) return parts;
 
     const trunkCenter = (root + lean) / 2;
     for (const side of [-1, 1]) {

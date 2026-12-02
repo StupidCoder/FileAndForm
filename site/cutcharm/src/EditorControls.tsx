@@ -375,8 +375,12 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                     <label className="check"><input type="checkbox" checked={layer.cloudFlatBase ?? false}
                         onChange={e => onChange({ ...layer, cloudFlatBase: e.currentTarget.checked })}/>{t("Flat base")}</label>
                 </>}
-                {layer.shape === 'tree' && <Num label={t("Trunk width (%)")} min={12} max={32} value={layer.trunkWidth ?? DEFAULT_TREE_TRUNK_WIDTH}
-                    onChange={trunkWidth => onChange({ ...layer, trunkWidth })}/>}
+                {layer.shape === 'tree' && <>
+                    <Num label={t("Trunk width (%)")} min={12} max={32} value={layer.trunkWidth ?? DEFAULT_TREE_TRUNK_WIDTH}
+                        onChange={trunkWidth => onChange({ ...layer, trunkWidth })}/>
+                    <label className="check"><input type="checkbox" checked={layer.treeSideBranches ?? true}
+                        onChange={e => onChange({ ...layer, treeSideBranches: e.currentTarget.checked })}/>{t("Side branches")}</label>
+                </>}
                 {['ghost', 'flower', 'butterfly', 'cloud', 'tree'].includes(layer.shape) &&
                     <SeedControl label={t(label(layer.shape) + " seed")} action={t("Randomize " + layer.shape + " seed")} value={layer.shapeSeed ?? 0}
                         onChange={shapeSeed => onChange({ ...layer, shapeSeed })}/>}

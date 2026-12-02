@@ -178,7 +178,8 @@ function localOutline(l: ShapeLayer): Paths {
         case 'egg': return fit([egg()], l.size);
         case 'cloud': return boolean(fit(cloudParts(Math.round(l.cloudPuffs ?? DEFAULT_CLOUD_PUFFS),
             l.cloudFlatBase ?? false, l.shapeSeed ?? 0), l.size).map(solid));
-        case 'tree': return boolean(fit(treeParts((l.trunkWidth ?? DEFAULT_TREE_TRUNK_WIDTH) / 100, l.shapeSeed ?? 0), l.size).map(solid));
+        case 'tree': return boolean(fit(treeParts((l.trunkWidth ?? DEFAULT_TREE_TRUNK_WIDTH) / 100,
+            l.shapeSeed ?? 0, l.treeSideBranches ?? true), l.size).map(solid));
         case 'snowflake': {
             const arms = snowflakeArms(Math.round(l.snowflakeBranches ?? DEFAULT_SNOWFLAKE_BRANCHES),
                 (l.snowflakeWidth ?? DEFAULT_SNOWFLAKE_WIDTH) / 100, l.snowflakeTip ?? 'pointed', l.snowflakeSeed ?? 0);

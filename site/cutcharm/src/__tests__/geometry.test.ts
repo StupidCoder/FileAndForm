@@ -531,6 +531,18 @@ describe('shape layers', () => {
         }
     });
 
+    it('saves a tree with its side branches switched off', () => {
+        const tree = { ...shapeLayer('tree'), shapeSeed: 818 };
+        const branched = layerOutline(tree);
+        const saved = parseProject(JSON.stringify(project([{ ...tree, treeSideBranches: false }])));
+        expect(saved.woods[0].layers[0]).toMatchObject({ treeSideBranches: false });
+        const branchless = layerOutline(saved.woods[0].layers[0]);
+        expect(branched).toHaveLength(3);
+        expect(branchless).toHaveLength(1);
+        expect(bounds(branchless)).toEqual(bounds(branched));
+        expect(compile(saved).parts).toHaveLength(1);
+    });
+
     it('keeps ghost faces and flower petal openings over a lower layer', () => {
         const backing = { ...shapeLayer('circle'), size: 125 };
         for (const shape of ['ghost', 'flower'] as const) {

@@ -97,6 +97,7 @@ export interface ShapeLayer extends LayerBase {
     cloudPuffs?: number;
     cloudFlatBase?: boolean;
     trunkWidth?: number;
+    treeSideBranches?: boolean;
     design: typeof MODES[number];
     border: number;
     pattern: Pattern;
@@ -352,6 +353,7 @@ export function parseProject(text: string): Project {
             if (l.cloudPuffs !== undefined) finite(l.cloudPuffs, 3, 7);
             if (l.cloudFlatBase !== undefined && typeof l.cloudFlatBase !== 'boolean') throw Error('Invalid cloud base setting.');
             if (l.trunkWidth !== undefined) finite(l.trunkWidth, 12, 32);
+            if (l.treeSideBranches !== undefined && typeof l.treeSideBranches !== 'boolean') throw Error('Invalid tree branches setting.');
             finite(l.border, .5, 20);
             finite(l.count, 1, 24);
             finite(l.width, .4, 12);

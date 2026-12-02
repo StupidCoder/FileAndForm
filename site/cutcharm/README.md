@@ -50,8 +50,9 @@ Use **Open** to load a project file exported from Ornament Studio.
   **Butterfly** has mirrored wings and optional antennae. Each has a seed
   field and dice button for changing and reproducing its features.
 - **Cloud** has adjustable puffs and an optional flat base. **Tree** has a
-  rounded crown, curved branches with openings between them, and adjustable
-  trunk width. Use their seeds or dice buttons to vary the silhouettes.
+  rounded crown and adjustable trunk width. Toggle **Side branches** to add
+  or remove the curved branches and the openings they enclose. Use their seeds
+  or dice buttons to vary the silhouettes.
 - Use **Mode** to choose **Solid**, **Outlined**, **Cut**, or **Scoring**.
   Solid retains the shape. Cut subtracts the shape from the shapes beneath it
   in the same material layer.
