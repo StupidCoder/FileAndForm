@@ -751,9 +751,22 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                     {activeCut?.fragile && <p className="hint">{t("Some details are narrower than the bridge width.")}</p>}
                 </details>
                 <details className="project-controls">
-                    <summary>{t("Export colors")}</summary>
+                    <summary>{t("Export settings")}</summary>
                     <label className="field"><span>{t("Cut color")}</span><input type="color" value={p.cutColor} onChange={e => patch({ cutColor: e.currentTarget.value })}/></label>
                     <label className="field"><span>{t("Score color")}</span><input type="color" value={p.scoreColor} onChange={e => patch({ scoreColor: e.currentTarget.value })}/></label>
+                    <div className="property-section">
+                        <label className="check"><input type="checkbox" checked={wasteRelief.enabled}
+                            onChange={e => updateWasteRelief({ enabled: e.currentTarget.checked })}/>{t("Add waste grid")}</label>
+                        {wasteRelief.enabled && <>
+                            <Num label={t("Grid spacing (mm)")} value={wasteRelief.spacing} min={MIN_WASTE_GRID_SPACING}
+                                max={MAX_WASTE_GRID_SPACING} step={.5} onChange={spacing => updateWasteRelief({ spacing })}/>
+                            <label className="field"><span>{t("Waste cut color")}</span><input type="color" value={wasteRelief.color}
+                                onChange={e => updateWasteRelief({ color: e.currentTarget.value })}/></label>
+                            {view === 'cut' && !pending && activeCut && !activeCut.wasteCuts.length
+                                ? <p className="hint">{t("No enclosed cutouts on this sheet are larger than the grid spacing.")}</p>
+                                : <p className="hint">{t("In your laser software, cut this color before the other cut lines.")}</p>}
+                        </>}
+                    </div>
                 </details>
             </aside>
             <div className="stage" role="region" aria-label={t("Drawing workspace")}>
@@ -864,22 +877,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 <div className="notice" role="status" hidden={!pending && !error && !message}>{pending ? t("Updating geometry…") : (error && t(error)) || notice}</div>
             </div>
             <aside className="right" aria-label={t("Properties")}>
-                {view === 'cut' && <section>
-                    <h2>{t("Waste relief cuts")}</h2>
-                    <div className="property-section">
-                        <label className="check"><input type="checkbox" checked={wasteRelief.enabled}
-                            onChange={e => updateWasteRelief({ enabled: e.currentTarget.checked })}/>{t("Add waste grid")}</label>
-                        {wasteRelief.enabled && <>
-                            <Num label={t("Grid spacing (mm)")} value={wasteRelief.spacing} min={MIN_WASTE_GRID_SPACING}
-                                max={MAX_WASTE_GRID_SPACING} step={.5} onChange={spacing => updateWasteRelief({ spacing })}/>
-                            <label className="field"><span>{t("Waste cut color")}</span><input type="color" value={wasteRelief.color}
-                                onChange={e => updateWasteRelief({ color: e.currentTarget.value })}/></label>
-                            {!pending && activeCut && !activeCut.wasteCuts.length
-                                ? <p className="hint">{t("No enclosed cutouts on this sheet are larger than the grid spacing.")}</p>
-                                : <p className="hint">{t("In your laser software, cut this color before the other cut lines.")}</p>}
-                        </>}
-                    </div>
-                </section>}
                 {chosenBridge ? <BridgeControls key={chosenBridge.id} bridge={chosenBridge} index={activeWood.bridges.indexOf(chosenBridge)}
                     onChange={next => patchWood({ bridges: activeWood.bridges.map(item => item.id === next.id ? next : item) })}
                     onDelete={() => deleteBridge(chosenBridge.id)} onEdit={setEditingBridge}/> :

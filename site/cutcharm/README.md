@@ -191,12 +191,12 @@ preferences. If automatic placement leaves a tilt, the editor reports it.
 
 **Design** and **3D preview** show the assembled stack. In **Cut layout**, use
 **Cut material** to pick the sheet to inspect and click **Export SVG** to download
-that sheet's file. Repeat for the other sheets. **Export colors** sets the cut
+that sheet's file. Repeat for the other sheets. **Export settings** sets the cut
 and score colors. SVG export uses millimetres and separate groups for cutting,
 stroked scores, and filled scores.
 
-In **Cut layout**, enable **Add waste grid** under **Waste relief cuts** to
-divide enclosed scrap into smaller pieces. **Grid spacing** defaults to 15 mm.
+Enable **Add waste grid** under **Export settings** to divide enclosed scrap
+into smaller pieces. Review the waste cuts in **Cut layout**. **Grid spacing** defaults to 15 mm.
 Each sheet uses its final cut contours, including bridges and the hanging hole.
 Openings that fit inside one grid cell are skipped. The preview and SVG use
 the **Waste cut color** for the separate relief pass. In the laser software,
