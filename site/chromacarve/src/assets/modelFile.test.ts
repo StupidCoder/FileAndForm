@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+import { parseModelFile } from './modelFile';
+import { getModelInput, loadModelFile } from './assetStore';
+import { animatedModelFile } from '../test/animatedModel';
+
+describe('shared model imports', () => {
+  it('keeps GLB pose sampling and disposal independent between imports', async () => {
+    const file = animatedModelFile();
+    const relief = await parseModelFile(file);
+    const preview = await parseModelFile(file);
+    const original = relief.sample(0, 1);
+    expect(original.geometry.boundingBox!.max.x).toBeCloseTo(1.5);
+    expect(preview.sample(0, 0).geometry.boundingBox!.max.x).toBeCloseTo(0.5);
+    preview.dispose();
+    expect(relief.sample(0, 1)).toBe(original);
+    relief.dispose();
+  });
+
+  it('keeps the original source and its material files when replacement fails', async () => {
+    const file = animatedModelFile();
+    const materialFiles = [new File([''], 'embedded-material.mtl')];
+    await loadModelFile(file, materialFiles);
+    const loaded = getModelInput(file.name)!;
+    expect(loaded.file).toBe(file);
+    expect(loaded.materialFiles).toBe(materialFiles);
+    await expect(loadModelFile(new File([''], file.name))).rejects.toThrow('valid GLB');
+    expect(getModelInput(file.name)).toBe(loaded);
+  });
+
+  it('rejects unsupported formats', async () => {
+    await expect(parseModelFile(new File([''], 'model.txt'))).rejects.toThrow('GLB, STL or OBJ');
+  });
+});

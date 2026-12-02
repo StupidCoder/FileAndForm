@@ -22,6 +22,7 @@ import { isModelFile, isOBJMaterialFile, modelAccept } from '../../shared/model-
 import { ProjectToolbar } from './ProjectToolbar';
 import { mountHeader } from '../../shared/header.js';
 import { mountFooter } from '../../shared/footer.js';
+import '../../shared/editor-header.css';
 import './style.css';
 
 const brandMark = new URL('./ornament-mark.svg', import.meta.url).href;

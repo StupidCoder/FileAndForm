@@ -2,11 +2,15 @@ import { resolve } from 'node:path';
 
 const home = resolve('site/index.html');
 const cutcharm = resolve('site/cutcharm/index.html');
+const chromacarve = resolve('site/chromacarve/index.html');
 
 export default {
   root: resolve('site'),
   publicDir: resolve('public'),
   appType: 'mpa',
+  optimizeDeps: {
+    include: ['react/jsx-dev-runtime', 'three/addons/loaders/OBJLoader.js', 'three/addons/loaders/STLLoader.js'],
+  },
   define: {
     'import.meta.env.VITE_SOURCE_REVISION': JSON.stringify(process.env.CF_PAGES_COMMIT_SHA ?? ''),
   },
@@ -14,6 +18,6 @@ export default {
     outDir: resolve('dist'),
     emptyOutDir: true,
     target: 'es2022',
-    rollupOptions: { input: [home, cutcharm] },
+    rollupOptions: { input: [home, cutcharm, chromacarve] },
   },
 };

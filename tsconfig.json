@@ -15,5 +15,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["vite/client"]
   },
-  "include": ["site/cutcharm/src", "site/shared"]
+  "include": ["site/cutcharm/src", "site/chromacarve/src", "site/shared"]
 }

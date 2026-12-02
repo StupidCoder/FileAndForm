@@ -1,15 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AnimationClip, Vector3 } from 'three';
+import type { Vector3, AnimationClip } from 'three';
 import type { BitmapPixels } from './bitmap-pixels';
+import { ModelPoseControls } from './ModelPoseControls';
 import { useLanguage } from './locale';
 import { disposeModel, projectModel, readModel, type GeometrySmoothing } from './model-preview';
 import { isOBJMaterialFile, objMaterialAccept } from './model-files';
 
-export default function ModelPreview({ file, materialFiles, onPixels, onPending, onError, t }: {
+export type ModelView = {
+    direction: Vector3;
+    pose: { index: number; seconds: number };
+    smoothing: GeometrySmoothing;
+    materialFiles: File[];
+};
+
+export default function ModelPreview({ file, materialFiles, initialView, onPixels, onPending, onError, t }: {
     file: File;
     materialFiles?: File[];
     t: (key: string, values?: Record<string, string | number>) => string;
-    onPixels: (pixels: BitmapPixels) => void;
+    initialView?: Omit<ModelView, 'materialFiles'>;
+    onPixels: (pixels: BitmapPixels, view: ModelView) => void;
     onPending: () => void;
     onError: (message: string) => void;
 }) {
@@ -17,17 +26,17 @@ export default function ModelPreview({ file, materialFiles, onPixels, onPending,
     const host = useRef<HTMLDivElement>(null);
     const projection = useRef<ReturnType<typeof projectModel>>(undefined);
     const materialInput = useRef<HTMLInputElement>(null);
-    const viewDirection = useRef<Vector3>(undefined);
+    const viewDirection = useRef<Vector3>(initialView?.direction);
     const [clips, setClips] = useState<AnimationClip[]>([]);
     const [resources, setResources] = useState(() => materialFiles ?? []);
     const [missingFiles, setMissingFiles] = useState<string[]>([]);
-    const [pose, setPose] = useState({ index: -1, seconds: 0 });
-    const [smoothing, setSmoothing] = useState<GeometrySmoothing>({ enabled: false, segments: 4, strength: 1 });
+    const [pose, setPose] = useState(initialView?.pose ?? { index: -1, seconds: 0 });
+    const poseRef = useRef(pose);
+    const [smoothing, setSmoothing] = useState<GeometrySmoothing>(initialView?.smoothing ?? { enabled: false, segments: 4, strength: 1 });
     const smoothingRef = useRef(smoothing);
     const [appliedSegments, setAppliedSegments] = useState(1);
     const [smoothingFailed, setSmoothingFailed] = useState(false);
     const [ready, setReady] = useState(false);
-    const clip = clips[pose.index];
     const obj = /\.obj$/i.test(file.name);
 
     useEffect(() => {
@@ -43,11 +52,19 @@ export default function ModelPreview({ file, materialFiles, onPixels, onPending,
                 projection.current = undefined;
                 disposeModel(model);
             };
-            projection.current = projectModel(model, host.current!, onPixels, onPending, onError, viewDirection.current,
+            projection.current = projectModel(model, host.current!, pixels => {
+                if (projection.current) onPixels(pixels, { direction: projection.current.viewDirection(),
+                    pose: poseRef.current, smoothing: smoothingRef.current, materialFiles: resources });
+            }, onPending, onError, viewDirection.current,
                 () => setSmoothingFailed(true));
             setClips(model.animations);
             setMissingFiles(model.missingFiles ?? []);
-            setAppliedSegments(projection.current.pose(-1, 0, smoothingRef.current));
+            const { index, seconds } = poseRef.current;
+            const clip = model.animations[index];
+            const restored = { index: clip ? index : -1, seconds: clip ? Math.min(seconds, clip.duration) : 0 };
+            poseRef.current = restored;
+            setPose(restored);
+            setAppliedSegments(projection.current.pose(restored.index, restored.seconds, smoothingRef.current));
             setReady(true);
         }).catch(error => {
             dispose?.();
@@ -71,7 +88,8 @@ export default function ModelPreview({ file, materialFiles, onPixels, onPending,
     }
 
     function showPose(index: number, seconds: number) {
-        setPose({ index, seconds });
+        poseRef.current = { index, seconds };
+        setPose(poseRef.current);
         renderPose(index, seconds, smoothing);
     }
 
@@ -105,18 +123,7 @@ export default function ModelPreview({ file, materialFiles, onPixels, onPending,
                 {!!missingFiles.length && t("Missing or unreadable files: {files}", { files: missingFiles.join(', ') })}
             </p>
         </div>}
-        {!!clips.length && <div className="model-pose">
-            <label className="field"><span>{t("Animation")}</span><select value={pose.index} onChange={e => showPose(Number(e.currentTarget.value), 0)}>
-                <option value={-1}>{t("Rest pose")}</option>
-                {clips.map((animation, index) => <option key={animation.uuid} value={index}>{animation.name || t("Animation {number}", { number: index + 1 })}</option>)}
-            </select></label>
-            {clip && clip.duration > 0 && <label className="model-time"><span>{t("Pose time")}</span>
-                <output aria-hidden="true">{pose.seconds.toFixed(2)} / {clip.duration.toFixed(2)} s</output>
-                <input type="range" min={0} max={clip.duration} step="any" value={pose.seconds}
-                    aria-label={t("Pose time")} aria-valuetext={t("{time} seconds of {duration}", { time: pose.seconds.toFixed(2), duration: clip.duration.toFixed(2) })}
-                    onChange={e => showPose(pose.index, e.currentTarget.valueAsNumber)}/>
-            </label>}
-        </div>}
+        <ModelPoseControls animations={clips} pose={pose} onChange={showPose} t={t}/>
         <div className="model-smoothing">
             <label className="check"><input type="checkbox" checked={smoothing.enabled} disabled={!ready}
                 onChange={event => changeSmoothing({ enabled: event.currentTarget.checked })}/>{t("Smooth geometry")}</label>

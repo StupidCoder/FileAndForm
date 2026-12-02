@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { chromium, devices, expect } from '@playwright/test';
+import { decode, encode } from 'fast-png';
+import { glbFixture, packGLB } from './glb-fixtures.js';
+
+const origin = process.argv[2] || 'http://127.0.0.1:4184';
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+await mkdir('test-results', { recursive: true });
+
+function animatedModel() {
+  const { json, bin } = glbFixture({ skin: true });
+  const samples = new Float32Array([0, 1, 0, 0, 0, 1, 0, 0.5, 0, Math.sqrt(0.75)]);
+  const buffer = Buffer.concat([bin, Buffer.from(samples.buffer)]);
+  const view = json.bufferViews.length;
+  const input = json.accessors.length;
+  json.bufferViews.push({ buffer: 0, byteOffset: bin.byteLength, byteLength: 8 },
+    { buffer: 0, byteOffset: bin.byteLength + 8, byteLength: 32 });
+  json.accessors.push({ bufferView: view, componentType: 5126, count: 2, min: [0], max: [1], type: 'SCALAR' },
+    { bufferView: view + 1, componentType: 5126, count: 2, type: 'VEC4' });
+  json.buffers[0].byteLength = buffer.length;
+  json.animations = [{ name: 'Turn', samplers: [{ input, output: input + 1 }],
+    channels: [{ sampler: 0, target: { node: 2, path: 'rotation' } }] }];
+  return Buffer.from(packGLB(json, buffer));
+}
+
+const bitmap = Buffer.from(encode({
+  width: 2, height: 2, channels: 4, depth: 8,
+  data: Uint8Array.from([220, 30, 20, 255, 220, 30, 20, 255, 50, 180, 90, 255, 50, 180, 90, 255]),
+}));
+
+async function pickFile(page, button, files) {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+  await chooser.setFiles(files);
+}
+
+async function download(page, button) {
+  const [file] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), button.click()]);
+  return readFile(await file.path());
+}
+
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 920 }, locale: 'en-US' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const tab = name => page.getByRole('tab', { name, exact: true });
+  const dialog = name => page.getByRole('dialog', { name, exact: true });
+
+  console.log('Opening the relief editor from the File & Form landing page');
+  await page.goto(origin);
+  await page.getByRole('link', { name: 'Open ChromaCarve', exact: true }).click();
+  await expect(page).toHaveURL(new URL('/chromacarve/', origin).href);
+  await expect(page.getByRole('heading', { name: 'File & Form - ChromaCarve' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Source on GitHub' })).toBeVisible();
+  await expect(button('Settings')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
+
+  console.log('Importing and posing a GLB in the shared dialog');
+  await tab('Foreground').click();
+  await pickFile(page, button('Open 3D model'), { name: 'animated.glb', mimeType: 'model/gltf-binary', buffer: animatedModel() });
+  const modelDialog = dialog('Import 3D model');
+  await expect(modelDialog.getByRole('img', { name: 'Projected color' })).toBeVisible();
+  await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
+  await modelDialog.getByRole('combobox', { name: 'Animation' }).selectOption({ label: 'Turn' });
+  await modelDialog.getByRole('slider', { name: 'Pose time' }).press('End');
+  await modelDialog.getByRole('checkbox', { name: 'Smooth geometry' }).check();
+  await modelDialog.getByRole('slider', { name: 'Roll' }).press('ArrowRight');
+  await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
+  await page.screenshot({ path: 'test-results/chromacarve-import.png' });
+  await button('Use model').click();
+  await expect(modelDialog).toHaveCount(0, { timeout: 20000 });
+  await expect(page.getByRole('img', { name: 'Color map' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Depth map' })).toBeVisible();
+  await expect(page.locator('.viewer3d canvas')).toBeVisible();
+
+  console.log('Verifying both PNG formats and round-tripping project settings');
+  await button('Export options').click();
+  const resolution = page.getByRole('spinbutton', { name: 'Resolution (px / mm)', exact: true });
+  await resolution.fill('1.5');
+  await resolution.press('Tab');
+  for (const [label, channels, depth] of [['Download depth PNG (16-bit)', 1, 16], ['Download color PNG', 4, 8]]) {
+    const png = decode(await download(page, button(label)));
+    assert.deepEqual([png.width, png.height, png.channels, png.depth], [150, 150, channels, depth]);
+    assert(png.data.some(value => value > 0) && png.data.some(value => value === 0), label);
+  }
+  const projectFile = await download(page, button('Save project'));
+  const saved = JSON.parse(projectFile);
+  assert.equal(saved.project.foreground.model.assetRef, 'animated.glb');
+  assert.equal(saved.project.foreground.model.animationIndex, 0);
+  assert.equal(saved.project.foreground.model.animationTime, 1);
+  assert.equal(saved.project.foreground.model.roll, 1);
+  assert.equal(saved.project.foreground.model.smoothGeometry, true);
+  await pickFile(page, button('Open'), { name: 'project.json', mimeType: 'application/json', buffer: projectFile });
+  await expect(tab('Project')).toHaveAttribute('aria-selected', 'true');
+  await tab('Foreground').click();
+  await button('Pose and framing…').click();
+  await expect(modelDialog.getByRole('combobox', { name: 'Animation' })).toHaveValue('0');
+  await expect(modelDialog.getByRole('slider', { name: 'Pose time' })).toHaveValue('1');
+  await expect(modelDialog.getByRole('checkbox', { name: 'Smooth geometry' })).toBeChecked();
+  await modelDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(modelDialog).toHaveCount(0);
+
+  console.log('Checking bitmap import and the bundled sample picker');
+  await tab('Background').click();
+  await pickFile(page, button('Open bitmap'), { name: 'background.png', mimeType: 'image/png', buffer: bitmap });
+  const imageDialog = dialog('Import bitmap');
+  await expect(imageDialog.getByRole('img', { name: 'Adjusted image' })).toBeVisible();
+  await imageDialog.getByRole('slider', { name: 'Brightness' }).press('ArrowRight');
+  await button('Use image').click();
+  await expect(imageDialog).toHaveCount(0);
+  await expect(page.getByText('background.png', { exact: true })).toBeVisible();
+  await expect.poll(() => page.getByRole('img', { name: 'Color map', exact: true }).evaluate(canvas => {
+    const [red, green, blue, alpha] = canvas.getContext('2d').getImageData(0, 0, 1, 1).data;
+    return alpha === 255 && red > green + 100 && red > blue + 100;
+  })).toBe(true);
+  await tab('Foreground').click();
+  await button('3D model samples').click();
+  await dialog('3D model samples').getByRole('button', { name: 'Rose', exact: true }).click();
+  await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
+  await modelDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByText('animated.glb', { exact: true })).toBeVisible();
+
+  console.log('Checking OBJ materials and textures, and ASCII STL');
+  await pickFile(page, button('Open 3D model'), [
+    { name: 'plate.obj', mimeType: 'text/plain', buffer: Buffer.from(
+      'mtllib plate.mtl\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl paint\nf 1/1 2/2 3/3\nf 1/1 3/3 4/4\n') },
+    { name: 'plate.mtl', mimeType: 'text/plain', buffer: Buffer.from('newmtl paint\nKd 1 1 1\nmap_Kd texture.png\n') },
+    { name: 'texture.png', mimeType: 'image/png', buffer: bitmap },
+  ]);
+  await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
+  await expect(modelDialog.getByText(/Missing or unreadable files/)).toHaveCount(0);
+  await button('Use model').click();
+  await expect(modelDialog).toHaveCount(0, { timeout: 20000 });
+  await expect(page.getByRole('checkbox', { name: 'Use model colors' })).toBeChecked();
+  await pickFile(page, button('Open 3D model'), { name: 'sloped.stl', mimeType: 'model/stl', buffer: Buffer.from(
+    'solid test\nfacet normal 0 -1 1\nouter loop\nvertex 0 0 0\nvertex 2 0 0\nvertex 0 2 2\nendloop\nendfacet\nendsolid test\n') });
+  await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
+  await button('Use model').click();
+  await expect(modelDialog).toHaveCount(0, { timeout: 20000 });
+  await expect(page.getByText('sloped.stl', { exact: true })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Use model colors' })).toHaveCount(0);
+
+  console.log('Checking the exit confirmation and mobile settings');
+  await button('Exit ChromaCarve').click();
+  await expect(dialog('Discard changes?')).toBeVisible();
+  await dialog('Discard changes?').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog('Discard changes?')).not.toBeVisible();
+  await page.screenshot({ path: 'test-results/chromacarve-desktop.png' });
+  assert.deepEqual(errors, [], 'Browser errors');
+
+  const mobile = await browser.newPage({ ...devices['iPhone 13'], locale: 'en-US' });
+  await mobile.goto(new URL('/chromacarve/', origin).href);
+  await mobile.getByRole('button', { name: 'Settings', exact: true }).click();
+  const settings = mobile.getByRole('dialog', { name: 'Settings' });
+  await settings.getByRole('checkbox', { name: 'Dark mode' }).check();
+  await settings.getByRole('combobox', { name: 'Language' }).selectOption('de');
+  await mobile.getByRole('button', { name: 'Schließen', exact: true }).click();
+  await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(mobile.getByRole('tab', { name: 'Vordergrund', exact: true })).toBeVisible();
+  await mobile.reload();
+  await expect(mobile.locator('html')).toHaveAttribute('lang', 'de');
+  await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
+  assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await mobile.screenshot({ path: 'test-results/chromacarve-mobile-de.png' });
+  console.log('PASS: shared editor shell, imports, pose and smoothing, PNG export, project JSON, and mobile preferences.');
+} finally {
+  await browser.close();
+}

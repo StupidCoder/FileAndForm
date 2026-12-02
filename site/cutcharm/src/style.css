@@ -21,39 +21,6 @@
     --caution: #f2a48a;
 }
 .cutcharm #root { flex: 1; min-height: 0; }
-.cutcharm .masthead { flex: none; }
-.cutcharm .masthead-inner {
-    min-height: 3.375rem; max-width: none; padding-inline: clamp(12px, 2vw, 22px);
-    grid-template-columns: minmax(0, 1fr) auto auto; gap: .65rem;
-}
-.cutcharm .wordmark { gap: .5rem; font-size: clamp(1.25rem, 3vw, 1.65rem); }
-.brand-mark { display: block; flex: none; border-radius: .45rem; }
-.project-toolbar, .project-tools { display: flex; align-items: center; }
-.project-toolbar { gap: .35rem; }
-.project-tools + .project-tools {
-    border-inline-start: 1px solid color-mix(in srgb, var(--masthead-ink) 24%, transparent);
-    padding-inline-start: .35rem;
-}
-.project-toolbar .export-button:enabled { color: var(--gold); }
-.project-toolbar .header-button:disabled {
-    color: var(--masthead-ink); opacity: .4; border-color: transparent; cursor: default;
-}
-@media (max-width: 720px) {
-    .cutcharm .masthead-inner {
-        grid-template-columns: minmax(0, 1fr) auto;
-        gap: 0 .4rem; padding-block: .1rem .25rem;
-    }
-    .cutcharm .site-controls { grid-column: 2; grid-row: 1; }
-    .tool-controls {
-        grid-column: 1 / -1;
-        border-block-start: 1px solid color-mix(in srgb, var(--masthead-ink) 24%, transparent);
-    }
-    .brand-mark { width: 30px; height: 30px; }
-    .project-toolbar { gap: .2rem; }
-    .project-toolbar .header-button { width: 2.45rem; height: 2.45rem; }
-    .project-tools + .project-tools { padding-inline-start: .15rem; }
-    .project-exit { margin-inline-start: auto; }
-}
 .studio { height: 100%; font-size: 14px; display: flex; flex-direction: column; background: var(--panel); }
 .studio button, .studio input, .studio select { font: inherit; color: inherit; }
 .studio button {

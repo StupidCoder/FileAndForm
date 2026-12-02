@@ -89,7 +89,7 @@ export async function readModel(file: File, files: File[], signal: AbortSignal):
     }
 }
 
-export function disposeModel(model: PreviewModel) {
+export function disposeModel(model: { scenes: T.Object3D[] }) {
     const geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>();
     const skeletons = new Set<T.Skeleton>(), textures = new Set<T.Texture>(), images = new Set<ImageBitmap>();
     for (const scene of model.scenes) scene.traverse(node => {

@@ -4,8 +4,8 @@ File & Form is a browser-based workbench for turning artwork and 3D models into
 pieces you can make with a laser cutter, UV printer, or CNC mill.
 
 [CutCharm](https://fileandform.app/cutcharm/), formerly Playground’s Ornament Studio,
-is the first editor. The landing page also introduces ChromaCarve, SliceStack,
-and InlayFit.
+and [ChromaCarve](https://fileandform.app/chromacarve/) are available now. The
+landing page also introduces SliceStack and InlayFit.
 
 ## Develop locally
 
@@ -16,9 +16,9 @@ npm run dev -- --port 4184
 
 Open [the local preview](http://localhost:4184/). Run `npm test` for the
 geometry and tracing tests and `npm run build` for the production bundle.
-See the [CutCharm README](site/cutcharm/README.md)
-for browser verification and [artwork prompts](docs/artwork.md) for all four
-illustrations.
+See the [CutCharm README](site/cutcharm/README.md) and
+[ChromaCarve README](site/chromacarve/README.md) for browser verification, and
+[artwork prompts](docs/artwork.md) for all four illustrations.
 
 ## Hosting
 
@@ -33,7 +33,7 @@ The same deployment is available at [fileandform.pages.dev](https://fileandform.
 | --- | --- |
 | **ChromaCarve** | Colored reliefs for 3D UV printing or CNC carving. The name reflects the two parts of the result, its color and its sculpted surface. |
 | **CutCharm** | Laser-cut ornaments with openwork, scoring, and optional stacked material layers. This brings the existing Ornament Studio into the suite. |
-| **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. This would give ChromaCarve’s existing slicing module its own entry point. |
+| **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. It will give the standalone ChromaCarve project’s slicing workspace its own entry point. |
 | **InlayFit** | Artwork made from fitted pieces of wood, veneer, or acrylic. The tool would generate laser-cut inserts and matching openings, or inserts and CNC pockets for a flush surface. |
 
 ## Landing page
@@ -153,17 +153,18 @@ inside the same dialog.
 | **SliceStack** | The posed mesh for slicing. |
 | **InlayFit** | Editable regions for fitted pieces, traced from the rendered pose. |
 
-CutCharm uses [the shared import dialog](site/shared/ImportDialog.tsx) and
-[3D model preview](site/shared/ModelPreview.tsx). Vectorization controls are in
-[CutCharm’s import panel](site/cutcharm/src/TraceImport.tsx).
+CutCharm and ChromaCarve use [the shared import dialog](site/shared/ImportDialog.tsx)
+and [3D model preview](site/shared/ModelPreview.tsx). CutCharm traces the
+rendered pose into vectors. ChromaCarve keeps the model, pose, and framing
+for its color and depth renderer.
 
 ### Bitmap import dialog
 
 Share image loading and the side-by-side source and output previews. CutCharm
 and InlayFit use the same vectorization controls and tracing engine. CutCharm
-can turn the result into cut and score geometry, and InlayFit can turn it into
-regions to assign materials to. ChromaCarve can use the image preview with
-bitmap output controls.
+turns the result into cut and score geometry. InlayFit can use it to create
+regions to assign materials to. ChromaCarve uses the shared image loading
+and dialog for background bitmaps with color adjustment controls.
 
 ### Sample models and procedural shapes
 

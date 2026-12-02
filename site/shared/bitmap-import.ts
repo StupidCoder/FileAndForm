@@ -9,13 +9,19 @@ export async function validateImage(file: File) {
     if (!png && !jpeg && !webp) throw Error('Choose a PNG, JPEG or WebP image.');
 }
 
-export async function readPixels(url: string, resolution: number): Promise<BitmapPixels> {
+export async function decodeBitmap(url: string) {
     const image = new Image();
     image.src = url;
     try { await image.decode(); }
     catch { throw Error('This bitmap could not be decoded. Try another copy of the image.'); }
     const w = image.naturalWidth, h = image.naturalHeight;
     if (w * h > 32_000_000) throw Error('Choose an image smaller than 32 megapixels.');
+    return image;
+}
+
+export async function readPixels(url: string, resolution: number): Promise<BitmapPixels> {
+    const image = await decodeBitmap(url);
+    const w = image.naturalWidth, h = image.naturalHeight;
     const scale = Math.min(1, resolution / Math.max(w, h));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(w * scale));

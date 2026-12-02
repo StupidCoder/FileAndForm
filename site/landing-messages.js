@@ -1,7 +1,7 @@
 export const landingMessages = {
   de: {
     pageTitle: 'File & Form — Werkzeuge für die digitale Fertigung',
-    pageDescription: 'Entdecke die geplanten Werkzeuge von File & Form für Laserschneiden, UV-Druck und CNC-Fräsen.',
+    pageDescription: 'Entdecke die Werkzeuge von File & Form für Laserschneiden, UV-Druck und CNC-Fräsen.',
     headingFirst: 'Werkzeuge für',
     headingSecond: 'digitale Fertigung.',
     intro: 'Verwandle Bilder und 3D-Modelle in Werkstücke zum Schneiden, Drucken und Fräsen.',
@@ -10,12 +10,7 @@ export const landingMessages = {
 
     chromacarveArt: 'Ein farbiges Relief einer Bergküste auf Ahornholz mit türkisfarbenem Wasser.',
     chromacarveSummary: 'Farbige Reliefs für UV-Druck und CNC-Fräsen.',
-    chromacarveAbout: 'Über ChromaCarve',
-    chromacarveIntro: 'Gib einem Bild oder Modell räumliche Tiefe. Gestalte das Relief und sieh vor der Fertigung, wie Farbe und Oberflächenstruktur zusammenspielen.',
-    chromacarveDepth: 'Bestimme Tiefe und Proportionen des Reliefs.',
-    chromacarveColor: 'Sieh dir die Farben auf der erhabenen Oberfläche an.',
-    chromacarveOutput: 'Bereite dein Werkstück für den 3D-UV-Druck oder das CNC-Fräsen vor.',
-    chromacarveStatus: 'ChromaCarve soll zu File & Form umziehen.',
+    chromacarveOpen: 'ChromaCarve öffnen',
 
     cutcharmArt: 'Ein rundes Ornament aus Birkensperrholz mit Aufhängeöse und floralen Durchbrüchen.',
     cutcharmSummary: 'Lasergeschnittene Ornamente mit Durchbrüchen und Gravuren.',
