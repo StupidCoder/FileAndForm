@@ -6,6 +6,7 @@ import {
     DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE,
     DEFAULT_SNOWFLAKE_BRANCHES, DEFAULT_SNOWFLAKE_WIDTH, DEFAULT_CRESCENT_THICKNESS, DEFAULT_BELL_FLARE,
     DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_TRUCHET_TILE, DEFAULT_VEIN_PAIRS,
+    DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH,
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
     DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, type Layer, type WoodLayer,
@@ -368,7 +369,15 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                     onChange={rings => onChange({ ...layer, flowerRings: Math.round(rings) })}/>}
                 {layer.shape === 'butterfly' && <label className="check"><input type="checkbox" checked={layer.butterflyAntennae ?? true}
                     onChange={e => onChange({ ...layer, butterflyAntennae: e.currentTarget.checked })}/>{t("Antennae")}</label>}
-                {(layer.shape === 'ghost' || layer.shape === 'flower' || layer.shape === 'butterfly') &&
+                {layer.shape === 'cloud' && <>
+                    <Num label={t("Puffs")} min={3} max={7} value={layer.cloudPuffs ?? DEFAULT_CLOUD_PUFFS}
+                        onChange={puffs => onChange({ ...layer, cloudPuffs: Math.round(puffs) })}/>
+                    <label className="check"><input type="checkbox" checked={layer.cloudFlatBase ?? false}
+                        onChange={e => onChange({ ...layer, cloudFlatBase: e.currentTarget.checked })}/>{t("Flat base")}</label>
+                </>}
+                {layer.shape === 'tree' && <Num label={t("Trunk width (%)")} min={12} max={32} value={layer.trunkWidth ?? DEFAULT_TREE_TRUNK_WIDTH}
+                    onChange={trunkWidth => onChange({ ...layer, trunkWidth })}/>}
+                {['ghost', 'flower', 'butterfly', 'cloud', 'tree'].includes(layer.shape) &&
                     <SeedControl label={t(label(layer.shape) + " seed")} action={t("Randomize " + layer.shape + " seed")} value={layer.shapeSeed ?? 0}
                         onChange={shapeSeed => onChange({ ...layer, shapeSeed })}/>}
             </div>

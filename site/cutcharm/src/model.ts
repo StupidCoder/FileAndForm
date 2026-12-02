@@ -3,7 +3,7 @@ export type Paths = Point[][];
 export type Bounds = { x: number; y: number; w: number; h: number };
 export const SHAPES = [
     'circle', 'rectangle', 'polygon', 'star', 'heart', 'gear', 'leaf', 'christmas-tree', 'egg',
-    'snowflake', 'crescent-moon', 'bell', 'scalloped-medallion', 'ghost', 'flower', 'butterfly', 'svg',
+    'snowflake', 'crescent-moon', 'bell', 'scalloped-medallion', 'ghost', 'flower', 'butterfly', 'cloud', 'tree', 'svg',
 ] as const;
 export type Shape = typeof SHAPES[number];
 export const MIN_SHAPE_SIZE = 8;
@@ -45,6 +45,8 @@ export const DEFAULT_BELL_FLARE = 36;
 export const DEFAULT_SCALLOPS = 12;
 export const DEFAULT_SCALLOP_DEPTH = 12;
 export const DEFAULT_FLOWER_RINGS = 2;
+export const DEFAULT_CLOUD_PUFFS = 4;
+export const DEFAULT_TREE_TRUNK_WIDTH = 18;
 export const DEFAULT_LATTICE_TILE = 24;
 export const DEFAULT_TRUCHET_TILE = 18;
 export const DEFAULT_VEIN_PAIRS = 7;
@@ -92,6 +94,9 @@ export interface ShapeLayer extends LayerBase {
     ghostFace?: boolean;
     flowerRings?: number;
     butterflyAntennae?: boolean;
+    cloudPuffs?: number;
+    cloudFlatBase?: boolean;
+    trunkWidth?: number;
     design: typeof MODES[number];
     border: number;
     pattern: Pattern;
@@ -207,7 +212,8 @@ function layerBase(name: string): LayerBase {
 
 export function shapeLayer(shape: Shape): ShapeLayer {
     return {
-        ...layerBase(label(shape)), type: 'shape', shape, size: 65, aspect: shape === 'circle' ? 1 : .65, points: 6, depth: .55,
+        ...layerBase(label(shape)), type: 'shape', shape, size: 65, aspect: shape === 'circle' ? 1 : .65,
+        points: shape === 'star' ? 5 : 6, depth: .55,
         uniformScaling: shape === 'circle' || shape === 'rectangle' ? true : undefined,
         gearToothAtTop: shape === 'gear' ? true : undefined,
         leafStyle: shape === 'leaf' ? 'smooth' : undefined,
@@ -343,6 +349,9 @@ export function parseProject(text: string): Project {
             if (l.ghostFace !== undefined && typeof l.ghostFace !== 'boolean') throw Error('Invalid ghost face setting.');
             if (l.flowerRings !== undefined) finite(l.flowerRings, 1, 3);
             if (l.butterflyAntennae !== undefined && typeof l.butterflyAntennae !== 'boolean') throw Error('Invalid antennae setting.');
+            if (l.cloudPuffs !== undefined) finite(l.cloudPuffs, 3, 7);
+            if (l.cloudFlatBase !== undefined && typeof l.cloudFlatBase !== 'boolean') throw Error('Invalid cloud base setting.');
+            if (l.trunkWidth !== undefined) finite(l.trunkWidth, 12, 32);
             finite(l.border, .5, 20);
             finite(l.count, 1, 24);
             finite(l.width, .4, 12);

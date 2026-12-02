@@ -29,6 +29,7 @@ Use **Open** to load a project file exported from Ornament Studio.
   move a selected shape with the **Material layer** field in Properties.
 - New gears start with a tooth centered at the top. **Tooth wall angle** is
   measured from each tooth's centerline. Positive angles narrow the tip.
+- New stars start with five points. Adjust **Points** in Properties.
 - Set a Christmas tree's **Tree style** to **Classic** for a straight-edged
   silhouette with a trunk, or **Detailed** for grouped, curved branches and
   a flat base. Turn on **Add trunk** to give a Detailed tree a short, curved
@@ -48,6 +49,9 @@ Use **Open** to load a project file exported from Ornament Studio.
   **Flower** has a petal-shaped edge and one to three rings of petal openings.
   **Butterfly** has mirrored wings and optional antennae. Each has a seed
   field and dice button for changing and reproducing its features.
+- **Cloud** has adjustable puffs and an optional flat base. **Tree** has a
+  rounded crown, curved branches with openings between them, and adjustable
+  trunk width. Use their seeds or dice buttons to vary the silhouettes.
 - Use **Mode** to choose **Solid**, **Outlined**, **Cut**, or **Scoring**.
   Solid retains the shape. Cut subtracts the shape from the shapes beneath it
   in the same material layer.

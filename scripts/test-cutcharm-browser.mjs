@@ -235,8 +235,14 @@ try {
     await expect(exportSvg).toBeEnabled();
   }
 
-  console.log('Checking seeded Ghost, Flower, and Butterfly shapes');
-  for (const [shape, control] of [['Ghost', 'Face cutouts'], ['Flower', 'Petal rings'], ['Butterfly', 'Antennae']]) {
+  console.log('Checking the five-point star default and seeded Ghost, Flower, Butterfly, Cloud, and Tree shapes');
+  await button('New').click();
+  await add('Star');
+  await expect(field('Points')).toHaveValue('5');
+  for (const [shape, control] of [
+    ['Ghost', 'Face cutouts'], ['Flower', 'Petal rings'], ['Butterfly', 'Antennae'],
+    ['Cloud', 'Flat base'], ['Tree', 'Trunk width (%)'],
+  ]) {
     await button('New').click();
     await add(shape, shape, 100);
     await expect(exportSvg).toBeEnabled();
@@ -251,7 +257,14 @@ try {
     await field(`${shape} seed`).press('Enter');
     await expect(material).toHaveAttribute('d', original);
     if (shape === 'Flower') await field(control).fill('3');
-    else await field(control).uncheck();
+    else if (shape === 'Tree') await field(control).fill('32');
+    else if (shape === 'Cloud') {
+      await field(control).check();
+      await expect(material).not.toHaveAttribute('d', original);
+      const flat = await material.getAttribute('d');
+      await field('Puffs').fill('7');
+      await expect(material).not.toHaveAttribute('d', flat);
+    } else await field(control).uncheck();
     await expect(material).not.toHaveAttribute('d', original);
     await expect(exportSvg).toBeEnabled();
   }
@@ -494,7 +507,7 @@ try {
   await field('Add hanging loop').uncheck();
   await add('Circle', 'Disk', 110);
   await add('Star', 'Spiral star', 78);
-  await expect(field('Points')).toBeVisible();
+  await field('Points').fill('6');
   await select('Mode').selectOption('outlined');
   await expect(field('Outline width (mm)')).toBeVisible();
   await ready();

@@ -64,11 +64,81 @@ function curvedPath(start: Point, curves: [Point, Point, Point][], steps = 18) {
     return path;
 }
 
-function oval(x: number, y: number, width: number, height: number) {
-    return Array.from({ length: 40 }, (_, i) => {
-        const angle = 2 * Math.PI * i / 40;
+function oval(x: number, y: number, width: number, height: number, samples = 40) {
+    return Array.from({ length: samples }, (_, i) => {
+        const angle = 2 * Math.PI * i / samples;
         return point(x + width * Math.cos(angle), y + height * Math.sin(angle));
     });
+}
+
+export function cloudParts(puffs: number, flatBase: boolean, seed: number): Paths {
+    const vary = seededRange(seed);
+    const shoulder = .74;
+    const parts: Paths = [
+        oval(-shoulder, .03, .25, .27, 64),
+        oval(shoulder, .03, .25, .27, 64),
+        oval(0, .015, .82, .25, 64),
+    ];
+    const spacing = 1.24 / (puffs - 1);
+    const peak = vary(-.32, .32);
+    const tallest = Math.round((peak + .62) / spacing);
+    for (let i = 0; i < puffs; i++) {
+        const x = -.62 + i * spacing + spacing * vary(-.09, .09);
+        const rise = Math.max(0, 1 - ((x - peak) / .86) ** 2);
+        const crown = i === tallest ? .11 / Math.sqrt(puffs) : 0;
+        const y = -.07 - .18 * rise - crown + vary(-.04, .035);
+        parts.push(oval(x, y, spacing * vary(.54, .69) + .05 + crown / 2, vary(.23, .30) + .05 * rise + crown / 2, 64));
+    }
+
+    if (flatBase) {
+        parts.push([point(-shoulder, .03), point(shoulder, .03), point(shoulder, .3), point(-shoulder, .3)]);
+    } else {
+        const lobes = Math.min(5, puffs);
+        const stride = 1.25 / (lobes - 1);
+        for (let i = 0; i < lobes; i++) {
+            const x = -.625 + stride * (i + vary(-.08, .08));
+            parts.push(oval(x, vary(.12, .17), stride * vary(.54, .64) + .055, vary(.23, .29), 64));
+        }
+    }
+    return parts;
+}
+
+export function treeParts(trunkRatio: number, seed: number): Paths {
+    const vary = seededRange(seed);
+    const crown = [
+        [-.58, -.52, .33, .34], [-.28, -.75, .36, .34],
+        [.18, -.74, .40, .37], [.54, -.53, .36, .34],
+        [.63, -.25, .35, .34], [.44, -.01, .40, .29],
+        [-.03, -.09, .42, .27], [-.48, -.04, .42, .29],
+        [-.65, -.26, .33, .31],
+    ].map(([x, y, rx, ry]) => ({
+        x: x + vary(-.05, .05), y: y + vary(-.05, .05),
+        rx: rx * vary(.90, 1.10), ry: ry * vary(.90, 1.10),
+    }));
+    const parts = crown.map(({ x, y, rx, ry }) => oval(x, y, rx, ry, 64));
+    parts.push(oval(0, -.45, .66, .43, 64));
+    const width = Math.max(...crown.map(({ x, rx }) => x + rx)) - Math.min(...crown.map(({ x, rx }) => x - rx));
+    const trunk = width * trunkRatio;
+    const root = vary(-.06, .06), lean = vary(-.09, .09);
+    const leftRoot = point(root - trunk / 2, 1.02), rightRoot = point(root + trunk / 2, 1.02);
+    parts.push(curvedPath(leftRoot, [
+        [point(root - trunk * .29, .72), point(lean - trunk * .28, .52), point(lean - trunk * .31, -.34)],
+        [point(lean - trunk * .10, -.37), point(lean + trunk * .15, -.37), point(lean + trunk * .32, -.34)],
+        [point(lean + trunk * .25, .51), point(root + trunk * .30, .75), rightRoot],
+    ], 32));
+
+    const trunkCenter = (root + lean) / 2;
+    for (const side of [-1, 1]) {
+        const spread = vary(.88, 1.12), lift = vary(-.05, .05), fork = vary(.51, .65);
+        const branch = (x: number, y: number) => point(lean + side * x * spread, y);
+        const start = point(trunkCenter, fork);
+        parts.push(curvedPath(start, [
+            [branch(.26, fork - .03), branch(.64, .37 + lift), branch(.71, -.09 + lift)],
+            [branch(.67, -.17 + lift), branch(.62, -.20 + lift), branch(.56, -.20 + lift)],
+            [branch(.51, .19 + lift), branch(.25, fork - .16), point(trunkCenter, fork - .14)],
+        ], 24));
+    }
+    return parts;
 }
 
 export function ghostProfile(seed: number) {

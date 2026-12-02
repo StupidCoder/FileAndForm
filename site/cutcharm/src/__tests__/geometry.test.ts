@@ -256,6 +256,16 @@ describe('bridge attachments', () => {
 });
 
 describe('shape layers', () => {
+    it('defaults new stars to five points and preserves saved point counts', () => {
+        const star = shapeLayer('star');
+        expect(star.points).toBe(5);
+        expect(layerOutline(star)[0]).toHaveLength(10);
+        const saved = parseProject(JSON.stringify(project([{ ...star, points: 6 }])));
+        expect(layerOutline(saved.woods[0].layers[0])[0]).toHaveLength(12);
+        expect(shapeLayer('polygon').points).toBe(6);
+        expect(shapeLayer('gear').points).toBe(6);
+    });
+
     it.each([
         ['snowflake', { snowflakeBranches: 4, snowflakeWidth: 13, snowflakeTip: 'forked', snowflakeSeed: 77 }],
         ['crescent-moon', { crescentThickness: 19, crescentBlunt: true }],
@@ -480,7 +490,7 @@ describe('shape layers', () => {
         expect(result.parts).toHaveLength(1);
     });
 
-    it.each(['ghost', 'flower', 'butterfly'] as const)('saves and rerolls a connected %s', shape => {
+    it.each(['ghost', 'flower', 'butterfly', 'cloud', 'tree'] as const)('saves and rerolls a connected %s', shape => {
         const layer = { ...shapeLayer(shape), shapeSeed: 1735 };
         const saved = parseProject(JSON.stringify(project([layer])));
         const paths = layerOutline(saved.woods[0].layers[0]);
@@ -491,6 +501,34 @@ describe('shape layers', () => {
         expect(Math.max(result.bounds.w, result.bounds.h)).toBeCloseTo(layer.size, 2);
         expect(svgExport(saved, result)).toContain('id="cut"');
         expect(() => parseProject(JSON.stringify(project([{ ...layer, shapeSeed: -1 }])))).toThrow('Invalid shape seed');
+    });
+
+    it('builds a cloud with a straight or scalloped base and adjustable puffs', () => {
+        const cloud = { ...shapeLayer('cloud'), size: 100, cloudPuffs: 6, cloudFlatBase: true };
+        const saved = parseProject(JSON.stringify(project([cloud])));
+        expect(saved.woods[0].layers[0]).toMatchObject({ cloudPuffs: 6, cloudFlatBase: true });
+        const flat = layerOutline(cloud);
+        const box = bounds(flat);
+        const floor = flat[0].filter(point => Math.abs(point.Y - box.y - box.h) < .001);
+        expect(bounds([floor]).w).toBeGreaterThan(box.w / 2);
+        expect(layerOutline({ ...cloud, cloudFlatBase: false })).not.toEqual(flat);
+        expect(layerOutline({ ...cloud, cloudPuffs: 3 })).not.toEqual(flat);
+    });
+
+    it('joins the canopy and flared trunk while keeping the tree forks open', () => {
+        for (const shapeSeed of [0, 7, 37, 818, 2101771714, 461240179, 739632625, 782795523]) {
+            for (const trunkWidth of [12, 18, 32]) {
+                const tree = { ...shapeLayer('tree'), size: 100, shapeSeed, trunkWidth };
+                const saved = parseProject(JSON.stringify(project([tree])));
+                expect(saved.woods[0].layers[0]).toMatchObject({ trunkWidth });
+                const outline = layerOutline(tree);
+                expect(outline.filter(path => area(path) > 0)).toHaveLength(1);
+                expect(outline.filter(path => area(path) < 0)).toHaveLength(2);
+                const box = bounds(outline);
+                const roots = outline.flat().filter(point => Math.abs(point.Y - box.y - box.h) < .001);
+                expect(bounds([roots]).w / box.w).toBeCloseTo(trunkWidth / 100, 2);
+            }
+        }
     });
 
     it('keeps ghost faces and flower petal openings over a lower layer', () => {
