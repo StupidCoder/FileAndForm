@@ -66,6 +66,9 @@
 
 body {
   margin: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
 }
 
 h1, h2, p {
@@ -179,6 +182,35 @@ button, select {
 .header-status {
   padding-block-end: .75rem;
   color: var(--gold);
+}
+
+.site-footer {
+  flex: none;
+  margin-block-start: auto;
+  border-block-start: 1px solid var(--frame);
+  background: var(--label);
+  color: var(--muted);
+}
+
+.site-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 clamp(.75rem, 2vw, 1.5rem);
+  padding-block: .2rem;
+  font-size: .875rem;
+}
+
+.site-footer-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+  text-decoration-color: var(--frame-hover);
+  text-underline-offset: .2em;
+}
+
+.site-footer-links a:hover {
+  color: var(--ink);
 }
 
 .suite-button {

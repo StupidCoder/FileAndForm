@@ -19,6 +19,7 @@ import { ShapePicker } from '../../shared/ShapePicker';
 import { shapeIcons } from '../../shared/shape-icons';
 import { ProjectToolbar } from './ProjectToolbar';
 import { mountHeader } from '../../shared/header.js';
+import { mountFooter } from '../../shared/footer.js';
 import './style.css';
 
 const brandMark = new URL('./ornament-mark.webp', import.meta.url).href;
@@ -920,10 +921,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 <div className="stage-footer">
                     <span>{displayBounds ? `${displayBounds.w.toFixed(1)} × ${displayBounds.h.toFixed(1)} mm` : t("Millimetres")}</span>
                     <span>{t(stageHint)}</span>
-                    <span className="studio-license">
-                        <a rel="license" href="/cutcharm/LICENSE.txt">GPL-2.0</a>
-                        {import.meta.env.PROD && <a href="/cutcharm/cutcharm-source.tar" download>{t("Source")}</a>}
-                    </span>
                 </div>
                 <div className="notice" role="status" hidden={!pending && !error && !message}>{pending ? t("Updating geometry…") : (error && t(error)) || notice}</div>
             </div>
@@ -955,4 +952,5 @@ function BridgeControls({ bridge, index, onChange, onDelete, onEdit }: {
 }
 
 const toolbar = mountHeader(document.getElementById('site-header')!, { title: 'File & Form - CutCharm', icon: brandMark })!;
+mountFooter(document.getElementById('site-footer')!, import.meta.env.PROD ? '/cutcharm/cutcharm-source.tar' : undefined);
 createRoot(document.getElementById('root')!).render(<App toolbar={toolbar}/>);

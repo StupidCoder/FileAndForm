@@ -301,7 +301,6 @@ export const t = createTranslator({
         "Snowflake seed": "Schneeflocken-Startwert",
         "Solid": "Massiv",
         "Some details are narrower than the bridge width.": "Einige Details sind schmaler als die eingestellte Stegbreite.",
-        "Source": "Quellcode",
         "Spiral": "Spirale",
         "Spiral arms": "Spiralarme",
         "Square": "Quadrat",

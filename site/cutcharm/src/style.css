@@ -214,8 +214,6 @@
 .loop-handle:active { cursor: grabbing; }
 .stage-footer, .notice { color: var(--muted); font-size: 12px; padding: 8px 12px; border-top: 1px solid var(--edge); }
 .stage-footer { display: flex; justify-content: space-between; gap: 12px; }
-.studio-license { display: flex; gap: 8px; white-space: nowrap; }
-.studio-license a { color: inherit; }
 .notice { position: absolute; bottom: 40px; right: 10px; max-width: calc(100% - 20px); border: 1px solid var(--edge); border-radius: 5px; background: var(--panel); pointer-events: none; }
 
 @media (max-width: 1120px) {

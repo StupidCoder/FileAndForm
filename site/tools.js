@@ -1,5 +1,6 @@
 import { landingMessages } from './landing-messages.js';
 import { mountHeader } from './shared/header.js';
+import { mountFooter } from './shared/footer.js';
 
 const dialog = document.querySelector('.tool-dialog');
 const title = dialog.querySelector('#tool-title');
@@ -39,6 +40,7 @@ function translateLanding() {
 }
 
 mountHeader(document.querySelector('#site-header'));
+mountFooter(document.querySelector('#site-footer'));
 document.addEventListener('fileandform:preferences', translateLanding);
 translateLanding();
 

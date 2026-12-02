@@ -118,10 +118,11 @@ printed pieces fit together.
 
 ### Design and site preferences
 
-Use the landing page’s color and type tokens, header, buttons, and dialog styles
+Use the landing page’s color and type tokens, header, footer, buttons, and dialog styles
 in each editor. The reusable files live in [site/shared](site/shared). Load
 `/shared/preferences.js` from [public/shared](public/shared) before the shared stylesheet and mount the header with
-`mountHeader` from `header.js`.
+`mountHeader` from `header.js` and the footer with `mountFooter` from `footer.js`.
+The shared footer links to the license, source repository, and GitHub issue form.
 
 The shared header has icon buttons for fullscreen and settings. The settings
 dialog holds the light and dark mode toggle and the language selector. The
@@ -131,8 +132,8 @@ English. A user’s choices carry across tools and reloads on the same origin.
 
 English and German are the starting languages. Keep a tool’s translated labels,
 help text, accessibility labels, and messages in its own catalog. To add a
-language, register its name in `preferences.js`, add the header strings in
-`header.js`, and add the tool’s strings in its catalog. The landing page uses
+language, register its name in `preferences.js`, add the shared strings in
+`header.js` and `footer.js`, and add the tool’s strings in its catalog. The landing page uses
 `landing-messages.js` and keeps English defaults in the HTML.
 
 ### GLB import dialog

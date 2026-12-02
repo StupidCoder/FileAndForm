@@ -131,14 +131,29 @@ try {
     await page.mouse.up();
     await ready();
   };
+  const checkProjectLinks = async () => {
+    const footer = page.getByRole('contentinfo').getByRole('navigation', { name: 'Project links' });
+    for (const [label, href] of [
+      ['GPL-2.0', '/cutcharm/LICENSE.txt'],
+      ['Source on GitHub', 'https://github.com/StupidCoder/FileAndForm'],
+      ['Report an issue', 'https://github.com/StupidCoder/FileAndForm/issues/new'],
+    ]) {
+      const link = footer.getByRole('link', { name: label, exact: true });
+      await expect(link).toHaveAttribute('href', href);
+      await expect(link).toHaveAttribute('target', '_blank');
+    }
+  };
 
+  console.log('Checking project links on the landing page and in CutCharm');
   await page.goto(origin);
+  await checkProjectLinks();
   const card = page.locator(`a[href="${route}"]`);
   await expect(card).toContainText('CutCharm');
   await expect.poll(() => card.locator('xpath=ancestor::article').locator('img').evaluate(image => image.naturalWidth)).toBe(1260);
   await card.click();
   await expect(page).toHaveURL(new URL(route, origin).href);
   await expect(page.getByRole('heading', { name: 'File & Form - CutCharm', exact: true })).toBeVisible();
+  await checkProjectLinks();
   await expect.poll(() => page.locator('.brand-mark').evaluate(image => image.naturalWidth)).toBe(144);
   await expect(exportSvg).toBeEnabled();
 
@@ -1280,10 +1295,14 @@ try {
   await mobile.getByRole('checkbox', { name: 'Dark mode' }).check();
   await mobile.getByRole('combobox', { name: 'Language' }).selectOption('de');
   await mobile.getByRole('button', { name: 'Schließen', exact: true }).tap();
+  const projectLinks = mobile.getByRole('contentinfo').getByRole('navigation', { name: 'Projektlinks' });
+  await expect(projectLinks.getByRole('link', { name: 'Quellcode auf GitHub' })).toBeVisible();
+  await expect(projectLinks.getByRole('link', { name: 'Problem melden' })).toBeVisible();
   await mobile.getByRole('link', { name: 'CutCharm öffnen' }).tap();
   await expect(mobile.locator('html')).toHaveAttribute('lang', 'de');
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(mobile.getByRole('button', { name: 'SVG exportieren' })).toBeVisible();
+  await expect(projectLinks.getByRole('link', { name: 'Problem melden' })).toBeInViewport();
   await expect(mobile.getByRole('button', { name: 'Material hinzufügen' })).toBeVisible();
   await expect(mobile.locator('.project-controls > summary', { hasText: 'Exporteinstellungen' })).toBeVisible();
   await mobile.getByRole('button', { name: 'CutCharm verlassen' }).tap();
@@ -1310,6 +1329,9 @@ try {
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'light');
   await mobile.setViewportSize({ width: 320, height: 710 });
   assert(await mobile.getByRole('banner').evaluate(bar => bar.scrollWidth <= bar.clientWidth));
+  const siteFooter = mobile.getByRole('contentinfo');
+  await expect(siteFooter).toBeInViewport();
+  assert(await siteFooter.evaluate(bar => bar.scrollWidth <= bar.clientWidth));
   const footer = await mobile.locator('.stage-footer').boundingBox();
   const layers = await mobile.locator('.workspace .left').boundingBox();
   assert(footer.y + footer.height <= layers.y, 'The stage footer must fit above the Layers panel on narrow screens');
