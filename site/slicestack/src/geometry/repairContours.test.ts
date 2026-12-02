@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BoxGeometry } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { repairContours } from './repairContours';
+import { trimBranches } from './trimBranches';
 import { sliceMesh } from './sliceMesh';
 import { snapshotForSlicing } from './snapshot';
 import { DEFAULT_SLICE_SETUP, type Point2 } from './types';
@@ -57,6 +58,17 @@ describe('conservative section repair', () => {
   it('leaves an isolated open sheet unresolved and rejects branching paths', () => {
     expect(fix(path([[0,0],[2,2],[4,0]])).unresolvedPaths).toBe(1);
     expect(() => fix([[[0,0],[1,0]],[[1,0],[2,0]],[[1,0],[1,1]]])).toThrow('Branching');
+  });
+  it('trims a short dead-end chain and keeps a smaller edge on the closed outline', () => {
+    const outline = ring([[0, 0], [1, 0], [1.01, 0.02], [2, 0], [2, 2], [0, 2]]);
+    const spur = path([[1, 0], [1, -0.02], [1.01, -0.03]]);
+    const fixed = trimBranches([...outline, ...spur], 1e-6, 0, 0.05);
+    expect(fixed?.trimmedBranches.count).toBe(1);
+    expect(fixed?.trimmedBranches.segments).toEqual(spur);
+    expect(fixed?.pieces[0].outer).toContainEqual([1.01, 0.02]);
+    expect(trimBranches([...outline, ...spur], 1e-6, 0, 0.025)).toBeUndefined();
+    expect(trimBranches([...outline, ...spur, [[5, 5], [5, 5.01]]], 1e-6, 0, 0.05)).toBeUndefined();
+    expect(trimBranches(outline, 1e-6, 0, 0.05)).toBeUndefined();
   });
   it('enforces complexity limits without silently discarding contours', () => {
     expect(() => fix(Array.from({length:25001},(): Segment => [[0,0],[1,0]]))).toThrow('too complex');

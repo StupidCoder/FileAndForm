@@ -20,6 +20,8 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
   const pieces = layer.valid ? layer.pieces : layer.suggestion?.pieces ?? [];
   const original = layer.invalidSegments ?? (showOriginal ? layer.repair?.originalSegments : undefined);
   const bridges = layer.suggestion?.bridges ?? (showOriginal ? layer.repair?.bridges : undefined);
+  const proposedTrim = layer.suggestion?.trimmedBranches;
+  const trimmed = proposedTrim ?? (showOriginal ? layer.repair?.trimmedBranches : undefined);
   return <section className="workbench-panel layer-review" aria-label={t('Cross-section inspector')}>
     <h2>{t('Layer {index} cross-section', { index: index + 1 })}</h2>
     <p className="muted">{t('Layer bounds: {bottom} to {top} mm', { bottom: mm(layer.bottomMm), top: mm(layer.topMm) })}</p>
@@ -36,6 +38,8 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
         {original && <path className={layer.valid ? 'slice-original' : 'slice-invalid'} vectorEffect="non-scaling-stroke"
           d={original.map(line => path(line)).join(' ')}/>}
         {bridges && <path className="slice-bridges" vectorEffect="non-scaling-stroke" d={bridges.map(line => path(line)).join(' ')}/>}
+        {trimmed && <path className="slice-trimmed" vectorEffect="non-scaling-stroke"
+          d={trimmed.segments.map(line => path(line)).join(' ')}/>}
         {markings.map(mark => <path key={`${mark.below}:${mark.above}`} className="slice-markings" vectorEffect="non-scaling-stroke"
           d={[...mark.guides, ...mark.label].map(line => path(line)).join(' ')}/>)}
         {layer.contourFaults?.map(({ point: [x, y], kind }) => <g key={`${x}:${y}:${kind}`} className="slice-fault">
@@ -56,7 +60,16 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
     {layer.valid && layer.repair && <label className="toggle"><input type="checkbox" checked={showOriginal}
       onChange={event => setShowOriginal(event.target.checked)}/>{t('Show original contours and repair connections')}</label>}
     {!!layer.contourFaults?.length && <p className="muted">{t('Red frames mark branching junctions and open ends.')}</p>}
-    {layer.suggestion && <p className="muted">{t('Blue shows the proposed outline and repair connections.')}</p>}
+    {layer.suggestion && <p className="muted">{t(proposedTrim ?
+      'Red dashes show the dead ends to remove. Blue shows the proposed outline.' :
+      'Blue shows the proposed outline and repair connections.')}</p>}
+    {proposedTrim && <p className="muted">
+      {t(proposedTrim.count === 1 ? 'One dead-end branch can be trimmed.' : '{count} dead-end branches can be trimmed.',
+        { count: proposedTrim.count })}{' '}
+      {t(proposedTrim.longestMm < 0.01 ? 'The longest branch is under 0.01 mm.' : 'The longest branch is {length} mm.',
+        { length: mm(proposedTrim.longestMm) })}{' '}
+      {proposedTrim.combinedContours && t('This repair also combines overlapping outlines.')}
+    </p>}
     {issues.map(issue => <p className="warn" key={issue.code}>{t(issue.message)}</p>)}
     {markings.filter(mark => !piece || piece === mark.below).flatMap(mark => mark.warnings
       .map(warning => <p className="muted" key={`${mark.below}:${mark.above}:${warning}`}>{t(warning)}</p>))}

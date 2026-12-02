@@ -132,6 +132,7 @@
 .slice-bridges, .slice-markings { fill: none; stroke: var(--mark-ink); stroke-width: 1.7; pointer-events: none; }
 .slice-bridges { stroke-dasharray: 4 3; }
 .slice-invalid { stroke: var(--issue-ink); stroke-width: 2; fill: none; }
+.slice-trimmed { fill: none; stroke: var(--cut-ink); stroke-width: 3; stroke-dasharray: 4 2; stroke-linecap: round; pointer-events: none; }
 .slice-fault { color: var(--cut-ink); }
 .slice-fault rect { fill: none; stroke: currentColor; stroke-width: 1.8; }
 .slice-fault circle { fill: currentColor; stroke: var(--surface); stroke-width: 1; }

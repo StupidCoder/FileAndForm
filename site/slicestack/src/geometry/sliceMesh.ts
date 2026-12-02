@@ -1,5 +1,6 @@
 import { BranchingContourError, repairContours } from './repairContours';
 import { buildContours, PointWelder } from './contours';
+import { trimBranches } from './trimBranches';
 import { validSliceSetup, type Point2, type Point3, type SliceInput, type SliceIssue, type SliceLayer, type SliceProgress, type SliceResult } from './types';
 import { MAX_SLICE_TRIANGLES } from './limits';
 export { MAX_SLICE_TRIANGLES } from './limits';
@@ -130,7 +131,8 @@ export function sliceMesh(input: SliceInput, progress: (value: SliceProgress) =>
     let faults = contours?.faults;
     let repair: SliceLayer['repair'];
     let suggestion: SliceLayer['suggestion'];
-    const gap = setup.layerRepairs?.[index] ?? setup.repairGapMm ??
+    const action = setup.layerRepairs?.[index];
+    const gap = (typeof action === 'number' ? action : setup.repairGapMm) ??
       (assisted ? Math.min(0.5, setup.thicknessMm / 6) : 0.5);
     if (setup.repairMode === 'automatic' || (assisted && error)) {
       try {
@@ -144,14 +146,30 @@ export function sliceMesh(input: SliceInput, progress: (value: SliceProgress) =>
           if (assisted && widerGap > gap + epsilon) {
             const candidate = repairContours(segments, epsilon, index, widerGap);
             if (!candidate.unresolvedPaths && candidate.pieces.length)
-              suggestion = { gapMm: widerGap, pieces: candidate.pieces, bridges: candidate.bridges };
+              suggestion = { action: widerGap, pieces: candidate.pieces, bridges: candidate.bridges };
           }
         } else if (!assisted || fixed.length) error = undefined;
       } catch (failure) {
         if (!repair) {
           code = 'repair-failed';
           error = failure instanceof Error ? failure.message : 'Could not repair this layer.';
-          if (failure instanceof BranchingContourError) faults = failure.faults;
+          if (failure instanceof BranchingContourError) {
+            faults = failure.faults;
+            // Keep the repair local and require an explicit choice before
+            // discarding any feature from the section.
+            let candidate: ReturnType<typeof trimBranches>;
+            try { candidate = trimBranches(segments, epsilon, index, Math.min(0.5, setup.thicknessMm / 6)); }
+            catch { /* Leave the junction unresolved if the candidate cannot be validated. */ }
+            if (candidate && action === 'trim-branches') {
+              pieces = candidate.pieces;
+              repair = { originalSegments: segments, bridges: [], trimmedBranches: candidate.trimmedBranches,
+                closedLoops: pieces.reduce((count, piece) => count + 1 + piece.holes.length, 0),
+                attachedPaths: 0, shortGaps: 0, unresolvedPaths: 0 };
+              error = undefined;
+            } else if (candidate) {
+              suggestion = { action: 'trim-branches', ...candidate };
+            }
+          }
         }
       }
     }

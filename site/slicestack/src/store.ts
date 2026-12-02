@@ -5,7 +5,7 @@ import { smoothModel } from '../../shared/model-smoothing';
 import type { ModelAsset, PosedModel } from '../../shared/posed-model';
 import { parseModelFile } from '../../shared/model-file';
 import { readSlicesDocument, saveSlicesDocument, type SlicePose, type SlicesDocument } from './storage';
-import { DEFAULT_SLICE_SETUP, validSliceSetup, type SliceSetup } from './geometry/types';
+import { DEFAULT_SLICE_SETUP, validSliceSetup, type SliceSetup, type LayerRepair } from './geometry/types';
 
 interface SlicesState {
   document?: SlicesDocument;
@@ -143,6 +143,14 @@ export function setSliceSetup(patch: Partial<SliceSetup>) {
   const next = { ...document, setup, omittedPieceIds: patch.layerRepairs ? document.omittedPieceIds : [] };
   useSlicesStore.setState({ document: next });
   void persist(next);
+}
+
+export function setLayerRepair(index: number, action?: LayerRepair) {
+  const { document } = useSlicesStore.getState();
+  const layerRepairs = { ...document?.setup?.layerRepairs };
+  if (action === undefined) delete layerRepairs[index];
+  else layerRepairs[index] = action;
+  setSliceSetup({ layerRepairs });
 }
 
 export function setOmittedPieces(ids: string[]) {

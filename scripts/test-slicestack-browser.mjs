@@ -138,7 +138,7 @@ try {
   await expect(button('Download all (ZIP)')).toHaveCount(0);
   await button('Review stack').click();
   await expect(page.getByRole('img', { name: 'Layer 4 cross-section' })).toBeVisible();
-  console.log('Finding the branching junction on the Roman bust at 5 mm');
+  console.log('Previewing, applying and undoing local branch repairs on the Roman bust at 5 mm');
   await tab('Model').click();
   await button('3D model samples').click();
   await page.getByRole('dialog', { name: '3D model samples', exact: true }).getByRole('button', { name: 'Roman bust', exact: true }).click();
@@ -151,6 +151,31 @@ try {
   const junction = page.locator('.slice-fault').filter({ hasText: 'Branching junction' });
   await expect(junction.first().locator('rect')).toBeVisible();
   await page.screenshot({ path: 'test-results/slicestack-roman-junction.png' });
+  await expect(page.locator('.slice-trimmed')).toBeVisible();
+  await expect(page.getByText('The longest branch is 0.04 mm.', { exact: false })).toBeVisible();
+  await button('Trim branches on layer 11').click();
+  await expect(page.getByRole('status').filter({ hasText: '25 of 30 layers ready' })).toBeVisible();
+  await button('Undo layer repair').click();
+  await expect(page.getByRole('status').filter({ hasText: '24 of 30 layers ready' })).toBeVisible();
+  await button('Trim branches on layer 11').click();
+  for (const [layer, ready] of [[13, 25], [15, 26], [18, 27], [23, 28]]) {
+    await expect(page.getByRole('status').filter({ hasText: `${ready} of 30 layers ready` })).toBeVisible();
+    await button(`Review layer ${layer}`).click();
+    if (layer === 13 || layer === 23) {
+      await expect(page.getByText('This repair also combines overlapping outlines.', { exact: false })).toBeVisible();
+    }
+    await button(`Trim branches on layer ${layer}`).click();
+  }
+  await expect(page.getByRole('status').filter({ hasText: '29 of 30 layers ready' })).toBeVisible();
+  await button('Review layer 28').click();
+  await expect(button('Trim branches on layer 28')).toHaveCount(0);
+  await expect(button('Arrange cut layout')).toBeDisabled();
+  await tab('Model').click();
+  await expect(page.getByText('Project saved in this browser.', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(field('Stock thickness (mm)')).toHaveValue('5');
+  await tab('Stack').click();
+  await expect(page.getByRole('status').filter({ hasText: '29 of 30 layers ready' })).toBeVisible();
   assert.deepEqual(errors, [], 'Browser errors');
 
   const localModel = process.env.SLICES_CAPTAIN_TOAD_GLB;

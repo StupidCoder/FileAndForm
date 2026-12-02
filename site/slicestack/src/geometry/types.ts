@@ -2,6 +2,17 @@ import { MAX_SLICE_LAYERS } from './limits';
 
 export type Point2 = [number, number];
 export type Point3 = [number, number, number];
+export type Segment2 = [Point2, Point2];
+
+/** Numeric values are per-layer seam tolerances in millimetres. */
+export type LayerRepair = number | 'trim-branches';
+
+export interface TrimmedBranches {
+  count: number;
+  longestMm: number;
+  segments: Segment2[];
+  combinedContours: boolean;
+}
 
 export interface SliceSetup {
   /** Longest model dimension before rotation. Proportions are locked. */
@@ -13,7 +24,7 @@ export interface SliceSetup {
   samplingOffsetMm: number;
   repairMode?: 'strict' | 'automatic' | 'assisted';
   repairGapMm?: number;
-  layerRepairs?: Record<number, number>;
+  layerRepairs?: Record<number, LayerRepair>;
 }
 
 export const DEFAULT_SLICE_SETUP: SliceSetup = {
@@ -30,8 +41,8 @@ export function validSliceSetup(value: unknown): value is SliceSetup {
     && (s.repairGapMm === undefined || (Number.isFinite(s.repairGapMm) && s.repairGapMm >= 0 && s.repairGapMm <= 10))
     && Number.isFinite(s.samplingOffsetMm) && Math.abs(s.samplingOffsetMm) <= s.thicknessMm / 2
     && (s.layerRepairs === undefined || (s.layerRepairs && typeof s.layerRepairs === 'object' && !Array.isArray(s.layerRepairs)
-      && Object.entries(s.layerRepairs).every(([index, gap]) => /^\d+$/.test(index) && Number(index) < MAX_SLICE_LAYERS
-        && Number.isFinite(gap) && gap >= 0 && gap <= 10)));
+      && Object.entries(s.layerRepairs).every(([index, action]) => /^\d+$/.test(index) && Number(index) < MAX_SLICE_LAYERS
+        && (action === 'trim-branches' || (Number.isFinite(action) && action >= 0 && action <= 10)))));
 }
 
 export interface SliceInput {
@@ -69,12 +80,18 @@ export interface SliceLayer {
   pieces: SlicePiece[];
   valid: boolean;
   /** Failed contours are shown as lines, never silently closed or filled. */
-  invalidSegments?: [Point2, Point2][];
+  invalidSegments?: Segment2[];
   contourFaults?: ContourFault[];
-  suggestion?: { gapMm: number; pieces: SlicePiece[]; bridges: [Point2, Point2][] };
+  suggestion?: {
+    action: LayerRepair;
+    pieces: SlicePiece[];
+    bridges?: Segment2[];
+    trimmedBranches?: TrimmedBranches;
+  };
   repair?: {
-    originalSegments: [Point2, Point2][];
-    bridges: [Point2, Point2][];
+    originalSegments: Segment2[];
+    bridges: Segment2[];
+    trimmedBranches?: TrimmedBranches;
     closedLoops: number;
     attachedPaths: number;
     shortGaps: number;

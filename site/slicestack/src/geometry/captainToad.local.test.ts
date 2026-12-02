@@ -44,7 +44,7 @@ it.skipIf(!filename)('repairs the supplied Captain Toad rest pose without losing
     const assistedSetup = { ...original.setup, repairMode: 'assisted' as const };
     const assisted = sliceMesh({ ...original, setup: assistedSetup });
     expect(assisted.layers.filter(layer => !layer.valid).map(layer => layer.index + 1)).toEqual([26]);
-    const gap = assisted.layers[25].suggestion?.gapMm;
+    const gap = assisted.layers[25].suggestion?.action;
     expect(gap).toBe(1);
     const partial = plywoodGeometry(assisted, true);
     const layerIds = new Set(partial.getAttribute('sliceLayer').array);

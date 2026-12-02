@@ -9,7 +9,7 @@ import { LayerInspector } from './LayerInspector';
 import { mm, SliceOptions } from './PhysicalSetup';
 import { StackViewport, type StackCamera } from './StackViewport';
 import type { SlicesDocument } from './storage';
-import { setMarkingSettings, setOmittedPieces, setSliceSetup } from './store';
+import { setLayerRepair, setMarkingSettings, setOmittedPieces } from './store';
 import { t } from './i18n';
 
 export type Selection = { layer: number; piece?: string };
@@ -52,7 +52,7 @@ export function StackReview({
   const outlineNotes = result.issues.filter(issue => issue.layer === undefined);
   const failures = result.layers.filter(layer => !layer.valid);
   const repairs = result.layers.filter(layer => layer.valid && layer.repair &&
-    (layer.repair.shortGaps || layer.repair.attachedPaths || setup.repairMode === 'assisted'));
+    (layer.repair.shortGaps || layer.repair.attachedPaths || layer.repair.trimmedBranches || setup.repairMode === 'assisted'));
   const empty = result.layers.filter(layer => layer.valid && !layer.pieces.length).length;
   const count = result.layers.length;
   const readyPieces = result.layers.reduce((total, layer) => total + (layer.valid ? layer.pieces.length : 0), 0);
@@ -169,8 +169,11 @@ export function StackReview({
           <LayerInspector result={result} index={layer.index} piece={selectedPiece?.id}
             onPiece={piece => select({ layer: layer.index, piece })} markings={marks}/>
           {layer.suggestion && <button type="button" className="suite-button workbench-primary" disabled={updating || !!computationError}
-            onClick={() => setSliceSetup({ layerRepairs: { ...setup.layerRepairs, [layer.index]: layer.suggestion!.gapMm } })}>
-            {t('Apply repair to layer {index}', { index: layer.index + 1 })}</button>}
+            onClick={() => setLayerRepair(layer.index, layer.suggestion!.action)}>
+            {t(layer.suggestion.action === 'trim-branches' ? 'Trim branches on layer {index}' : 'Apply repair to layer {index}',
+              { index: layer.index + 1 })}</button>}
+          {layer.valid && setup.layerRepairs?.[layer.index] !== undefined && <button type="button"
+            disabled={updating || !!computationError} onClick={() => setLayerRepair(layer.index)}>{t('Undo layer repair')}</button>}
           {!layer.valid && !layer.suggestion && <p className="muted">{t('Try a different slice direction or sampling offset.')}</p>}
           {selectedPiece && <section className="workbench-panel piece-review">
             <h2>{t('Piece')} {selectedPiece.id}</h2>
