@@ -1,13 +1,14 @@
-# FormBench
+# File & Form
 
-FormBench is a proposal for a browser-based workbench that turns artwork and 3D
+File & Form is a proposal for a browser-based workbench that turns artwork and 3D
 models into things people can make with a laser cutter, UV printer, or CNC mill.
 It would bring ChromaCarve, its model slicing tool, and Playground’s Ornament
 Studio into one app alongside InlayFit, a new tool for fitted inlays.
 
 The landing page introduces the four tools. The editors are planned for later
 phases. Playground is intended to remain a place to try new web app ideas
-before they need a project of their own.
+before they need a project of their own. The planned site address is
+`fileandform.app`.
 
 ## Preview the landing page
 
@@ -26,20 +27,20 @@ document all four illustrations.
 | Tool | What it makes |
 | --- | --- |
 | **ChromaCarve** | Colored reliefs for 3D UV printing or CNC carving. The name reflects the two parts of the result, its color and its sculpted surface. |
-| **GrainLace** | Laser-cut ornaments with openwork, scoring, and optional stacked wood layers. This is the proposed name for the existing Ornament Studio. |
+| **CutCharm** | Laser-cut ornaments with openwork, scoring, and optional stacked wood layers. This brings the existing Ornament Studio into the suite. |
 | **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. This would give ChromaCarve’s existing slicing module its own entry point. |
 | **InlayFit** | Artwork made from fitted pieces of wood, veneer, or acrylic. The tool would generate laser-cut inserts and matching openings, or inserts and CNC pockets for a flush surface. |
 
 ## Landing page
 
-Open FormBench to four large title cards. Each card pairs the tool’s name with
+Open File & Form to four large title cards. Each card pairs the tool’s name with
 AI-generated artwork that shows a finished piece and makes the fabrication
 method visible. Use a consistent workshop setting, materials, and lighting
 across the images.
 
 - **ChromaCarve** shows a brightly colored relief under grazing light that
   reveals the depth.
-- **GrainLace** shows a backlit plywood ornament with branching scrollwork and
+- **CutCharm** shows a backlit plywood ornament with branching scrollwork and
   crisp cut edges.
 - **SliceStack** shows an assembled sculpture with several slices lifted to
   reveal how they stack.
@@ -89,7 +90,7 @@ Open a local TrueType font (TTF) and pick a letter, numeral, or symbol from a
 glyph preview. A shared importer would convert the selected glyph into
 editable outlines, preserving enclosed openings such as the middle of an O.
 
-- **GrainLace** and **InlayFit** would import the glyph as a 2D shape for an
+- **CutCharm** and **InlayFit** would import the glyph as a 2D shape for an
   ornament or a fitted inlay.
 - **ChromaCarve** and **SliceStack** would extrude the same outlines to a
   user-specified depth, creating a 3D model for relief generation or slicing.
@@ -116,7 +117,7 @@ printed pieces fit together.
 - A wood material library could reuse ChromaCarve’s procedural textures and keep
   grain scale and direction consistent across previews. InlayFit would add
   per-piece grain placement and photographed stock.
-- GrainLace’s bitmap tracing could also give InlayFit editable regions. The tools
+- CutCharm’s bitmap tracing could also give InlayFit editable regions. The tools
   that generate cut files could share compatible stock profiles and calibration
   data, such as kerf for a given material and machine setup.
 
@@ -125,5 +126,5 @@ printed pieces fit together.
 Decide the licensing and code boundaries before moving the editors or extracting
 shared packages. Ornament Studio is currently GPL-2.0-only and already has a
 source archive that builds independently. Evaluate how to bring it into
-FormBench alongside ChromaCarve and SliceStack and how to keep existing project
+File & Form alongside ChromaCarve and SliceStack and how to keep existing project
 files and links usable during the transition.
