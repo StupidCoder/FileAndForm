@@ -279,6 +279,35 @@ try {
     await expect(exportSvg).toBeEnabled();
   }
 
+  console.log('Checking Tree crowns and leafless branches');
+  const treeCrown = select('Crown shape');
+  const leafyTree = await material.getAttribute('d');
+  await expect(treeCrown).toHaveValue('rounded');
+  for (const crown of ['spreading', 'tall', 'rounded']) {
+    const previous = await material.getAttribute('d');
+    await treeCrown.selectOption(crown);
+    await expect(material).not.toHaveAttribute('d', previous);
+    await expect(exportSvg).toBeEnabled();
+  }
+  await expect(material).toHaveAttribute('d', leafyTree);
+  await select('Tree style').selectOption('leafless');
+  await expect(material).not.toHaveAttribute('d', leafyTree);
+  await expect(field('Side branches')).toHaveCount(0);
+  const leaflessTree = await material.getAttribute('d');
+  await expect(field('Branch pairs')).toHaveValue('4');
+  await field('Branch pairs').fill('6');
+  await expect(material).not.toHaveAttribute('d', leaflessTree);
+  const denserTree = await material.getAttribute('d');
+  await field('Trunk length (%)').fill('128');
+  await expect(material).not.toHaveAttribute('d', denserTree);
+  await expect(exportSvg).toBeEnabled();
+  await select('Tree style').selectOption('leafy');
+  await expect(field('Side branches')).toBeChecked();
+  await expect(field('Branch pairs')).toHaveCount(0);
+  await select('Tree style').selectOption('leafless');
+  await expect(field('Branch pairs')).toHaveValue('6');
+  await expect(field('Trunk length (%)')).toHaveValue('128');
+
   console.log('Checking Star-and-cross lattice, Leaf veins, Truchet curves, and Guilloché');
   for (const [shape, pattern, setting, value] of [
     ['Scalloped medallion', 'star-and-cross', 'Tile size (mm)', '20'],

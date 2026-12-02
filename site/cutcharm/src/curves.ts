@@ -15,3 +15,22 @@ export function cubicPoints(start: Point, a: Point, b: Point, end: Point, steps:
         };
     });
 }
+
+export function taperedStroke(path: Point[], startWidth: number, endWidth: number, overlap = 0): Point[] {
+    const lengths = [0];
+    for (let i = 1; i < path.length; i++) lengths.push(lengths[i - 1] + Math.hypot(path[i].X - path[i - 1].X, path[i].Y - path[i - 1].Y));
+    const span = lengths[lengths.length - 1];
+    if (span < .001) return [];
+    const normals = path.map((_, i) => {
+        const a = path[Math.max(0, i - 1)], b = path[Math.min(i + 1, path.length - 1)];
+        return Math.atan2(b.Y - a.Y, b.X - a.X) + Math.PI / 2;
+    });
+    const radius = (i: number) => (startWidth + (endWidth - startWidth) * lengths[i] / span) / 2 + overlap;
+    const point = (i: number, sweep: number) => ({
+        X: path[i].X + radius(i) * Math.cos(normals[i] - sweep),
+        Y: path[i].Y + radius(i) * Math.sin(normals[i] - sweep),
+    });
+    const cap = (i: number, start: number) => Array.from({ length: 11 }, (_, j) => point(i, start + (j + 1) * Math.PI / 12));
+    return [...path.map((_, i) => point(i, 0)), ...cap(path.length - 1, 0),
+        ...path.map((_, i) => point(i, Math.PI)).reverse(), ...cap(0, Math.PI)];
+}

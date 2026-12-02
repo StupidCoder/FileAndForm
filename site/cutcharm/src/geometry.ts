@@ -3,7 +3,7 @@ import {
     DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE,
     DEFAULT_SNOWFLAKE_BRANCHES, DEFAULT_SNOWFLAKE_WIDTH, DEFAULT_CRESCENT_THICKNESS, DEFAULT_BELL_FLARE,
     DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_TRUCHET_TILE, DEFAULT_VEIN_PAIRS,
-    DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH,
+    DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
     DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, DEFAULT_WASTE_RELIEF, layerFillPattern,
@@ -17,6 +17,7 @@ import { voronoiOpenings } from './voronoi';
 import { growScrollwork } from './scrollwork';
 import { leafOutline } from './leaf';
 import { bellOutline, butterflyProfile, cloudParts, flowerProfile, ghostProfile, scallopedOutline, snowflakeArms, treeParts } from './ornamentShapes';
+import { leaflessTreeParts, reshapeTree } from './treeShapes';
 import { guillochePaths, starLattice, truchetLines } from './geometricFills';
 import { taperedVein, veinFork, veinGuides } from './leafVeins';
 const S = 1000;
@@ -178,8 +179,15 @@ function localOutline(l: ShapeLayer): Paths {
         case 'egg': return fit([egg()], l.size);
         case 'cloud': return boolean(fit(cloudParts(Math.round(l.cloudPuffs ?? DEFAULT_CLOUD_PUFFS),
             l.cloudFlatBase ?? false, l.shapeSeed ?? 0), l.size).map(solid));
-        case 'tree': return boolean(fit(treeParts((l.trunkWidth ?? DEFAULT_TREE_TRUNK_WIDTH) / 100,
-            l.shapeSeed ?? 0, l.treeSideBranches ?? true), l.size).map(solid));
+        case 'tree': {
+            const width = (l.trunkWidth ?? DEFAULT_TREE_TRUNK_WIDTH) / 100, seed = l.shapeSeed ?? 0;
+            const parts = l.treeLeafless
+                ? leaflessTreeParts(width, Math.round(l.treeBranchPairs ?? DEFAULT_TREE_BRANCH_PAIRS), seed)
+                : treeParts(width, seed, l.treeSideBranches ?? true);
+            const outline = boolean(fit(reshapeTree(parts, l.treeCrown ?? 'rounded', (l.treeTrunkLength ?? 100) / 100), l.size).map(solid));
+            // Overlapping leafless twigs can enclose slivers. The winter silhouette uses only outer contours.
+            return l.treeLeafless ? outline.filter(path => area(path) > 0) : outline;
+        }
         case 'snowflake': {
             const arms = snowflakeArms(Math.round(l.snowflakeBranches ?? DEFAULT_SNOWFLAKE_BRANCHES),
                 (l.snowflakeWidth ?? DEFAULT_SNOWFLAKE_WIDTH) / 100, l.snowflakeTip ?? 'pointed', l.snowflakeSeed ?? 0);

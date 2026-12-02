@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { area, boolean, bounds, circle, clipLines, compile, components, cutLayout, layerOutline, offset, pathData, rect, solid, stroke, suggestBridges, svgExport, transform } from '../geometry';
-import { DEFAULT_WASTE_RELIEF, initial, parseProject, scoreLayer, shapeLayer, woodLayer, FILL_PATTERNS, LEAF_STYLES, PACKED_SHAPES, SHAPES, type Bridge, type Layer, type Project } from '../model';
+import { DEFAULT_WASTE_RELIEF, initial, parseProject, scoreLayer, shapeLayer, woodLayer, FILL_PATTERNS, LEAF_STYLES, PACKED_SHAPES, SHAPES, TREE_CROWNS, type Bridge, type Layer, type Project } from '../model';
 import nested from '../../examples/nested.ornament.json';
 import snowman from '../../examples/snowman.ornament.json';
 import spiral from '../../examples/spiral.ornament.json';
@@ -541,6 +541,43 @@ describe('shape layers', () => {
         expect(branchless).toHaveLength(1);
         expect(bounds(branchless)).toEqual(bounds(branched));
         expect(compile(saved).parts).toHaveLength(1);
+    });
+
+    it('changes the crown proportions and trunk length while preserving the default leafy tree', () => {
+        const tree = { ...shapeLayer('tree'), size: 100, shapeSeed: 818 };
+        const proportions = (layer: Layer) => {
+            const box = bounds(layerOutline(layer));
+            return box.w / box.h;
+        };
+        expect(layerOutline({ ...tree, treeLeafless: false, treeCrown: 'rounded', treeTrunkLength: 100 })).toEqual(layerOutline(tree));
+        expect(proportions({ ...tree, treeCrown: 'spreading' })).toBeGreaterThan(proportions(tree));
+        expect(proportions({ ...tree, treeCrown: 'tall' })).toBeLessThan(proportions(tree));
+        expect(proportions({ ...tree, treeTrunkLength: 55 })).toBeGreaterThan(proportions(tree));
+        expect(proportions({ ...tree, treeTrunkLength: 155 })).toBeLessThan(proportions(tree));
+        for (const treeCrown of TREE_CROWNS) {
+            expect(layerOutline({ ...tree, treeCrown })).toHaveLength(3);
+            expect(layerOutline({ ...tree, treeCrown, treeSideBranches: false })).toHaveLength(1);
+        }
+    });
+
+    it('exports leafless tree crowns as a single piece and saves their seeded branch settings', () => {
+        const tree = { ...shapeLayer('tree'), size: 100, treeLeafless: true, treeTrunkLength: 128, shapeSeed: 818 };
+        for (const treeCrown of TREE_CROWNS) {
+            const sparse = { ...tree, treeCrown, treeBranchPairs: 3 };
+            const dense = { ...tree, treeCrown, treeBranchPairs: 6 };
+            const p = parseProject(JSON.stringify(project([dense])));
+            expect(p.woods[0].layers[0]).toMatchObject({
+                shapeSeed: 818, treeLeafless: true, treeTrunkLength: 128, treeCrown, treeBranchPairs: 6,
+            });
+            expect(layerOutline(p.woods[0].layers[0])).toEqual(layerOutline(dense));
+            expect(layerOutline(dense)).not.toEqual(layerOutline(sparse));
+            expect(layerOutline(dense)).not.toEqual(layerOutline({ ...dense, shapeSeed: 8181 }));
+            const result = compile(p);
+            expect(result.parts).toHaveLength(1);
+            expect(result.parts[0]).toHaveLength(1);
+            expect(Math.max(result.bounds.w, result.bounds.h)).toBeCloseTo(tree.size, 2);
+            expect(svgExport(p, result)).toContain('id="cut"');
+        }
     });
 
     it('keeps ghost faces and flower petal openings over a lower layer', () => {

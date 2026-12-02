@@ -49,10 +49,11 @@ Use **Open** to load a project file exported from Ornament Studio.
   **Flower** has a petal-shaped edge and one to three rings of petal openings.
   **Butterfly** has mirrored wings and optional antennae. Each has a seed
   field and dice button for changing and reproducing its features.
-- **Cloud** has adjustable puffs and an optional flat base. **Tree** has a
-  rounded crown and adjustable trunk width. Toggle **Side branches** to add
-  or remove the curved branches and the openings they enclose. Use their seeds
-  or dice buttons to vary the silhouettes.
+- **Cloud** has adjustable puffs and an optional flat base. **Tree** offers
+  **Rounded**, **Spreading**, and **Tall** crowns and adjustable trunk length
+  and width. A **Leafy** tree has optional side branches with enclosed
+  openings. A **Leafless** tree has tapered twigs and three to six branch
+  pairs. Use the seed or dice to vary either silhouette.
 - Use **Mode** to choose **Solid**, **Outlined**, **Cut**, or **Scoring**.
   Solid retains the shape. Cut subtracts the shape from the shapes beneath it
   in the same material layer.

@@ -2,11 +2,11 @@ import { t } from './i18n';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import {
     label, layerFillPattern, hasResizableAxes, shapeAspect, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, MIN_ASPECT, MAX_ASPECT,
-    MODES, PATTERNS, SCORE_STYLES, MAZE_STYLES, TREE_STYLES, LEAF_STYLES, SNOWFLAKE_TIPS, PACKED_SHAPES, WOOD_LIMIT,
+    MODES, PATTERNS, SCORE_STYLES, MAZE_STYLES, TREE_STYLES, TREE_CROWNS, LEAF_STYLES, SNOWFLAKE_TIPS, PACKED_SHAPES, WOOD_LIMIT,
     DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE,
     DEFAULT_SNOWFLAKE_BRANCHES, DEFAULT_SNOWFLAKE_WIDTH, DEFAULT_CRESCENT_THICKNESS, DEFAULT_BELL_FLARE,
     DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_TRUCHET_TILE, DEFAULT_VEIN_PAIRS,
-    DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH,
+    DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
     DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, type Layer, type WoodLayer,
@@ -376,10 +376,24 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                         onChange={e => onChange({ ...layer, cloudFlatBase: e.currentTarget.checked })}/>{t("Flat base")}</label>
                 </>}
                 {layer.shape === 'tree' && <>
+                    <label className="field"><span>{t("Tree style")}</span><select value={layer.treeLeafless ? 'leafless' : 'leafy'}
+                        onChange={e => onChange({ ...layer, treeLeafless: e.currentTarget.value === 'leafless' })}>
+                        <option value="leafy">{t("Leafy")}</option>
+                        <option value="leafless">{t("Leafless")}</option>
+                    </select></label>
+                    <label className="field"><span>{t("Crown shape")}</span><select value={layer.treeCrown ?? 'rounded'}
+                        onChange={e => onChange({ ...layer, treeCrown: e.currentTarget.value as typeof layer.treeCrown })}>
+                        {TREE_CROWNS.map(crown => <option key={crown} value={crown}>{t(label(crown))}</option>)}
+                    </select></label>
                     <Num label={t("Trunk width (%)")} min={12} max={32} value={layer.trunkWidth ?? DEFAULT_TREE_TRUNK_WIDTH}
                         onChange={trunkWidth => onChange({ ...layer, trunkWidth })}/>
-                    <label className="check"><input type="checkbox" checked={layer.treeSideBranches ?? true}
-                        onChange={e => onChange({ ...layer, treeSideBranches: e.currentTarget.checked })}/>{t("Side branches")}</label>
+                    <Num label={t("Trunk length (%)")} min={55} max={155} value={layer.treeTrunkLength ?? 100}
+                        onChange={treeTrunkLength => onChange({ ...layer, treeTrunkLength })}/>
+                    {layer.treeLeafless
+                        ? <Num label={t("Branch pairs")} min={3} max={6} value={layer.treeBranchPairs ?? DEFAULT_TREE_BRANCH_PAIRS}
+                            onChange={pairs => onChange({ ...layer, treeBranchPairs: Math.round(pairs) })}/>
+                        : <label className="check"><input type="checkbox" checked={layer.treeSideBranches ?? true}
+                            onChange={e => onChange({ ...layer, treeSideBranches: e.currentTarget.checked })}/>{t("Side branches")}</label>}
                 </>}
                 {['ghost', 'flower', 'butterfly', 'cloud', 'tree'].includes(layer.shape) &&
                     <SeedControl label={t(label(layer.shape) + " seed")} action={t("Randomize " + layer.shape + " seed")} value={layer.shapeSeed ?? 0}
