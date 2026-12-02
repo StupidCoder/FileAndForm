@@ -650,6 +650,26 @@ describe('shape layers', () => {
         expect(scored.material).toEqual(compile(project([egg])).material);
     });
 
+    it.each([6, 8])('preserves %i axes of symmetry in a connected Floral Filigree circle', filigreeAxes => {
+        const layer = { ...shapeLayer('circle'), size: 110, design: 'outlined' as const, pattern: 'floral-filigree' as const,
+            filigreeAxes, filigreeMinFeature: .8, patternSeed: 47 };
+        const p = project([layer]);
+        const saved = parseProject(JSON.stringify(p));
+        const result = compile(saved);
+        const { material } = result;
+        expect(result.parts).toHaveLength(1);
+        const tolerant = offset(material, .012);
+        const rotated = transform(material, { x: 0, y: 0, rotation: 360 / filigreeAxes });
+        const reflected = material.map(path => [...path].reverse().map(({ X, Y }) => ({ X: -X, Y })));
+        expect(boolean(rotated, tolerant, 'difference')).toEqual([]);
+        expect(boolean(reflected, tolerant, 'difference')).toEqual([]);
+        expect(compile(p).material).toEqual(material);
+        expect(compile(project([{ ...layer, patternSeed: 107 }])).material).not.toEqual(material);
+        const cutouts = material.filter(path => area(path) < 0).map(solid);
+        expect(cutouts.length).toBeGreaterThan(10);
+        expect(cutouts.every(path => offset([path], -.39).length > 0)).toBe(true);
+    });
+
     it.each(SHAPES.filter(name => name !== 'svg'))('computes all fills for a %s', shape => {
         for (const pattern of FILL_PATTERNS) {
             const result = compile(project([{ ...shapeLayer(shape), design: 'outlined', pattern }]));
@@ -663,6 +683,7 @@ describe('shape layers', () => {
         ['leaf-veins', { veinPairs: 8, veinMinFeature: .8 }],
         ['truchet', { tileSize: 18, patternSeed: 473 }],
         ['guilloche', { guillocheLobes: 9, guillocheSpacing: 8, guillocheOverlap: 0 }],
+        ['floral-filigree', { filigreeAxes: 5, filigreeMinFeature: .65, patternSeed: 47 }],
     ] as const)('joins a rotated %s fill to the rim', (pattern, settings) => {
         const layer = { ...shapeLayer('scalloped-medallion'), size: 110, design: 'outlined' as const,
             pattern, patternRotation: 29, patternX: 6, patternY: -8, ...settings };

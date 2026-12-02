@@ -404,7 +404,7 @@ try {
   await expect(material).toHaveAttribute('d', voronoi);
   await page.screenshot({ path: 'test-results/ornament-voronoi-egg.png' });
 
-  console.log('Checking branching scrollwork and the new hanging loop defaults');
+  console.log('Checking Bamboo spirals and the hanging loop defaults');
   await button('New').click();
   await openControls('Hanging loop');
   await expect(field('Hole diameter (mm)')).toHaveValue('2');
@@ -414,6 +414,7 @@ try {
   await expect(exportSvg).toBeEnabled();
   const bareRim = await material.getAttribute('d');
   await select('Fill pattern').selectOption('branching-scrollwork');
+  await expect(select('Fill pattern').locator('option:checked')).toHaveText('Bamboo spirals');
   await expect(field('Minimum feature (mm)')).toHaveValue('0.5');
   await expect(field('Maximum curls')).toHaveValue('24');
   await expect(material).not.toHaveAttribute('d', bareRim);
@@ -477,6 +478,39 @@ try {
   await select('Score pattern').selectOption('branching-scrollwork');
   await expect(scoreFill).toHaveAttribute('d', /^M/);
   await expect(exportSvg).toBeEnabled();
+
+  console.log('Checking Floral Filigree symmetry, seeded variation, and scoring');
+  await button('New').click();
+  await add('Circle', undefined, 110);
+  await select('Mode').selectOption('outlined');
+  await expect(exportSvg).toBeEnabled();
+  const filigreeRim = await material.getAttribute('d');
+  await select('Fill pattern').selectOption('floral-filigree');
+  await expect(select('Fill pattern').locator('option:checked')).toHaveText('Floral Filigree');
+  await expect(field('Symmetry axes')).toHaveValue('6');
+  await expect(material).not.toHaveAttribute('d', filigreeRim);
+  await expect(exportSvg).toBeEnabled();
+  await button('Fit').click();
+  await page.screenshot({ path: 'test-results/cutcharm-floral-filigree.png' });
+  const sixAxes = await material.getAttribute('d');
+  await field('Symmetry axes').fill('8');
+  await expect(material).not.toHaveAttribute('d', sixAxes);
+  await expect(exportSvg).toBeEnabled();
+  const eightAxes = await material.getAttribute('d');
+  await button('Randomize seed').click();
+  await expect(material).not.toHaveAttribute('d', eightAxes);
+  await expect(exportSvg).toBeEnabled();
+  const filigreeProject = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
+  assert.equal(filigreeProject.woods[0].layers[0].filigreeAxes, 8);
+  assert.notEqual(filigreeProject.woods[0].layers[0].patternSeed, 0);
+  await button('New').click();
+  await add('Circle', undefined, 110);
+  await add('Circle', undefined, 110);
+  await select('Mode').selectOption('scoring');
+  await select('Score pattern').selectOption('floral-filigree');
+  await expect(field('Symmetry axes')).toHaveValue('6');
+  await expect(scoreFill).toHaveAttribute('d', /^M/);
+  assert((await downloadText(page, exportSvg, 'ornament.svg')).includes('id="score-fill"'));
 
   console.log('Checking leaf styles and seed controls');
   await button('New').click();

@@ -13,7 +13,7 @@ export const MAX_ASPECT = 2;
 export const MODES = ['solid', 'outlined', 'cut', 'scoring'] as const;
 export const FILL_PATTERNS = [
     'rays', 'spiral', 'grid', 'maze', 'twisted-shapes', 'packed-shapes', 'voronoi', 'branching-scrollwork',
-    'star-and-cross', 'leaf-veins', 'truchet', 'guilloche', 'easter-egg',
+    'floral-filigree', 'star-and-cross', 'leaf-veins', 'truchet', 'guilloche', 'easter-egg',
 ] as const;
 export type FillPattern = typeof FILL_PATTERNS[number];
 export const PATTERNS = ['none', ...FILL_PATTERNS] as const;
@@ -33,6 +33,9 @@ export const DEFAULT_MAZE_DENSITY = 5;
 export const DEFAULT_VORONOI_DENSITY = 24;
 export const DEFAULT_SCROLL_COUNT = 24;
 export const DEFAULT_MIN_PATTERN_FEATURE = .5;
+export const DEFAULT_FILIGREE_AXES = 6;
+export const MIN_FILIGREE_AXES = 3;
+export const MAX_FILIGREE_AXES = 12;
 export const DEFAULT_TWIST_COUNT = 13;
 export const DEFAULT_SQUARE_TWIST = 14;
 export const DEFAULT_STAR_TWIST = 4;
@@ -122,6 +125,8 @@ export interface ShapeLayer extends LayerBase {
     voronoiDensity?: number;
     scrollCount?: number;
     scrollMinFeature?: number;
+    filigreeAxes?: number;
+    filigreeMinFeature?: number;
     tileSize?: number;
     veinPairs?: number;
     veinMinFeature?: number;
@@ -202,6 +207,8 @@ type SingleWoodProject = Omit<Project, 'version' | 'woods'> & {
 
 export const uid = () => crypto.randomUUID();
 const labels: Record<string, string> = {
+    'branching-scrollwork': 'Bamboo spirals',
+    'floral-filigree': 'Floral Filigree',
     'star-and-cross': 'Star-and-cross lattice',
     truchet: 'Truchet curves',
     guilloche: 'Guilloché',
@@ -384,6 +391,8 @@ export function parseProject(text: string): Project {
             if (l.voronoiDensity !== undefined) finite(l.voronoiDensity, 4, 80);
             if (l.scrollCount !== undefined) finite(l.scrollCount, 1, 36);
             if (l.scrollMinFeature !== undefined) finite(l.scrollMinFeature, .1, 12);
+            if (l.filigreeAxes !== undefined) finite(l.filigreeAxes, MIN_FILIGREE_AXES, MAX_FILIGREE_AXES);
+            if (l.filigreeMinFeature !== undefined) finite(l.filigreeMinFeature, .1, 12);
             if (l.tileSize !== undefined) finite(l.tileSize, 4, 120);
             if (l.veinPairs !== undefined) finite(l.veinPairs, 2, 16);
             if (l.veinMinFeature !== undefined) finite(l.veinMinFeature, .1, 12);

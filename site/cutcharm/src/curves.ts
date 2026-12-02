@@ -16,6 +16,12 @@ export function cubicPoints(start: Point, a: Point, b: Point, end: Point, steps:
     });
 }
 
+export function curvedPath(start: Point, curves: [Point, Point, Point][], steps = 18): Point[] {
+    const path = [start];
+    for (const [a, b, end] of curves) path.push(...cubicPoints(path[path.length - 1], a, b, end, steps).slice(1));
+    return path;
+}
+
 export function taperedStroke(path: Point[], startWidth: number, endWidth: number, overlap = 0): Point[] {
     const lengths = [0];
     for (let i = 1; i < path.length; i++) lengths.push(lengths[i - 1] + Math.hypot(path[i].X - path[i - 1].X, path[i].Y - path[i - 1].Y));

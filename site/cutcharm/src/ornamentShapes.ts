@@ -1,4 +1,4 @@
-import { cubicPoints, taperedStroke } from './curves';
+import { cubicPoints, curvedPath, taperedStroke } from './curves';
 import { seededRange } from './patternRandom';
 import type { Paths, Point, SnowflakeTip } from './model';
 
@@ -57,12 +57,6 @@ export function scallopedOutline(count: number, depth: number): Point[] {
 }
 
 const point = (X: number, Y: number): Point => ({ X, Y });
-
-function curvedPath(start: Point, curves: [Point, Point, Point][], steps = 18) {
-    const path = [start];
-    for (const [a, b, end] of curves) path.push(...cubicPoints(path[path.length - 1], a, b, end, steps).slice(1));
-    return path;
-}
 
 function oval(x: number, y: number, width: number, height: number, samples = 40) {
     return Array.from({ length: samples }, (_, i) => {

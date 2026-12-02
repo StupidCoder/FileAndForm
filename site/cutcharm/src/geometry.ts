@@ -1,6 +1,6 @@
 import C, { type PolyNode } from './vendor/clipper.js';
 import {
-    DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE,
+    DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE, DEFAULT_FILIGREE_AXES,
     DEFAULT_SNOWFLAKE_BRANCHES, DEFAULT_SNOWFLAKE_WIDTH, DEFAULT_CRESCENT_THICKNESS, DEFAULT_BELL_FLARE,
     DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_TRUCHET_TILE, DEFAULT_VEIN_PAIRS,
     DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
@@ -15,6 +15,7 @@ import { perimeter } from './perimeter';
 import { singleText } from './single-line-text';
 import { voronoiOpenings } from './voronoi';
 import { growScrollwork } from './scrollwork';
+import { floralFiligree } from './floralFiligree';
 import { leafOutline } from './leaf';
 import { bellOutline, butterflyProfile, cloudParts, cloverParts, flowerProfile, ghostProfile, gingerbreadProfile, scallopedOutline, snowflakeArms, treeParts } from './ornamentShapes';
 import { leaflessTreeParts, reshapeTree } from './treeShapes';
@@ -520,6 +521,16 @@ function patternStrips(l: ShapeLayer, pattern: FillPattern, shape: Paths, rotati
     const origin = rotation ? transform([[center]], inverse)[0][0] : center;
     const patternSpace = rotation ? transform(shape, inverse) : shape;
     const box = bounds(patternSpace);
+    if (pattern === 'floral-filigree') {
+        const size = rotation ? bounds(shape) : box;
+        const minimum = l.filigreeMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE;
+        const parts = floralFiligree(origin, {
+            radius: Math.min(size.w, size.h) / 2,
+            reach: radialExtent(patternSpace, origin) + Math.max(l.width, minimum),
+            axes: Math.round(l.filigreeAxes ?? DEFAULT_FILIGREE_AXES), width: l.width, minimum, seed: l.patternSeed ?? 0,
+        });
+        return boolean(parts.map(solid));
+    }
     if (pattern === 'easter-egg') {
         const { lines, dotLines, dotCenters, dotRadius } = easterEggBands(box, rotation ? bounds(shape) : box, origin, count, l.width);
         const strokes = strokePattern(lines, l.width, C.EndType.etOpenSquare);
@@ -640,7 +651,12 @@ function shapeScores(l: ShapeLayer, shape: Paths): Paths {
 function outlineCutouts(l: ShapeLayer, shape: Paths): Paths {
     const inside = offset(shape, -l.border);
     const pattern = layerFillPattern(l);
-    return inside.length && pattern ? boolean(inside, fillPattern(l, pattern, shape), 'difference') : inside;
+    if (!inside.length || !pattern) return inside;
+    const cutouts = boolean(inside, fillPattern(l, pattern, shape), 'difference');
+    if (pattern !== 'floral-filigree') return cutouts;
+    // Drop openings too small to contain even one feature of the requested width.
+    const minimum = l.filigreeMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE;
+    return components(cutouts).filter(part => offset(part, -minimum / 2).length).flat();
 }
 
 export function clipLines(lines: Paths, material: Paths, subtract = false): Paths {

@@ -4,6 +4,7 @@ import {
     label, layerFillPattern, hasResizableAxes, shapeAspect, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, MIN_ASPECT, MAX_ASPECT,
     MODES, PATTERNS, SCORE_STYLES, MAZE_STYLES, TREE_STYLES, TREE_CROWNS, LEAF_STYLES, SNOWFLAKE_TIPS, PACKED_SHAPES, WOOD_LIMIT,
     DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE,
+    DEFAULT_FILIGREE_AXES, MIN_FILIGREE_AXES, MAX_FILIGREE_AXES,
     DEFAULT_SNOWFLAKE_BRANCHES, DEFAULT_SNOWFLAKE_WIDTH, DEFAULT_CRESCENT_THICKNESS, DEFAULT_BELL_FLARE,
     DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_TRUCHET_TILE, DEFAULT_VEIN_PAIRS,
     DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
@@ -467,6 +468,14 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                             <Num label={t("Minimum feature (mm)")} min={.1} max={12} step={.1} value={layer.scrollMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE}
                                 onChange={scrollMinFeature => onChange({ ...layer, scrollMinFeature })}/>
                         </> :
+                        pattern === 'floral-filigree' ? <>
+                            <Num label={t("Symmetry axes")} min={MIN_FILIGREE_AXES} max={MAX_FILIGREE_AXES}
+                                value={layer.filigreeAxes ?? DEFAULT_FILIGREE_AXES}
+                                onChange={axes => onChange({ ...layer, filigreeAxes: Math.round(axes) })}/>
+                            <Num label={t("Minimum feature (mm)")} min={.1} max={12} step={.1}
+                                value={layer.filigreeMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE}
+                                onChange={filigreeMinFeature => onChange({ ...layer, filigreeMinFeature })}/>
+                        </> :
                         pattern === 'star-and-cross' || pattern === 'truchet' ? <Num label={t("Tile size (mm)")} min={4} max={120} step={.5}
                             value={layer.tileSize ?? (pattern === 'truchet' ? DEFAULT_TRUCHET_TILE : DEFAULT_LATTICE_TILE)}
                             onChange={tileSize => onChange({ ...layer, tileSize })}/> :
@@ -487,7 +496,8 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                         value={layer.count} onChange={count => onChange({ ...layer, count: Math.round(count) })}/>}
                     <Num label={t("Pattern width (mm)")} min={.4} max={12} step={.1} value={layer.width} onChange={width => onChange({ ...layer, width })}/>
                     {pattern === 'spiral' && <Num label={t("Turns")} min={.15} max={3} step={.05} value={layer.turns} onChange={turns => onChange({ ...layer, turns })}/>}
-                    {(pattern === 'maze' || pattern === 'packed-shapes' || pattern === 'voronoi' || pattern === 'branching-scrollwork' || pattern === 'truchet') && <SeedControl value={layer.patternSeed ?? 0}
+                    {(pattern === 'maze' || pattern === 'packed-shapes' || pattern === 'voronoi' || pattern === 'branching-scrollwork' ||
+                        pattern === 'floral-filigree' || pattern === 'truchet') && <SeedControl value={layer.patternSeed ?? 0}
                         onChange={patternSeed => onChange({ ...layer, patternSeed })}/>}
                     <Num label={t("Pattern center X (mm)")} min={-400} max={400} step={.5} value={layer.patternX ?? 0} onChange={patternX => onChange({ ...layer, patternX })}/>
                     <Num label={t("Pattern center Y (mm)")} min={-400} max={400} step={.5} value={layer.patternY ?? 0} onChange={patternY => onChange({ ...layer, patternY })}/>

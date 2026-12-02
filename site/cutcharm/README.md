@@ -80,11 +80,16 @@ Use **Open** to load a project file exported from Ornament Studio.
   leaves the smallest motifs solid. The Star base mixes five- and six-point stars.
 - **Voronoi** fills the outline with irregular polygon cells. Use **Cell density**
   to set how closely they pack and **Pattern width** to set the wall thickness.
-- **Branching scrollwork** grows round-ended curls from the rim and existing
+- **Bamboo spirals** grows round-ended curls from the rim and existing
   stems into open spaces. **Maximum curls** caps the number of branches.
   **Minimum feature (mm)** defaults to 0.5 mm and sets the narrowest stem and
   the clearance around free curls. Small curls are skipped when they cannot
   fit. **Pattern width** controls the thicker stems.
+- **Floral Filigree** repeats mirrored sprigs around a central rosette. Use
+  **Symmetry axes** to choose 3 to 12 sprigs. The pattern includes leaves, buds,
+  and curled branches and simplifies the detail when space is tight. **Pattern
+  width** controls the stems. **Minimum feature** sets the narrowest stroke and
+  skips cutouts that are too small to contain a circle of that diameter.
 - **Star-and-cross lattice** repeats eight-pointed stars with crosses in the
   gaps. **Truchet curves** rotates paired quarter-circle arcs to form loops and
   meanders. Both use **Tile size**. Cut Truchet patterns join the arc networks so
@@ -97,7 +102,7 @@ Use **Open** to load a project file exported from Ornament Studio.
 - **Easter Egg** adds stripes, a zigzag, and two rows of dots. Use **Zigzags**
   to adjust the repeat across the shape. Cut fills punch the dots through
   connected bands, and scoring marks the dots directly on the material.
-- **Maze**, **Packed shapes**, **Voronoi**, **Branching scrollwork**, and
+- **Maze**, **Packed shapes**, **Voronoi**, **Bamboo spirals**, **Floral Filigree**, and
   **Truchet curves** save a **Random seed**. Enter a seed to reuse a layout, or
   click the dice to generate a new one. This works in fill and scoring.
 - Drag the crosshair to move a fill independently, or set the pattern center
