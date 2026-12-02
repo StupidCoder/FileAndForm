@@ -195,18 +195,28 @@ button, select {
 .site-footer-links {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-end;
+  align-items: baseline;
   gap: 0 clamp(.75rem, 2vw, 1.5rem);
   padding-block: .2rem;
   font-size: .875rem;
+  line-height: 1.75rem;
+  text-align: end;
 }
 
 .site-footer-links a {
+  text-decoration-color: var(--frame-hover);
+  text-underline-offset: .2em;
+}
+
+.site-footer-links > a {
   display: inline-flex;
   align-items: center;
   min-height: 1.75rem;
-  text-decoration-color: var(--frame-hover);
-  text-underline-offset: .2em;
+}
+
+.footer-help a {
+  padding-block: .3rem;
 }
 
 .site-footer-links a:hover {

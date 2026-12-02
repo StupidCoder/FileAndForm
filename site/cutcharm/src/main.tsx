@@ -952,5 +952,5 @@ function BridgeControls({ bridge, index, onChange, onDelete, onEdit }: {
 }
 
 const toolbar = mountHeader(document.getElementById('site-header')!, { title: 'File & Form - CutCharm', icon: brandMark })!;
-mountFooter(document.getElementById('site-footer')!, import.meta.env.PROD ? '/cutcharm/cutcharm-source.tar' : undefined);
+mountFooter(document.getElementById('site-footer')!);
 createRoot(document.getElementById('root')!).render(<App toolbar={toolbar}/>);

@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const home = resolve('site/index.html');
@@ -8,10 +7,13 @@ export default {
   root: resolve('site'),
   publicDir: resolve('public'),
   appType: 'mpa',
+  define: {
+    'import.meta.env.VITE_SOURCE_REVISION': JSON.stringify(process.env.CF_PAGES_COMMIT_SHA ?? ''),
+  },
   build: {
     outDir: resolve('dist'),
     emptyOutDir: true,
     target: 'es2022',
-    rollupOptions: { input: existsSync(home) ? [home, cutcharm] : [cutcharm] },
+    rollupOptions: { input: [home, cutcharm] },
   },
 };

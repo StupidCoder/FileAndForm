@@ -15,8 +15,8 @@ npm run dev -- --port 4184
 ```
 
 Open [the local preview](http://localhost:4184/). Run `npm test` for the
-geometry and tracing tests and `npm run build` for the production bundle
-and CutCharm source archive. See the [CutCharm README](site/cutcharm/README.md)
+geometry and tracing tests and `npm run build` for the production bundle.
+See the [CutCharm README](site/cutcharm/README.md)
 for browser verification and [artwork prompts](docs/artwork.md) for all four
 illustrations.
 
@@ -187,5 +187,6 @@ bitmap output controls.
 Open an existing Ornament Studio project file with **Open** in CutCharm. The
 old Playground URL redirects to CutCharm.
 The [CutCharm license](site/cutcharm/LICENSE.md) covers the editor and the
-shared components distributed with it. Its production page links to the
-corresponding source archive.
+shared components distributed with it. The GPL 2.0 text is served with the app.
+The production footer's GitHub source link uses the exact commit built by
+Cloudflare Pages. Use **Code → Download ZIP** on that revision.

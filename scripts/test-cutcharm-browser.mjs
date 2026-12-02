@@ -135,13 +135,19 @@ try {
     const footer = page.getByRole('contentinfo').getByRole('navigation', { name: 'Project links' });
     for (const [label, href] of [
       ['GPL-2.0', '/cutcharm/LICENSE.txt'],
-      ['Source on GitHub', 'https://github.com/StupidCoder/FileAndForm'],
-      ['Report an issue', 'https://github.com/StupidCoder/FileAndForm/issues/new'],
+      ['Source on GitHub', /^https:\/\/github\.com\/StupidCoder\/FileAndForm(?:\/tree\/[\da-f]{40})?$/i],
+      ['Report an issue on GitHub', 'https://github.com/StupidCoder/FileAndForm/issues/new'],
     ]) {
       const link = footer.getByRole('link', { name: label, exact: true });
       await expect(link).toHaveAttribute('href', href);
       await expect(link).toHaveAttribute('target', '_blank');
     }
+    await expect(footer.getByText('Having problems?', { exact: true })).toBeVisible();
+    await expect(footer.getByRole('link')).toHaveCount(3);
+    assert(await footer.evaluate(nav => {
+      const contentRight = nav.getBoundingClientRect().right - parseFloat(getComputedStyle(nav).paddingRight);
+      return Math.abs(contentRight - nav.lastElementChild.getBoundingClientRect().right) < 1;
+    }), 'The project links must align to the right');
   };
 
   console.log('Checking project links on the landing page and in CutCharm');
@@ -1297,12 +1303,13 @@ try {
   await mobile.getByRole('button', { name: 'Schließen', exact: true }).tap();
   const projectLinks = mobile.getByRole('contentinfo').getByRole('navigation', { name: 'Projektlinks' });
   await expect(projectLinks.getByRole('link', { name: 'Quellcode auf GitHub' })).toBeVisible();
-  await expect(projectLinks.getByRole('link', { name: 'Problem melden' })).toBeVisible();
+  await expect(projectLinks.getByText('Gibt es Probleme?', { exact: true })).toBeVisible();
+  await expect(projectLinks.getByRole('link', { name: 'Problem auf GitHub melden' })).toBeVisible();
   await mobile.getByRole('link', { name: 'CutCharm öffnen' }).tap();
   await expect(mobile.locator('html')).toHaveAttribute('lang', 'de');
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(mobile.getByRole('button', { name: 'SVG exportieren' })).toBeVisible();
-  await expect(projectLinks.getByRole('link', { name: 'Problem melden' })).toBeInViewport();
+  await expect(projectLinks.getByRole('link', { name: 'Problem auf GitHub melden' })).toBeInViewport();
   await expect(mobile.getByRole('button', { name: 'Material hinzufügen' })).toBeVisible();
   await expect(mobile.locator('.project-controls > summary', { hasText: 'Exporteinstellungen' })).toBeVisible();
   await mobile.getByRole('button', { name: 'CutCharm verlassen' }).tap();

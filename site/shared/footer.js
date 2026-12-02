@@ -1,45 +1,45 @@
 const repository = 'https://github.com/StupidCoder/FileAndForm';
+const revision = import.meta.env.VITE_SOURCE_REVISION;
+const sourceUrl = /^[a-f\d]{40}$/i.test(revision) ? `${repository}/tree/${revision}` : repository;
 
 const labels = {
   en: {
     projectLinks: 'Project links',
     source: 'Source on GitHub',
-    report: 'Report an issue',
-    archive: 'Source archive',
+    help: 'Having problems?',
+    report: 'Report an issue on GitHub',
   },
   de: {
     projectLinks: 'Projektlinks',
     source: 'Quellcode auf GitHub',
-    report: 'Problem melden',
-    archive: 'Quellarchiv',
+    help: 'Gibt es Probleme?',
+    report: 'Problem auf GitHub melden',
   },
 };
 
-/** @param {HTMLElement} footer @param {string} [archiveUrl] */
-export function mountFooter(footer, archiveUrl) {
+/** @param {HTMLElement} footer */
+export function mountFooter(footer) {
   footer.classList.add('site-footer');
   footer.innerHTML = `
     <nav class="page-width site-footer-links">
       <a href="/cutcharm/LICENSE.txt" target="_blank" rel="license noopener">GPL-2.0</a>
-      <a class="source-link" href="${repository}" target="_blank" rel="noopener"></a>
-      <a class="issue-link" href="${repository}/issues/new" target="_blank" rel="noopener"></a>
+      <a class="source-link" href="${sourceUrl}" target="_blank" rel="noopener"></a>
+      <span class="footer-help">
+        <span class="help-prompt"></span>
+        <a href="${repository}/issues/new" target="_blank" rel="noopener"><span class="issue-label"></span> <span aria-hidden="true">↗</span></a>
+      </span>
     </nav>`;
   const nav = footer.querySelector('nav');
   const source = nav.querySelector('.source-link');
-  const report = nav.querySelector('.issue-link');
-  const archive = archiveUrl ? document.createElement('a') : null;
-  if (archive) {
-    archive.href = archiveUrl;
-    archive.download = '';
-    nav.append(archive);
-  }
+  const prompt = nav.querySelector('.help-prompt');
+  const report = nav.querySelector('.issue-label');
 
   function render() {
     const text = labels[window.fileAndFormPreferences.language] ?? labels.en;
     nav.setAttribute('aria-label', text.projectLinks);
     source.textContent = text.source;
+    prompt.textContent = text.help;
     report.textContent = text.report;
-    if (archive) archive.textContent = text.archive;
   }
 
   document.addEventListener('fileandform:preferences', render);

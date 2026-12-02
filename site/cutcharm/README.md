@@ -255,13 +255,13 @@ Screenshots are saved under `test-results/ornament-*.png`.
 
 ## License and source
 
-CutCharm is licensed under [GPL-2.0-only](LICENSE.md). The production
-app links to a source archive containing the editor, the shared shell, the
-build files, and the complete source of `esm-potrace-wasm` 0.5.1. The
+CutCharm is licensed under [GPL-2.0-only](LICENSE.md). The production footer
+links to the full GPL 2.0 text and the GitHub revision used to build the app.
+Use **Code → Download ZIP** on that revision to obtain the editor, shared code,
+build files, and [the source of `esm-potrace-wasm` 0.5.1](upstream/esm-potrace-wasm-0.5.1-source.tar.gz).
+That archive contains the
 [upstream revision](https://github.com/tomayac/esm-potrace-wasm/tree/6e09291c5808435830a8d1c519057fd6bfcc2050)
-matches the package pinned in the lockfile.
+for the package pinned in the lockfile.
 
-To build from the extracted archive, run `npm ci` and `npm run build` at its
-root. Serve the resulting `dist` directory and open
-`/cutcharm/`. For redistribution, serve the source archive
-at `/cutcharm/cutcharm-source.tar`.
+To build the downloaded source, run `npm ci` and `npm run build` at its root.
+Serve the resulting `dist` directory and open `/cutcharm/`.
