@@ -70,6 +70,15 @@ describe('conservative section repair', () => {
     expect(trimBranches([...outline, ...spur, [[5, 5], [5, 5.01]]], 1e-6, 0, 0.05)).toBeUndefined();
     expect(trimBranches(outline, 1e-6, 0, 0.05)).toBeUndefined();
   });
+  it('recovers two closed loops from a point contact without adding a connection', () => {
+    const segments = [...ring(square(0, 0, 4)), ...ring(square(4, 4, .2))];
+    expect(() => fix(segments)).toThrow('Branching');
+    const result = repairContours(segments, 1e-6, 0, 0, { separateContacts: true });
+    expect(result.pieces).toHaveLength(2);
+    expect(area(result)).toBeCloseTo(16.04);
+    expect(() => repairContours([...segments, [[4, 4], [5, 3]]], 1e-6, 0, 0,
+      { separateContacts: true })).toThrow('Branching');
+  });
   it('enforces complexity limits without silently discarding contours', () => {
     expect(() => fix(Array.from({length:25001},(): Segment => [[0,0],[1,0]]))).toThrow('too complex');
   });

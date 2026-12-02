@@ -4,12 +4,12 @@ import { NumberField } from '../../shared/NumberField';
 import { suggestedOmissions } from './geometry/omissions';
 import type { MarkingResult } from './geometry/markings';
 import { DEFAULT_MARKINGS } from './geometry/markingSettings';
-import type { SliceResult, SliceSetup } from './geometry/types';
+import { MAX_MIN_FEATURE_MM, type SliceResult, type SliceSetup } from './geometry/types';
 import { LayerInspector } from './LayerInspector';
 import { mm, SliceOptions } from './PhysicalSetup';
 import { StackViewport, type StackCamera } from './StackViewport';
 import type { SlicesDocument } from './storage';
-import { setLayerRepair, setMarkingSettings, setOmittedPieces } from './store';
+import { setLayerRepair, setMarkingSettings, setOmittedPieces, setSliceSetup } from './store';
 import { t } from './i18n';
 
 export type Selection = { layer: number; piece?: string };
@@ -52,7 +52,7 @@ export function StackReview({
   const outlineNotes = result.issues.filter(issue => issue.layer === undefined);
   const failures = result.layers.filter(layer => !layer.valid);
   const repairs = result.layers.filter(layer => layer.valid && layer.repair &&
-    (layer.repair.shortGaps || layer.repair.attachedPaths || layer.repair.trimmedBranches || setup.repairMode === 'assisted'));
+    (layer.repair.shortGaps || layer.repair.attachedPaths || layer.repair.trimmedBranches || layer.repair.separatedContacts || setup.repairMode === 'assisted'));
   const empty = result.layers.filter(layer => layer.valid && !layer.pieces.length).length;
   const count = result.layers.length;
   const readyPieces = result.layers.reduce((total, layer) => total + (layer.valid ? layer.pieces.length : 0), 0);
@@ -106,6 +106,9 @@ export function StackReview({
           <input type="range" min={0} max={setup.thicknessMm * 3} step={setup.thicknessMm / 10}
             value={Math.min(gap, setup.thicknessMm * 3)} aria-label={t('Exploded gap')}
             onChange={event => { setSource(false); setGap(event.currentTarget.valueAsNumber); }}/></label>
+        <NumberField label={t('Minimum cut feature (mm)')} value={document.setup?.minimumFeatureMm ?? 0}
+          min={0} max={MAX_MIN_FEATURE_MM} step={.1} onChange={minimumFeatureMm => setSliceSetup({ minimumFeatureMm })}/>
+        <p className="muted">{t('Removes thin material and tiny pieces. Set to 0 to keep all details.')}</p>
         <button type="button" className="suite-button workbench-primary" disabled={!canCut} onClick={onCut}>{t('Arrange cut layout')}</button>
         <button type="button" className="suite-button" onClick={onModel}>{t('Adjust model setup')}</button>
         <SliceOptions setup={document.setup ?? setup}/>
@@ -166,11 +169,12 @@ export function StackReview({
               inspectIssue(next.index);
             }}>{t('Next issue')}</button>}
           </div>
-          <LayerInspector result={result} index={layer.index} piece={selectedPiece?.id}
+          <LayerInspector key={layer.index} result={result} index={layer.index} piece={selectedPiece?.id}
             onPiece={piece => select({ layer: layer.index, piece })} markings={marks}/>
           {layer.suggestion && <button type="button" className="suite-button workbench-primary" disabled={updating || !!computationError}
             onClick={() => setLayerRepair(layer.index, layer.suggestion!.action)}>
-            {t(layer.suggestion.action === 'trim-branches' ? 'Trim branches on layer {index}' : 'Apply repair to layer {index}',
+            {t(layer.suggestion.action === 'trim-branches' ? 'Trim branches on layer {index}' :
+              layer.suggestion.action === 'separate-contacts' ? 'Separate touching outlines' : 'Apply repair to layer {index}',
               { index: layer.index + 1 })}</button>}
           {layer.valid && setup.layerRepairs?.[layer.index] !== undefined && <button type="button"
             disabled={updating || !!computationError} onClick={() => setLayerRepair(layer.index)}>{t('Undo layer repair')}</button>}

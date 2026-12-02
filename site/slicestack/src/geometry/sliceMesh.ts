@@ -1,5 +1,6 @@
 import { BranchingContourError, repairContours } from './repairContours';
 import { buildContours, PointWelder } from './contours';
+import { filterMinimumFeature } from './minimumFeature';
 import { trimBranches } from './trimBranches';
 import { validSliceSetup, type Point2, type Point3, type SliceInput, type SliceIssue, type SliceLayer, type SliceProgress, type SliceResult } from './types';
 import { MAX_SLICE_TRIANGLES } from './limits';
@@ -157,25 +158,37 @@ export function sliceMesh(input: SliceInput, progress: (value: SliceProgress) =>
             faults = failure.faults;
             // Keep the repair local and require an explicit choice before
             // discarding any feature from the section.
-            let candidate: ReturnType<typeof trimBranches>;
-            try { candidate = trimBranches(segments, epsilon, index, Math.min(0.5, setup.thicknessMm / 6)); }
-            catch { /* Leave the junction unresolved if the candidate cannot be validated. */ }
-            if (candidate && action === 'trim-branches') {
+            let candidate: SliceLayer['suggestion'];
+            try {
+              const trimmed = trimBranches(segments, epsilon, index, Math.min(0.5, setup.thicknessMm / 6));
+              if (trimmed) candidate = { action: 'trim-branches', ...trimmed };
+              else {
+                const separated = repairContours(segments, epsilon, index, 0, { separateContacts: true });
+                if (!separated.unresolvedPaths && separated.pieces.length) {
+                  candidate = { action: 'separate-contacts', pieces: separated.pieces };
+                }
+              }
+            } catch { /* Leave the junction unresolved if the candidate cannot be validated. */ }
+            if (candidate && action === candidate.action) {
               pieces = candidate.pieces;
-              repair = { originalSegments: segments, bridges: [], trimmedBranches: candidate.trimmedBranches,
+              repair = { originalSegments: segments, bridges: [],
+                ...(candidate.trimmedBranches ? { trimmedBranches: candidate.trimmedBranches } : { separatedContacts: true }),
                 closedLoops: pieces.reduce((count, piece) => count + 1 + piece.holes.length, 0),
                 attachedPaths: 0, shortGaps: 0, unresolvedPaths: 0 };
               error = undefined;
             } else if (candidate) {
-              suggestion = { action: 'trim-branches', ...candidate };
+              suggestion = candidate;
             }
           }
         }
       }
     }
+    const minFeature = setup.minimumFeatureMm ?? 0;
+    const filtered = error ? { pieces } : filterMinimumFeature(pieces, minFeature, epsilon, index);
+    if (suggestion) suggestion = { ...suggestion, ...filterMinimumFeature(suggestion.pieces, minFeature, epsilon, index) };
     if (error) issues.push({ code: code!, severity: 'error', layer: index, message: error });
     layers.push({ index, sampleMm, bottomMm: plan.bottom + index * setup.thicknessMm,
-      topMm: plan.bottom + (index + 1) * setup.thicknessMm, pieces, valid: !error,
+      topMm: plan.bottom + (index + 1) * setup.thicknessMm, ...filtered, valid: !error,
       ...(repair ? { repair } : {}), ...(suggestion ? { suggestion } : {}), ...(error ? { invalidSegments: segments, ...(faults?.length ? { contourFaults: faults } : {}) } : {}) });
     progress({ fraction: 0.4 + 0.6 * (index + 1) / plan.count, phase: `Slicing layer ${index + 1} of ${plan.count}` });
   }
@@ -187,7 +200,9 @@ export function sliceMesh(input: SliceInput, progress: (value: SliceProgress) =>
   const populated = layers.filter((layer) => layer.pieces.length);
   const emptyLayers = layers.filter((layer) => layer.valid && !layer.pieces.length).length;
   if (emptyLayers) issues.push({ code: 'empty-layers', severity: 'warning', message: `${emptyLayers} layer${emptyLayers === 1 ? ' has' : 's have'} no pieces. Empty layers retain their position; adjust the sampling offset, orientation or thickness if this creates a gap.` });
-  if (!populated.length) issues.push({ code: 'no-pieces', severity: 'error', message: 'No usable pieces were generated. Adjust the setup or repair the model.' });
+  if (!populated.length) issues.push({ code: 'no-pieces', severity: 'error', message: layers.some(layer => layer.beforeWidthFilter)
+    ? 'No pieces remain at this minimum cut width. Lower it or increase the model size.'
+    : 'No usable pieces were generated. Adjust the setup or repair the model.' });
   return {
     layers, bounds: { min, max }, modelSizeMm: [max[0] - min[0], max[2] - min[2], max[1] - min[1]],
     plannedStackMm: plan.stack,

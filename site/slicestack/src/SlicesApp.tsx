@@ -180,7 +180,7 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
     {samples && <SampleModelPicker t={t} onClose={() => setSamples(false)} onSelect={file => {
       setSamples(false); setFileError(''); setImporting({ file });
     }}/>}
-    {importing && <SliceImport input={importing} thickness={setup.thicknessMm} onClose={() => setImporting(undefined)}
+    {importing && <SliceImport input={importing} thickness={setup.thicknessMm} minimumFeatureMm={setup.minimumFeatureMm} onClose={() => setImporting(undefined)}
       onApply={() => { camera.current = undefined; select(undefined); setImporting(undefined); go('model'); }}/>}
   </>;
 }

@@ -63,15 +63,38 @@ export class BranchingContourError extends Error {
   }
 }
 
-function pathsFromSegments(segments: Segment[], epsilon: number) {
+function pathsFromSegments(segments: Segment[], epsilon: number, separateContacts: boolean) {
   const { boundary, graph, point } = contourGraph(segments, epsilon);
-  const junctions: ContourFault[] = [];
-  for (const [id, neighbors] of graph) {
-    if (neighbors.length > 2) junctions.push({ point: point(id), kind: 'junction' });
-  }
-  if (junctions.length) throw new BranchingContourError(junctions);
+  const contacts = [...graph].filter(([, neighbors]) => neighbors.length > 2);
+  const junctions = contacts.map(([id]): ContourFault => ({ point: point(id), kind: 'junction' }));
   const directed = new Set(boundary.map(({ a, b }) => `${a}:${b}`));
   const used = new Set<number>(), rings: Point2[][] = [], chains: Point2[][] = [];
+  if (junctions.length) {
+    if (!separateContacts || [...graph.values()].some(neighbors => neighbors.length % 2))
+      throw new BranchingContourError(junctions);
+    // A loop may start and finish at the same shared vertex. Follow each arm
+    // through ordinary vertices so the outline pairing is unambiguous.
+    for (const [start, neighbors] of contacts) {
+      for (const next of neighbors) {
+        if (used.has(next)) continue;
+        const ring = [point(start)];
+        let previous = start, current = next, forward = 0, backward = 0;
+        while (current !== start) {
+          const adjacent = graph.get(current)!;
+          if (adjacent.length !== 2 || used.has(current)) throw new BranchingContourError(junctions);
+          used.add(current);
+          ring.push(point(current));
+          if (directed.has(`${previous}:${current}`)) forward++;
+          else backward++;
+          [previous, current] = [current, adjacent[0] === previous ? adjacent[1] : adjacent[0]];
+        }
+        if (directed.has(`${previous}:${start}`)) forward++;
+        else backward++;
+        rings.push(backward > forward ? ring.reverse() : ring);
+      }
+    }
+    for (const [start] of contacts) used.add(start);
+  }
   const walk = (start: number, next?: number) => {
     const path: Point2[] = []; const ids: number[] = []; let current = start, previous = -1;
     while (!used.has(current)) {
@@ -138,10 +161,12 @@ export interface ContourRepair {
 }
 
 /** Conservative, explicit 2D repair. Never convex-hulls the character silhouette. */
-export function repairContours(segments: Segment[], epsilon: number, layer: number, gap: number): ContourRepair {
+export function repairContours(segments: Segment[], epsilon: number, layer: number, gap: number,
+  options?: { separateContacts: boolean },
+): ContourRepair {
   if (segments.length > 25000) throw new Error('This section is too complex to repair. Simplify the model.');
   const polygonClipping = polygonBoolean(epsilon);
-  const { rings, chains } = pathsFromSegments(segments, epsilon);
+  const { rings, chains } = pathsFromSegments(segments, epsilon, options?.separateContacts ?? false);
   if (rings.length + chains.length > 256) throw new Error('Too many separate paths to repair in this layer. Simplify the model.');
   const bridges: Segment[] = []; let attachedPaths = 0, shortGaps = 0;
   // Stitch near-coincident ends across material seams before treating each open

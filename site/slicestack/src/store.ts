@@ -5,7 +5,7 @@ import { smoothModel } from '../../shared/model-smoothing';
 import type { ModelAsset, PosedModel } from '../../shared/posed-model';
 import { parseModelFile } from '../../shared/model-file';
 import { readSlicesDocument, saveSlicesDocument, type SlicePose, type SlicesDocument } from './storage';
-import { DEFAULT_SLICE_SETUP, validSliceSetup, type SliceSetup, type LayerRepair } from './geometry/types';
+import { DEFAULT_MIN_FEATURE_MM, DEFAULT_SLICE_SETUP, validSliceSetup, type SliceSetup, type LayerRepair } from './geometry/types';
 
 interface SlicesState {
   document?: SlicesDocument;
@@ -54,7 +54,9 @@ async function install(document: SlicesDocument, token: number): Promise<void> {
   catch (error) { model.dispose(); throw error; }
   const previous = useSlicesStore.getState().model;
   const setup = document.setup ?? DEFAULT_SLICE_SETUP;
-  const next = { ...document, pose, setup: { ...setup, repairMode: setup.repairMode ?? 'assisted' as const } };
+  // Legacy omissions are tied to the unfiltered piece IDs.
+  const minimumFeatureMm = setup.minimumFeatureMm ?? (document.omittedPieceIds?.length ? 0 : DEFAULT_MIN_FEATURE_MM);
+  const next = { ...document, pose, setup: { ...setup, minimumFeatureMm, repairMode: setup.repairMode ?? 'assisted' as const } };
   useSlicesStore.setState({ model, asset, document: next, initialized: true, busy: false, error: undefined });
   previous?.dispose();
   await persist(next);
@@ -134,13 +136,14 @@ export function setSliceSetup(patch: Partial<SliceSetup>) {
   setup.samplingOffsetMm = Math.max(-setup.thicknessMm / 2, Math.min(setup.thicknessMm / 2, setup.samplingOffsetMm));
   if (!validSliceSetup(setup)) return;
   const previous = document.setup;
-  if (previous && previous.sizeMm === setup.sizeMm && previous.thicknessMm === setup.thicknessMm
+  const sameSections = previous && previous.sizeMm === setup.sizeMm && previous.thicknessMm === setup.thicknessMm
     && previous.samplingOffsetMm === setup.samplingOffsetMm
     && previous.repairMode === setup.repairMode && previous.repairGapMm === setup.repairGapMm
-    && previous.layerRepairs === setup.layerRepairs
-    && previous.rotationDeg.every((angle, i) => angle === setup.rotationDeg[i])) return;
-  if (patch.layerRepairs === undefined) setup.layerRepairs = undefined;
-  const next = { ...document, setup, omittedPieceIds: patch.layerRepairs ? document.omittedPieceIds : [] };
+    && previous.rotationDeg.every((angle, i) => angle === setup.rotationDeg[i]);
+  const sameWidth = previous?.minimumFeatureMm === setup.minimumFeatureMm;
+  if (sameSections && sameWidth && previous.layerRepairs === setup.layerRepairs) return;
+  if (!sameSections && patch.layerRepairs === undefined) setup.layerRepairs = undefined;
+  const next = { ...document, setup, omittedPieceIds: sameSections && sameWidth ? document.omittedPieceIds : [] };
   useSlicesStore.setState({ document: next });
   void persist(next);
 }

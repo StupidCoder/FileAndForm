@@ -14,11 +14,16 @@ and optionally smooth the posed surface.
    hidden markings. SliceStack tries local contour repair when exact slicing
    fails. Unresolved slots stay open and have amber markers. Select a marker
    to inspect the failed contours. Scroll or pinch to zoom, drag to pan, and
-   use **Fit** to restore the full view. Select a red frame to center and zoom
-   in on a branching junction or open end. When a repair is available, preview
-   and apply it to that layer. SliceStack can trim a short dead-end branch
-   when the remaining contours can form a valid section. Per-layer repairs
-   can be undone from the cross-section.
+   use **Fit** to restore the full view. Each layer opens fitted. Select a red
+   frame to zoom to a branching junction or open end. When available, preview
+   and apply a repair to trim a short dead-end branch or separate closed
+   outlines that touch at a point. Each repair can be undone from that layer.
+
+   **Minimum cut feature** filters the material contours before assembly and
+   export. The 0.5 mm default removes slender spikes and pieces that cannot
+   contain a disk of that diameter. It can round sharp tips or split thin necks.
+   Set it to 0 to disable filtering, or use **Show outline before width filter**
+   to compare. SliceStack applies it to repaired contours as well.
 3. **Cut layout** packs verified pieces onto the stock dimensions you specify.
    Set margin and part spacing, and open the grain and kerf settings when
    needed. Select a cut piece to locate it in Stack. Export the entire ZIP

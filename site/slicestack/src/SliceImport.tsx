@@ -13,14 +13,15 @@ const webglMessage = 'Model import needs WebGL. You can still import a bitmap.';
 
 export type SliceInputFile = { file: File; materialFiles?: File[]; editing?: SlicesDocument };
 
-export function SliceImport({ input, thickness, onApply, onClose }: {
+export function SliceImport({ input, thickness, minimumFeatureMm, onApply, onClose }: {
   input: SliceInputFile;
   thickness: number;
+  minimumFeatureMm?: number;
   onApply: () => void;
   onClose: () => void;
 }) {
   const { file, materialFiles, editing } = input;
-  const setup = editing?.setup ?? { ...DEFAULT_SLICE_SETUP, thicknessMm: thickness };
+  const setup = editing?.setup ?? { ...DEFAULT_SLICE_SETUP, thicknessMm: thickness, minimumFeatureMm };
   const [selection, setSelection] = useState<ModelView>();
   const [projecting, setProjecting] = useState(true);
   const [importing, setImporting] = useState(false);

@@ -15,6 +15,11 @@ export function polygonBoolean(epsilon: number) {
     const oriented = (signedArea(ring) > 0) === (i === 0) ? ring : [...ring].reverse();
     return oriented.map(([x, y]) => ({ X: Math.round(x / epsilon), Y: Math.round(y / epsilon) }));
   }));
+  const fromTree = (tree: InstanceType<typeof ClipperLib.PolyTree>): MultiPolygon =>
+    ClipperLib.JS.PolyTreeToExPolygons(tree).map(({ outer, holes }) => [outer, ...holes].map((ring) => {
+      const points: Point2[] = ring.map(({ X, Y }) => [X * epsilon, Y * epsilon]);
+      points.push(points[0]); return points;
+    }));
   const execute = (subjects: Geometry[], clips: Geometry[], type: ClipType): MultiPolygon => {
     const clipper = new ClipperLib.Clipper();
     clipper.StrictlySimple = true;
@@ -23,12 +28,20 @@ export function polygonBoolean(epsilon: number) {
     const tree = new ClipperLib.PolyTree();
     if (!subjects.some((geometry) => geometry.length)) return [];
     if (!clipper.Execute(type, tree, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero)) throw new Error('Could not resolve polygon boundaries. Change the sampling offset or repair the source mesh.');
-    return ClipperLib.JS.PolyTreeToExPolygons(tree).map(({ outer, holes }) => [outer, ...holes].map((ring) => {
-      const points: Point2[] = ring.map(({ X, Y }) => [X * epsilon, Y * epsilon]);
-      points.push(points[0]); return points;
-    }));
+    return fromTree(tree);
+  };
+  const offset = (geometry: Geometry, deltaMm: number): MultiPolygon => {
+    if (!geometry.length) return [];
+    // Bound round-join detail in millimetres rather than in tiny integer grid units.
+    const arcTolerance = Math.max(epsilon, Math.abs(deltaMm) * .02);
+    const offsetter = new ClipperLib.ClipperOffset(2, arcTolerance / epsilon);
+    offsetter.AddPaths(paths(geometry), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+    const tree = new ClipperLib.PolyTree();
+    offsetter.Execute(tree, deltaMm / epsilon);
+    return fromTree(tree);
   };
   return {
+    offset,
     union: (...geometry: Geometry[]) => execute(geometry, [], ClipperLib.ClipType.ctUnion),
     intersection: (subject: Geometry, clip: Geometry) => execute([subject], [clip], ClipperLib.ClipType.ctIntersection),
     difference: (subject: Geometry, clip: Geometry) => execute([subject], [clip], ClipperLib.ClipType.ctDifference),

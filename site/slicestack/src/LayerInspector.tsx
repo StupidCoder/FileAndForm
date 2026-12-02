@@ -11,6 +11,7 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
   result: SliceResult; index: number; piece?: string; onPiece: (id: string) => void; markings: ContactMarking[];
 }) {
   const [showOriginal, setShowOriginal] = useState(false);
+  const [compareWidth, setCompareWidth] = useState(false);
   const view = useSectionView();
   const helpId = useId();
   const { zoom, x: cameraX, y: cameraY } = view.camera;
@@ -31,6 +32,7 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
   );
   const issues = result.issues.filter(issue => issue.layer === index);
   const pieces = layer.valid ? layer.pieces : layer.suggestion?.pieces ?? [];
+  const beforeWidth = layer.beforeWidthFilter ?? layer.suggestion?.beforeWidthFilter;
   const original = layer.invalidSegments ?? (showOriginal ? layer.repair?.originalSegments : undefined);
   const bridges = layer.suggestion?.bridges ?? (showOriginal ? layer.repair?.bridges : undefined);
   const proposedTrim = layer.suggestion?.trimmedBranches;
@@ -58,6 +60,8 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
         </path>)}
         {original && <path className={layer.valid ? 'slice-original' : 'slice-invalid'} vectorEffect="non-scaling-stroke"
           d={original.map(line => path(line)).join(' ')}/>}
+        {compareWidth && beforeWidth && <path className="slice-before-width" vectorEffect="non-scaling-stroke"
+          d={beforeWidth.flatMap(part => [part.outer, ...part.holes]).map(ring => path(ring, true)).join(' ')}/>}
         {bridges && <path className="slice-bridges" vectorEffect="non-scaling-stroke" d={bridges.map(line => path(line)).join(' ')}/>}
         {trimmed && <path className="slice-trimmed" vectorEffect="non-scaling-stroke"
           d={trimmed.segments.map(line => path(line)).join(' ')}/>}
@@ -72,13 +76,15 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
         </g>)}
       </g>
     </svg>
+    {beforeWidth && <label className="toggle"><input type="checkbox" checked={compareWidth}
+      onChange={event => setCompareWidth(event.target.checked)}/>{t('Show outline before width filter')}</label>}
     {layer.valid && !!layer.pieces.length && <label className="field">{t('Inspect piece')}
       <select value={piece ?? ''} onChange={event => onPiece(event.currentTarget.value)}>
         <option value="">{t('All pieces')}</option>
         {layer.pieces.map(part => <option key={part.id} value={part.id}>{t('Piece')} {part.id}</option>)}
       </select>
     </label>}
-    {layer.valid && !layer.pieces.length && <p className="muted">{t('No material at this sampling plane.')}</p>}
+    {layer.valid && !layer.pieces.length && <p className="muted">{t(beforeWidth ? 'No pieces remain in this layer.' : 'No material at this sampling plane.')}</p>}
     {layer.valid && layer.repair && <label className="toggle"><input type="checkbox" checked={showOriginal}
       onChange={event => setShowOriginal(event.target.checked)}/>{t('Show original contours and repair connections')}</label>}
     {!!layer.contourFaults?.length && <p className="muted">{t('Select a red frame to zoom to a branching junction or open end.')}{' '}
@@ -87,7 +93,12 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
     </p>}
     {layer.suggestion && <p className="muted">{t(proposedTrim ?
       'Red dashes show the dead ends to remove. Blue shows the proposed outline.' :
-      'Blue shows the proposed outline and repair connections.')}</p>}
+      layer.suggestion.bridges?.length ? 'Blue shows the proposed outline and repair connections.' :
+        'Blue shows the proposed outline.')}</p>}
+    {layer.suggestion?.action === 'separate-contacts' && <p className="muted">
+      {t('The closed outlines meet at a point. Separating them lets each piece be checked against the minimum cut width.')}
+    </p>}
+    {layer.suggestion && !pieces.length && <p className="muted">{t('No material would remain at this width.')}</p>}
     {proposedTrim && <p className="muted">
       {t(proposedTrim.count === 1 ? 'One dead-end branch can be trimmed.' : '{count} dead-end branches can be trimmed.',
         { count: proposedTrim.count })}{' '}

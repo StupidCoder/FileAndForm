@@ -5,7 +5,10 @@ export type Point3 = [number, number, number];
 export type Segment2 = [Point2, Point2];
 
 /** Numeric values are per-layer seam tolerances in millimetres. */
-export type LayerRepair = number | 'trim-branches';
+export type LayerRepair = number | 'trim-branches' | 'separate-contacts';
+
+export const DEFAULT_MIN_FEATURE_MM = 0.5;
+export const MAX_MIN_FEATURE_MM = 10;
 
 export interface TrimmedBranches {
   count: number;
@@ -24,6 +27,7 @@ export interface SliceSetup {
   samplingOffsetMm: number;
   repairMode?: 'strict' | 'automatic' | 'assisted';
   repairGapMm?: number;
+  minimumFeatureMm?: number;
   layerRepairs?: Record<number, LayerRepair>;
 }
 
@@ -39,10 +43,12 @@ export function validSliceSetup(value: unknown): value is SliceSetup {
     && s.rotationDeg.every((angle) => Number.isFinite(angle) && Math.abs(angle) <= 180)
     && (s.repairMode === undefined || s.repairMode === 'strict' || s.repairMode === 'automatic' || s.repairMode === 'assisted')
     && (s.repairGapMm === undefined || (Number.isFinite(s.repairGapMm) && s.repairGapMm >= 0 && s.repairGapMm <= 10))
+    && (s.minimumFeatureMm === undefined || (Number.isFinite(s.minimumFeatureMm)
+      && s.minimumFeatureMm >= 0 && s.minimumFeatureMm <= MAX_MIN_FEATURE_MM))
     && Number.isFinite(s.samplingOffsetMm) && Math.abs(s.samplingOffsetMm) <= s.thicknessMm / 2
     && (s.layerRepairs === undefined || (s.layerRepairs && typeof s.layerRepairs === 'object' && !Array.isArray(s.layerRepairs)
       && Object.entries(s.layerRepairs).every(([index, action]) => /^\d+$/.test(index) && Number(index) < MAX_SLICE_LAYERS
-        && (action === 'trim-branches' || (Number.isFinite(action) && action >= 0 && action <= 10)))));
+        && (action === 'trim-branches' || action === 'separate-contacts' || (Number.isFinite(action) && action >= 0 && action <= 10)))));
 }
 
 export interface SliceInput {
@@ -82,14 +88,17 @@ export interface SliceLayer {
   /** Failed contours are shown as lines, never silently closed or filled. */
   invalidSegments?: Segment2[];
   contourFaults?: ContourFault[];
+  beforeWidthFilter?: SlicePiece[];
   suggestion?: {
     action: LayerRepair;
     pieces: SlicePiece[];
     bridges?: Segment2[];
+    beforeWidthFilter?: SlicePiece[];
     trimmedBranches?: TrimmedBranches;
   };
   repair?: {
     originalSegments: Segment2[];
+    separatedContacts?: boolean;
     bridges: Segment2[];
     trimmedBranches?: TrimmedBranches;
     closedLoops: number;
