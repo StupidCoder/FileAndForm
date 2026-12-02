@@ -16,7 +16,7 @@ import { singleText } from './single-line-text';
 import { voronoiOpenings } from './voronoi';
 import { growScrollwork } from './scrollwork';
 import { leafOutline } from './leaf';
-import { bellOutline, butterflyProfile, cloudParts, flowerProfile, ghostProfile, gingerbreadProfile, scallopedOutline, snowflakeArms, treeParts } from './ornamentShapes';
+import { bellOutline, butterflyProfile, cloudParts, cloverParts, flowerProfile, ghostProfile, gingerbreadProfile, scallopedOutline, snowflakeArms, treeParts } from './ornamentShapes';
 import { leaflessTreeParts, reshapeTree } from './treeShapes';
 import { easterEggBands, guillochePaths, starLattice, truchetLines } from './geometricFills';
 import { taperedVein, veinFork, veinGuides } from './leafVeins';
@@ -177,6 +177,7 @@ function localOutline(l: ShapeLayer): Paths {
         case 'leaf': return fit([leafOutline(l.leafStyle ?? 'smooth', l.leafSeed ?? 0)], l.size);
         case 'christmas-tree': return fit([l.treeStyle === 'detailed' ? detailedChristmasTree(l.treeSeed ?? 0, l.treeTrunk ?? false) : classicChristmasTree], l.size);
         case 'egg': return fit([egg()], l.size);
+        case 'clover': return boolean(fit(cloverParts(l.cloverLeaflets ?? 3, l.shapeSeed ?? 0), l.size).map(solid));
         case 'cloud': return boolean(fit(cloudParts(Math.round(l.cloudPuffs ?? DEFAULT_CLOUD_PUFFS),
             l.cloudFlatBase ?? false, l.shapeSeed ?? 0), l.size).map(solid));
         case 'tree': {
@@ -751,7 +752,7 @@ function stackCenter(woods: { thickness: number; material: Paths }[]): Point {
     return { X: X / mass, Y: Y / mass };
 }
 
-function addHangingLoop(body: { thickness: number; material: Paths }[], layerIndex: number, boundary: Point[], project: Project) {
+function addHangingLoop(body: ReturnType<typeof composeWood>[], layerIndex: number, boundary: Point[], project: Project) {
     const radius = project.hole / 2;
     // Offset the hole center by its radius to give the hole clearance and the rim overlap.
     const trackRing = components(offset([boundary], radius))[0][0];
@@ -759,11 +760,15 @@ function addHangingLoop(body: { thickness: number; material: Paths }[], layerInd
         (point.Y === trackRing[best].Y && point.X < trackRing[best].X) ? index : best, 0);
     const track = [...trackRing.slice(top), ...trackRing.slice(0, top)];
     const path = perimeter(track);
+    const stock = body[layerIndex];
+    // The tab sits below the shapes on its sheet. Keep their openings clear when adding it.
+    const openings = boolean(boolean(stock.footprints), stock.material, 'difference');
     const evaluate = (pivot: Point, position: number) => {
         const tab = circle(radius + project.rim, pivot.X, pivot.Y);
         const hole = circle(radius, pivot.X, pivot.Y);
+        const clippedTab = boolean([tab], openings, 'difference');
         const woods = body.map((wood, index) => ({ ...wood, material: boolean(
-            index === layerIndex ? boolean(wood.material, [tab]) : wood.material, [hole], 'difference') }));
+            index === layerIndex ? boolean(wood.material, clippedTab) : wood.material, [hole], 'difference') }));
         const center = stackCenter(woods);
         return { woods, hanging: { pivot, position, center, angle: hangingAngle(pivot, center), track } };
     };
@@ -873,8 +878,9 @@ function applyBridges(stock: Paths, bridges: Bridge[]) {
     };
 }
 
-function composeWood(wood: WoodLayer) {
+function composeWood(wood: WoodLayer, collectFootprints: boolean) {
     let material: Paths = [], scores: Paths = [], scoreFills: Paths = [];
+    const footprints: Paths = [];
     for (const layer of wood.layers) {
         if (!layer.visible) continue;
         if (layer.type === 'score') {
@@ -895,6 +901,7 @@ function composeWood(wood: WoodLayer) {
         const hasOpenings = layer.shape === 'svg' || (shape.length > 1 && shape.some(path => area(path) < 0));
         const mask = !cut && hasOpenings ? components(shape).map(part => part[0]) : shape;
         const footprint = transform(mask, layer);
+        if (collectFootprints) footprints.push(...footprint);
         if (cut) material = boolean(material, footprint, 'difference');
         else {
             const cutouts = hasOpenings ? boolean(mask, shape, 'difference') : [];
@@ -907,7 +914,7 @@ function composeWood(wood: WoodLayer) {
         scores = clipLines(scores, footprint, true);
         if (scoreFills.length) scoreFills = boolean(scoreFills, footprint, 'difference');
     }
-    return { id: wood.id, thickness: wood.thickness, color: wood.color, scores, scoreFills, ...applyBridges(material, wood.bridges) };
+    return { id: wood.id, thickness: wood.thickness, color: wood.color, scores, scoreFills, footprints, ...applyBridges(material, wood.bridges) };
 }
 
 function assemblyParts(woods: { parts: Paths[]; thickness: number }[]): Paths[] {
@@ -944,7 +951,8 @@ function assemblyParts(woods: { parts: Paths[]; thickness: number }[]): Paths[] 
 }
 
 export function compile(p: Project) {
-    const body = p.woods.filter(wood => wood.visible).map(composeWood);
+    const body = p.woods.filter(wood => wood.visible).map(wood =>
+        composeWood(wood, p.hanger && (p.hangerLayerId === undefined || wood.id === p.hangerLayerId)));
     const loopLayer = body.findIndex(wood => wood.material.length && (p.hangerLayerId === undefined || wood.id === p.hangerLayerId));
     const loop = p.hanger && loopLayer >= 0 && addHangingLoop(body, loopLayer, components(body[loopLayer].material)[0][0], p);
     let depth = 0;

@@ -16,6 +16,7 @@ import { useGeometry, bridgeSuggestions } from './useGeometry';
 import { LayerStack, LayerProperties, WoodProperties, Num, type LayerDrop } from './EditorControls';
 import { TraceImport, type TraceSource } from './TraceImport';
 import { ShapePicker } from '../../shared/ShapePicker';
+import { SampleModelPicker } from '../../shared/SampleModelPicker';
 import { shapeIcons } from '../../shared/shape-icons';
 import { isModelFile, isOBJMaterialFile, modelAccept } from '../../shared/model-files';
 import { ProjectToolbar } from './ProjectToolbar';
@@ -110,12 +111,13 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [guides, setGuides] = useState<Partial<Point>>({});
     const [searchingBridges, setSearchingBridges] = useState(false);
     const [pickerMaterialId, setPickerMaterialId] = useState<string>();
+    const [sampleMaterialId, setSampleMaterialId] = useState<string>();
     const [traceSource, setTraceSource] = useState<TraceSource & { materialId: string }>();
     const undo = useRef<Project[]>([]), redo = useRef<Project[]>([]);
     const svg = useRef<SVGSVGElement>(null);
     const canvasHost = useRef<HTMLDivElement>(null);
     const drag = useRef<Drag | null>(null);
-    const panDrag = useRef<{ pointer: number; start: Point; offset: Point; units: number } | null>(null);
+    const panDrag = useRef<{ pointer: number; start: Point; offset: Point; units: number; deselectOnClick: boolean; moved: boolean } | null>(null);
     const fitPending = useRef(true);
     const file = useRef<HTMLInputElement>(null), projectFile = useRef<HTMLInputElement>(null);
     const importRequest = useRef<ImportRequest | null>(null);
@@ -302,7 +304,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             const isField = event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]');
-            if (event.defaultPrevented || isField || pickerMaterial || traceSource || exitDialog.current?.open) return;
+            if (event.defaultPrevented || isField || pickerMaterial || sampleMaterialId || traceSource || exitDialog.current?.open) return;
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
                 event.preventDefault();
                 applyHistory(!event.shiftKey);
@@ -501,20 +503,21 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         return { X: cursor.x, Y: cursor.y };
     }
 
+    function startPan(e: ReactPointerEvent<SVGSVGElement>, deselectOnClick = false) {
+        e.preventDefault();
+        e.currentTarget.focus();
+        panDrag.current = { pointer: e.pointerId, start: { X: e.clientX, Y: e.clientY }, offset: camera.offset,
+            units: 1 / Math.abs(e.currentTarget.getScreenCTM()!.a), deselectOnClick, moved: false };
+        if (!deselectOnClick) setPanning(true);
+        e.currentTarget.setPointerCapture(e.pointerId);
+    }
+
     function pointerDown(e: ReactPointerEvent<SVGSVGElement>) {
         if (view === '3d' || drag.current || panDrag.current || (e.button !== 0 && e.button !== 1)) return;
-        if (e.button === 1 || spaceHeld || panMode || view === 'cut') {
-            e.preventDefault();
-            e.currentTarget.focus();
-            panDrag.current = { pointer: e.pointerId, start: { X: e.clientX, Y: e.clientY }, offset: camera.offset,
-                units: 1 / Math.abs(e.currentTarget.getScreenCTM()!.a) };
-            setPanning(true);
-            e.currentTarget.setPointerCapture(e.pointerId);
-            return;
-        }
-        const point = canvasPoint(e);
+        if (e.button === 1 || spaceHeld || panMode || view === 'cut') return startPan(e);
         if (drawingBridge) {
             if (pending || !activeCut) return;
+            const point = canvasPoint(e);
             if (!bridgeStart) setBridgeStart(point);
             else {
                 patchWood({ bridges: [...activeWood.bridges, { id: uid(), a: bridgeStart, b: point, width: p.bridgeWidth }] });
@@ -532,18 +535,18 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         }
         const hit = target?.closest('[data-canvas-layer]')?.getAttribute('data-canvas-layer');
         const layer = visibleLayers.find(item => item.id === hit);
-        selectLayer(layer?.id ?? null);
-        if (!layer) return;
+        if (!layer) return startPan(e, true);
+        selectLayer(layer.id);
 
         const below = visibleLayers.slice(0, visibleLayers.indexOf(layer)).reverse().find(item => item.type === 'shape');
         const origin = center(outlines.get(layer.id) ?? []);
         const alignment = below ? { offset: { X: origin.X - layer.x, Y: origin.Y - layer.y }, target: center(outlines.get(below.id) ?? []) } : undefined;
-        drag.current = { kind: 'layer', project: p, pointer: e.pointerId, moved: false, start: point, layer, mode: 'move', alignment };
+        drag.current = { kind: 'layer', project: p, pointer: e.pointerId, moved: false, start: canvasPoint(e), layer, mode: 'move', alignment };
         e.currentTarget.setPointerCapture(e.pointerId);
     }
 
     function startLoop(e: ReactPointerEvent<SVGCircleElement>) {
-        if (!track || !loopPoint || pending || e.button !== 0 || drag.current || panMode || spaceHeld) return;
+        if (!track || !loopPoint || pending || e.button !== 0 || drag.current || panDrag.current || panMode || spaceHeld) return;
         e.stopPropagation();
         const cursor = canvasPoint(e);
         drag.current = { kind: 'loop', project: p, pointer: e.pointerId, moved: false, track, start: { X: cursor.X - loopPoint.X, Y: cursor.Y - loopPoint.Y } };
@@ -551,7 +554,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     }
 
     function startTransform(e: ReactPointerEvent<SVGCircleElement>, mode: 'rotate' | 'scale') {
-        if (!chosen || drag.current || e.button !== 0 || panMode || spaceHeld) return;
+        if (!chosen || drag.current || panDrag.current || e.button !== 0 || panMode || spaceHeld) return;
         e.stopPropagation();
         svg.current!.focus();
         svg.current!.setPointerCapture(e.pointerId);
@@ -559,7 +562,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     }
 
     function startPatternDrag(e: ReactPointerEvent<SVGCircleElement>) {
-        if (!patterned || drag.current || e.button !== 0 || panMode || spaceHeld) return;
+        if (!patterned || drag.current || panDrag.current || e.button !== 0 || panMode || spaceHeld) return;
         e.stopPropagation();
         svg.current!.focus();
         svg.current!.setPointerCapture(e.pointerId);
@@ -577,8 +580,11 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     function pointerMove(e: ReactPointerEvent<SVGSVGElement>) {
         const pan = panDrag.current;
         if (pan?.pointer === e.pointerId) {
-            const offset = { X: pan.offset.X - (e.clientX - pan.start.X) * pan.units,
-                Y: pan.offset.Y - (e.clientY - pan.start.Y) * pan.units };
+            const dx = e.clientX - pan.start.X, dy = e.clientY - pan.start.Y;
+            if (pan.deselectOnClick && !pan.moved && Math.hypot(dx, dy) < 4) return;
+            if (!pan.moved) setPanning(true);
+            pan.moved = true;
+            const offset = { X: pan.offset.X - dx * pan.units, Y: pan.offset.Y - dy * pan.units };
             setCamera(previous => ({ ...previous, offset }));
             return;
         }
@@ -645,9 +651,11 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     }
 
     function finishDrag(pointer: number, commit: boolean) {
-        if (panDrag.current?.pointer === pointer) {
+        const pan = panDrag.current;
+        if (pan?.pointer === pointer) {
             panDrag.current = null;
             setPanning(false);
+            if (commit && pan.deselectOnClick && !pan.moved) selectLayer(null);
             return;
         }
         const gesture = drag.current;
@@ -748,11 +756,20 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                     { id: 'text', label: t("Text"), icon: shapeIcons.text,
                         onChoose: () => act(() => append(scoreLayer('text', textPaths('Text')), pickerMaterial.id)) },
                 ] },
-                { label: t("Import"), choices: (Object.keys(importOptions) as ImportKind[]).map(kind => ({
-                    id: kind, label: t(importOptions[kind].label), icon: shapeIcons[kind],
-                    onChoose: () => chooseImport(kind, pickerMaterial.id),
-                })) },
+                { label: t("Import"), choices: [
+                    ...(Object.keys(importOptions) as ImportKind[]).map(kind => ({
+                        id: kind, label: t(importOptions[kind].label), icon: shapeIcons[kind],
+                        onChoose: () => chooseImport(kind, pickerMaterial.id),
+                    })),
+                    { id: 'sample-models', label: t("Sample models"), icon: shapeIcons.model,
+                        onChoose: () => setSampleMaterialId(pickerMaterial.id) },
+                ] },
             ]}/>}
+        {sampleMaterialId && <SampleModelPicker t={t} onClose={() => setSampleMaterialId(undefined)}
+            onSelect={file => {
+                setTraceSource({ kind: 'model', file, materialId: sampleMaterialId });
+                setSampleMaterialId(undefined);
+            }}/>}
         {traceSource && <TraceImport source={traceSource} slots={40 - layerCount} onClose={() => setTraceSource(undefined)} onImport={layers => act(() => {
             appendLayers(layers, traceSource.materialId);
             fitPending.current = true;
@@ -852,7 +869,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 <div className="canvas" ref={canvasHost}>
                     {view === '3d' && pieceCount && r ? <Preview result={r} sway={sway} onUnavailable={fallbackToDesign}/> :
                     <svg ref={svg} tabIndex={view !== '3d' ? 0 : undefined} role="img" aria-label={t("Ornament design preview")}
-                        className={panning ? 'panning' : panMode || spaceHeld || view === 'cut' ? 'can-pan' : undefined}
+                        className={panning ? 'panning' : panMode || spaceHeld || view === 'cut' ? 'can-pan' : drawingBridge ? 'drawing-bridge' : undefined}
                         viewBox={`${left} ${top} ${span} ${span}`} onPointerDown={pointerDown} onPointerMove={pointerMove}
                         onPointerUp={e => finishDrag(e.pointerId, true)} onPointerCancel={e => finishDrag(e.pointerId, false)} onLostPointerCapture={e => finishDrag(e.pointerId, false)}>
                         <defs><pattern id="grid" x="-5" y="-5" width="10" height="10" patternUnits="userSpaceOnUse">

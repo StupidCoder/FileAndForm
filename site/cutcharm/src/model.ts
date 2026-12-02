@@ -3,7 +3,7 @@ export type Paths = Point[][];
 export type Bounds = { x: number; y: number; w: number; h: number };
 export const SHAPES = [
     'circle', 'rectangle', 'polygon', 'star', 'heart', 'gear', 'leaf', 'christmas-tree', 'egg',
-    'snowflake', 'crescent-moon', 'bell', 'scalloped-medallion', 'gingerbread-man', 'ghost', 'flower', 'butterfly', 'cloud', 'tree', 'svg',
+    'snowflake', 'crescent-moon', 'bell', 'scalloped-medallion', 'gingerbread-man', 'ghost', 'flower', 'butterfly', 'cloud', 'tree', 'clover', 'svg',
 ] as const;
 export type Shape = typeof SHAPES[number];
 export const MIN_SHAPE_SIZE = 8;
@@ -96,6 +96,7 @@ export interface ShapeLayer extends LayerBase {
     shapeSeed?: number;
     ghostFace?: boolean;
     gingerbreadIcing?: boolean;
+    cloverLeaflets?: 3 | 4;
     flowerRings?: number;
     butterflyAntennae?: boolean;
     cloudPuffs?: number;
@@ -359,6 +360,7 @@ export function parseProject(text: string): Project {
             if (l.shapeSeed !== undefined && !validSeed(l.shapeSeed)) throw Error('Invalid shape seed.');
             if (l.ghostFace !== undefined && typeof l.ghostFace !== 'boolean') throw Error('Invalid ghost face setting.');
             if (l.gingerbreadIcing !== undefined && typeof l.gingerbreadIcing !== 'boolean') throw Error('Invalid gingerbread icing setting.');
+            if (l.cloverLeaflets !== undefined && l.cloverLeaflets !== 3 && l.cloverLeaflets !== 4) throw Error('Invalid clover leaflet count.');
             if (l.flowerRings !== undefined) finite(l.flowerRings, 1, 3);
             if (l.butterflyAntennae !== undefined && typeof l.butterflyAntennae !== 'boolean') throw Error('Invalid antennae setting.');
             if (l.cloudPuffs !== undefined) finite(l.cloudPuffs, 3, 7);

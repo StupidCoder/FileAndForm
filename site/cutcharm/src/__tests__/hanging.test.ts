@@ -105,6 +105,20 @@ describe('hanging loop', () => {
         expect(Math.abs(angle)).toBeLessThan(.001);
     });
 
+    it('keeps the outline opening clear when the loop wall is thicker than the rim', () => {
+        const egg = { ...shapeLayer('egg'), size: 100, design: 'outlined' as const, pattern: 'easter-egg' as const, border: 1 };
+        const p = initial([egg]);
+        const cut = compile(p);
+        const pivot = cut.hanging!.pivot;
+        const intrusion = [rect(pivot.X - .25, -48.9, .5, .4)];
+        const outside = [rect(pivot.X - .25, -53.6, .5, .4)];
+        expect(cut.parts).toHaveLength(1);
+        expect(boolean(cut.material, intrusion, 'intersection')).toEqual([]);
+        expect(boolean(cut.material, outside, 'intersection')).not.toEqual([]);
+        expect(boolean(cut.material, [circle(.9, pivot.X, pivot.Y)], 'intersection')).toEqual([]);
+        expect(svgExport(p, cut)).toContain(`d="${pathData(cut.material)}"`);
+    });
+
     it('places the mass directly below a manually positioned loop at rest', () => {
         const p = { ...initial([{ ...shapeLayer('circle'), size: 140, aspect: .5 }]), hangerMode: 'manual' as const, hangerPosition: .25 };
         const { pivot, center, angle } = compile(p).hanging!;

@@ -367,6 +367,11 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                     onChange={e => onChange({ ...layer, ghostFace: e.currentTarget.checked })}/>{t("Face cutouts")}</label>}
                 {layer.shape === 'gingerbread-man' && <label className="check"><input type="checkbox" checked={layer.gingerbreadIcing ?? true}
                     onChange={e => onChange({ ...layer, gingerbreadIcing: e.currentTarget.checked })}/>{t("Icing cutouts")}</label>}
+                {layer.shape === 'clover' && <label className="field"><span>{t("Leaflets")}</span>
+                    <select value={layer.cloverLeaflets ?? 3} onChange={e => onChange({ ...layer, cloverLeaflets: e.currentTarget.value === '4' ? 4 : 3 })}>
+                        <option value="3">3</option><option value="4">4</option>
+                    </select>
+                </label>}
                 {layer.shape === 'flower' && <Num label={t("Petal rings")} min={1} max={3} value={layer.flowerRings ?? DEFAULT_FLOWER_RINGS}
                     onChange={rings => onChange({ ...layer, flowerRings: Math.round(rings) })}/>}
                 {layer.shape === 'butterfly' && <label className="check"><input type="checkbox" checked={layer.butterflyAntennae ?? true}
@@ -397,7 +402,7 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                         : <label className="check"><input type="checkbox" checked={layer.treeSideBranches ?? true}
                             onChange={e => onChange({ ...layer, treeSideBranches: e.currentTarget.checked })}/>{t("Side branches")}</label>}
                 </>}
-                {['ghost', 'flower', 'butterfly', 'cloud', 'tree'].includes(layer.shape) &&
+                {['ghost', 'flower', 'butterfly', 'cloud', 'tree', 'clover'].includes(layer.shape) &&
                     <SeedControl label={t(label(layer.shape) + " seed")} action={t("Randomize " + layer.shape + " seed")} value={layer.shapeSeed ?? 0}
                         onChange={shapeSeed => onChange({ ...layer, shapeSeed })}/>}
             </div>

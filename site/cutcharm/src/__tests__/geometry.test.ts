@@ -616,6 +616,20 @@ describe('shape layers', () => {
         expect(svgExport(saved, plain)).toContain('id="cut"');
     });
 
+    it.each([3, 4] as const)('saves and cuts a seeded %i-leaf clover as a single piece', cloverLeaflets => {
+        const layer = { ...shapeLayer('clover'), shapeSeed: 17, cloverLeaflets };
+        const saved = parseProject(JSON.stringify(project([layer])));
+        const restored = saved.woods[0].layers[0];
+        expect(restored).toMatchObject({ cloverLeaflets, shapeSeed: 17 });
+        const outline = layerOutline(layer);
+        expect(layerOutline(restored)).toEqual(outline);
+        expect(layerOutline({ ...layer, shapeSeed: 818 })).not.toEqual(outline);
+        expect(layerOutline({ ...layer, cloverLeaflets: cloverLeaflets === 3 ? 4 : 3 })).not.toEqual(outline);
+        const cut = compile(saved);
+        expect(cut.parts).toHaveLength(1);
+        expect(cut.parts[0]).toHaveLength(1);
+    });
+
     it('keeps Easter Egg dots in connected cut bands and marks them in scoring mode', () => {
         const egg = { ...shapeLayer('egg'), size: 100 };
         const outline = { ...egg, design: 'outlined' as const, pattern: 'easter-egg' as const };

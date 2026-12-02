@@ -93,6 +93,30 @@ export function gingerbreadProfile() {
     return { outline, openings };
 }
 
+export function cloverParts(leaflets: 3 | 4, seed: number): Paths {
+    const vary = seededRange(seed);
+    const angles = leaflets === 3 ? [-90, -7, 187] : [-135, -45, 45, 135];
+    const leaves = angles.map(direction => {
+        const angle = (direction + vary(-7, 7)) * Math.PI / 180;
+        const c = Math.cos(angle), s = Math.sin(angle);
+        const reach = vary(.88, 1.10);
+        const notch = point(vary(.79, .85), 0);
+        const root = point(-.10, 0);
+        const left = vary(.31, .40), right = vary(.31, .40);
+        return curvedPath(root, [
+            [point(.17, -left * .30), point(.39, -left * .96), point(.67, -left)],
+            [point(1.02, -left * 1.15), point(1.07, -left * .35), notch],
+            [point(1.07, right * .35), point(1.02, right * 1.15), point(.67, right)],
+            [point(.39, right * .96), point(.17, right * .30), root],
+        ]).slice(0, -1).map(({ X, Y }) => point(X * reach * c - Y * s, X * reach * s + Y * c));
+    });
+    const bend = (vary(0, 1) < .5 ? -1 : 1) * vary(.20, .52);
+    const length = (leaflets === 3 ? 1 : 1.25) * vary(.91, 1.13);
+    const stem = cubicPoints(point(0, -.035), point(bend * .08, length * .31),
+        point(bend * .34, length * .78), point(bend, length), 28);
+    return [...leaves, taperedStroke(stem, .16, .105)];
+}
+
 export function cloudParts(puffs: number, flatBase: boolean, seed: number): Paths {
     const vary = seededRange(seed);
     const shoulder = .74;

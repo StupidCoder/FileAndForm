@@ -47,6 +47,8 @@ Use **Open** to load a project file exported from Ornament Studio.
   has independent controls for scallop count and depth.
 - **Gingerbread Man** has rounded arms and legs, with optional cutouts for
   the eyes, smile, and buttons.
+- **Clover** has three or four heart-shaped leaflets and a curved stem.
+  Use the seed or dice to vary the leaflets and the bend of the stem.
 - **Ghost** has a curved hood, a wavy hem, and optional face cutouts.
   **Flower** has a petal-shaped edge and one to three rings of petal openings.
   **Butterfly** has mirrored wings and optional antennae. Each has a seed
@@ -112,9 +114,10 @@ Use **Open** to load a project file exported from Ornament Studio.
   move freely. Arrow keys move the selected layer by 0.5 mm, or 5 mm with
   Shift. Corner and top handles resize and rotate the selection. Use **Fit**
   to frame the design after moving a shape.
-- Scroll over Design or Cut layout to zoom at the pointer. In Design, use
-  **Pan**, hold Space while dragging, or drag with the middle mouse button.
-  In Cut layout, drag anywhere to pan. The + and − buttons zoom from the center.
+- Scroll over Design or Cut layout to zoom at the pointer. Drag empty space
+  in Design or anywhere in Cut layout to pan. Use **Pan**, Space, or the middle
+  mouse button to pan over shapes in Design. The + and − buttons zoom from the
+  center. Touch devices show larger editing handles.
 - Use **New** for a blank project and **Save project** for an editable copy.
   **Exit CutCharm** returns to the landing page and asks for confirmation if
   the project has changed since it was created, opened, or saved. Autosave recovers the
@@ -169,6 +172,11 @@ Choose **3D model (GLB, STL, OBJ)** in the shape picker. Import a self-contained
 GLB 2.0 file up to 32 MB, or a binary or ASCII STL or a polygonal OBJ up to
 160 MB. STL and OBJ open as static meshes.
 
+Choose **Sample models** from the shape picker to open Horse, Rose, Koi,
+Trinity knot, Roman bust, or Lighthouse in the same preview. The picker
+downloads the selected GLB on demand. The GLBs were converted from
+[ChromaCarve's bundled meshes](https://github.com/StupidCoder/ChromaCarve/tree/bb52c4926d6253647d291b1bb812e66e0fe7d16a/public/models).
+
 For a textured OBJ, select the OBJ, its MTL files, and the referenced textures
 together. You can also open the OBJ first and use **Add MTL or textures…** in
 the preview. CutCharm matches the files by name and reports missing or
@@ -212,6 +220,8 @@ uses the backmost visible layer with cut material, which is also the default
 for older projects. A named layer keeps its assignment when reordered. The loop
 is omitted while that layer is hidden or empty. Deleting the layer returns
 the selector to **Backmost**.
+Cutouts on the loop's material layer clip any tab material that overlaps them.
+The hole stays clear through all intersecting sheets.
 
 New projects use a 2 mm hole and a 2 mm loop wall. The hole is cleared through
 any overlapping layers. Automatic placement uses the thickness-weighted center

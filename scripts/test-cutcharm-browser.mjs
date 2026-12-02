@@ -337,6 +337,22 @@ try {
   await expect(scoreFill).toHaveAttribute('d', /^M/);
   await expect(exportSvg).toBeEnabled();
 
+  console.log('Checking Clover leaflets and reproducible seeds');
+  await button('New').click();
+  await add('Clover', undefined, 100);
+  const clover = preview.locator('[data-canvas-layer]');
+  const shamrock = await clover.getAttribute('d');
+  await expect(select('Leaflets')).toHaveValue('3');
+  await select('Leaflets').selectOption('4');
+  await expect(clover).not.toHaveAttribute('d', shamrock);
+  const fourLeaf = await clover.getAttribute('d');
+  await button('Randomize clover seed').click();
+  await expect(clover).not.toHaveAttribute('d', fourLeaf);
+  await field('Clover seed').fill('0');
+  await field('Clover seed').press('Enter');
+  await expect(clover).toHaveAttribute('d', fourLeaf);
+  await expect(exportSvg).toBeEnabled();
+
   console.log('Checking Star-and-cross lattice, Leaf veins, Truchet curves, and Guilloché');
   for (const [shape, pattern, setting, value] of [
     ['Scalloped medallion', 'star-and-cross', 'Tile size (mm)', '20'],
@@ -959,6 +975,19 @@ try {
   await dragTo(anchor, { x: anchor.x - 25, y: anchor.y });
   assert(Math.abs((await screenPoint(preview, 25, 12)).x - panned.x + 25) < 1);
   await button('Pan').click();
+  const beforeBlankPan = await viewBox();
+  const blank = await preview.evaluate(svg => {
+    const box = svg.getBoundingClientRect();
+    const positions = [[.1, .1], [.9, .1], [.1, .9], [.9, .9]];
+    for (const [horizontal, vertical] of positions) {
+      const x = box.left + horizontal * box.width, y = box.top + vertical * box.height;
+      const hit = document.elementFromPoint(x, y);
+      if (hit === svg || hit?.matches('.canvas-grid')) return { x, y };
+    }
+  });
+  assert(blank, 'Expected empty canvas space outside the shapes');
+  await dragTo(blank, { x: blank.x + 27, y: blank.y + 16 });
+  assert((await viewBox())[0] < beforeBlankPan[0] && (await viewBox())[1] < beforeBlankPan[1]);
   await button('Cut layout').click();
   const cutStart = await viewBox();
   const unchangedCut = await material.getAttribute('d');
@@ -1121,6 +1150,29 @@ try {
   await expect(bitmap.getByRole('status')).toHaveText('Choose a PNG, JPEG or WebP image.');
   await expect(bitmap.getByRole('button', { name: /^Add / })).toBeDisabled();
   await bitmap.getByRole('button', { name: 'Cancel' }).click();
+
+  console.log('Checking the shared sample library and on-demand file loading');
+  await button('New').click();
+  const sampleRequests = [];
+  const sampleRequest = request => {
+    const pathname = new URL(request.url()).pathname;
+    if (/^\/sample-models\/.*\.glb$/.test(pathname)) sampleRequests.push(pathname);
+  };
+  page.on('request', sampleRequest);
+  await (await openShapePicker(page)).getByRole('button', { name: 'Sample models', exact: true }).click();
+  const samplePicker = page.getByRole('dialog', { name: 'Sample models', exact: true });
+  await expect(samplePicker.locator('img')).toHaveCount(6);
+  await expect.poll(() => samplePicker.locator('img').evaluateAll(images => images.every(image => image.complete && image.naturalWidth))).toBe(true);
+  assert.deepEqual(sampleRequests, []);
+  await page.screenshot({ path: 'test-results/cutcharm-sample-models.png' });
+  await samplePicker.getByRole('button', { name: 'Rose', exact: true }).click();
+  const sampleImport = page.getByRole('dialog', { name: 'Import 3D model', exact: true });
+  await expect(sampleImport.getByRole('img', { name: 'Traced paths' })).toBeVisible({ timeout: 15_000 });
+  assert.deepEqual(sampleRequests, ['/sample-models/rose.glb']);
+  await sampleImport.getByRole('combobox', { name: 'Details', exact: true }).selectOption('none');
+  await sampleImport.getByRole('button', { name: 'Add layer', exact: true }).click();
+  await expect(stack).toContainText('Rose silhouette');
+  page.off('request', sampleRequest);
 
   console.log('Checking animated GLB import, pose scrubbing, orbit, and editable layers');
   await button('New').click();
@@ -1424,7 +1476,7 @@ try {
   const backPicker = page.getByRole('dialog', { name: 'Add shape', exact: true });
   await expect(backPicker).toHaveAccessibleDescription('Add to Back');
   await expect(backPicker.getByRole('region', { name: 'Create' }).getByRole('button', { name: 'Text' })).toBeVisible();
-  await expect(backPicker.getByRole('region', { name: 'Import' }).getByRole('button')).toHaveCount(4);
+  await expect(backPicker.getByRole('region', { name: 'Import' }).getByRole('button')).toHaveCount(5);
   await page.screenshot({ path: 'test-results/cutcharm-shape-picker.png' });
   await backPicker.getByRole('button', { name: 'Text', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Shapes in Back' })).toContainText('Text');
@@ -1482,6 +1534,9 @@ try {
   await mobile.getByRole('button', { name: 'Randomize tree seed' }).tap();
   await expect(mobile.getByLabel('Tree seed', { exact: true })).not.toHaveValue('0');
   await mobile.getByRole('button', { name: 'Fit', exact: true }).tap();
+  for (const handle of ['.scale-handle', '.rotate-handle']) {
+    await expect.poll(() => mobile.locator(handle).evaluate(node => node.getBBox().width / (2 * Number(node.getAttribute('r'))))).toBeCloseTo(2, 1);
+  }
   await mobile.screenshot({ path: 'test-results/ornament-tree-mobile.png', fullPage: true });
 
   await pickShape(mobile, 'Leaf', 'tap');

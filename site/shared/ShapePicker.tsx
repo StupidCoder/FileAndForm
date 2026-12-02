@@ -1,15 +1,18 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import './shape-picker.css';
 
-type ShapeChoice = { id: string; label: string; icon: ReactNode; onChoose: () => void };
-type PickerSection = { label: string; choices: ShapeChoice[] };
+type ShapeChoice = { id: string; label: string; onChoose: () => void } & ({ icon: ReactNode } | { thumbnail: string });
+type PickerSection = { label?: string; choices: ShapeChoice[] };
 
-export function ShapePicker({ title, destination, sections, closeLabel, onClose }: {
+export function ShapePicker({ title, destination, sections, closeLabel, onClose, closeOnChoose = true, busy = false, status }: {
     title: string;
     destination?: string;
     sections: PickerSection[];
     closeLabel: string;
     onClose: () => void;
+    closeOnChoose?: boolean;
+    busy?: boolean;
+    status?: string;
 }) {
     const modal = useRef<HTMLDialogElement>(null);
     const headingId = useId();
@@ -41,16 +44,18 @@ export function ShapePicker({ title, destination, sections, closeLabel, onClose 
             </button>
         </header>
         <div className="shape-picker-body">
-            {sections.map(section => <section key={section.label} aria-label={section.label}>
-                <h3>{section.label}</h3>
-                <div className="shape-picker-grid">
+            {sections.map((section, index) => <section key={section.label ?? index} aria-label={section.label}>
+                {section.label && <h3>{section.label}</h3>}
+                <div className={`shape-picker-grid${section.choices.some(choice => 'thumbnail' in choice) ? ' has-thumbnails' : ''}`}>
                     {section.choices.map(choice => <button key={choice.id} type="button" className="suite-button shape-choice"
-                        onClick={() => { dismiss(); choice.onChoose(); }}>
-                        <svg viewBox="0 0 24 24" aria-hidden="true">{choice.icon}</svg>
+                        disabled={busy} onClick={() => { if (closeOnChoose) dismiss(); choice.onChoose(); }}>
+                        {'thumbnail' in choice ? <img src={choice.thumbnail} alt="" width="300" height="250" decoding="async"/> :
+                            <svg viewBox="0 0 24 24" aria-hidden="true">{choice.icon}</svg>}
                         <span>{choice.label}</span>
                     </button>)}
                 </div>
             </section>)}
+            {status !== undefined && <p className="shape-picker-status" role="status">{status}</p>}
         </div>
     </dialog>;
 }
