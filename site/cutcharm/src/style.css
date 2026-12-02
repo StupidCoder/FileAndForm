@@ -21,7 +21,39 @@
     --caution: #f2a48a;
 }
 .cutcharm #root { flex: 1; min-height: 0; }
-.cutcharm .masthead-inner { min-height: 3rem; max-width: none; padding-inline: clamp(12px, 2vw, 22px); }
+.cutcharm .masthead { flex: none; }
+.cutcharm .masthead-inner {
+    min-height: 3.375rem; max-width: none; padding-inline: clamp(12px, 2vw, 22px);
+    grid-template-columns: minmax(0, 1fr) auto auto; gap: .65rem;
+}
+.cutcharm .wordmark { gap: .5rem; font-size: clamp(1.25rem, 3vw, 1.65rem); }
+.brand-mark { display: block; flex: none; border-radius: .45rem; }
+.project-toolbar, .project-tools { display: flex; align-items: center; }
+.project-toolbar { gap: .35rem; }
+.project-tools + .project-tools {
+    border-inline-start: 1px solid color-mix(in srgb, var(--masthead-ink) 24%, transparent);
+    padding-inline-start: .35rem;
+}
+.project-toolbar .export-button:enabled { color: var(--gold); }
+.project-toolbar .header-button:disabled {
+    color: var(--masthead-ink); opacity: .4; border-color: transparent; cursor: default;
+}
+@media (max-width: 720px) {
+    .cutcharm .masthead-inner {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0 .4rem; padding-block: .1rem .25rem;
+    }
+    .cutcharm .site-controls { grid-column: 2; grid-row: 1; }
+    .tool-controls {
+        grid-column: 1 / -1;
+        border-block-start: 1px solid color-mix(in srgb, var(--masthead-ink) 24%, transparent);
+    }
+    .brand-mark { width: 30px; height: 30px; }
+    .project-toolbar { gap: .2rem; }
+    .project-toolbar .header-button { width: 2.45rem; height: 2.45rem; }
+    .project-tools + .project-tools { padding-inline-start: .15rem; }
+    .project-exit { margin-inline-start: auto; }
+}
 .studio { height: 100%; font-size: 14px; display: flex; flex-direction: column; background: var(--panel); }
 .studio button, .studio input, .studio select { font: inherit; color: inherit; }
 .studio button {
@@ -34,14 +66,11 @@
 .studio input[type=checkbox], .studio input[type=range] { accent-color: var(--pine); }
 .studio button.primary { background: var(--pine); border-color: var(--pine); color: var(--control-hover-ink); }
 .studio button.primary:hover:not(:disabled) { filter: brightness(.9); }
-.studio-header {
-    display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 14px;
-    min-height: 64px; padding: 11px 22px; background: var(--surface); border-bottom: 1px solid var(--edge);
-}
-.brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
-.brand-mark { display: block; flex-shrink: 0; border-radius: 9px; }
-.brand h1 { margin: 0; font-size: 21px; letter-spacing: -.35px; font-weight: 600; }
-.actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.exit-dialog { width: min(25rem, calc(100% - 1.5rem)); }
+.studio .exit-dialog h2 { font: 700 2rem / 1 var(--display); }
+.exit-dialog p { margin-block: .75rem 1.25rem; }
+.exit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.exit-actions button { min-height: 2.5rem; }
 .workspace { display: grid; grid-template-columns: 235px minmax(0, 1fr) 268px; flex: 1; min-height: 0; }
 .workspace aside { overflow: auto; padding: 0 14px 18px; }
 .left { border-right: 1px solid var(--edge); }
@@ -174,12 +203,8 @@
 }
 @media (max-width: 800px) {
     .studio { height: 100%; overflow: auto; }
-    .studio-header { flex-wrap: wrap; padding: 19px 12px 9px; gap: 8px; }
-    .brand h1 { font-size: 19px; }
-    .brand-mark { width: 32px; height: 32px; }
-    .actions button { font-size: 12px; min-height: 29px; padding: 4px 7px; }
     .workspace { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); min-height: initial; }
-    .stage { grid-column: 1 / -1; grid-row: 1; min-height: 410px; height: 59dvh; border-bottom: 1px solid var(--edge); }
+    .stage { grid-column: 1 / -1; grid-row: 1; min-height: max(410px, 59dvh); border-bottom: 1px solid var(--edge); }
     .workspace aside { overflow: visible; }
     .right { border: 0; }
     .field :is(input, select) { width: 85px; }

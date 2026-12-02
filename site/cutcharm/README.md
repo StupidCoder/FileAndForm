@@ -1,7 +1,8 @@
 # CutCharm
 
 A browser-based editor for laser-cut ornaments made from one or more stacked
-wood layers. Open [CutCharm](https://fileandform.app/cutcharm/) from File & Form.
+material layers, such as plywood, felt, or foam rubber.
+Open [CutCharm](https://fileandform.app/cutcharm/) from File & Form.
 
 Use the gear in the upper right for English or German and light or dark mode.
 Those preferences are shared with the landing page. Use the adjacent fullscreen
@@ -11,19 +12,19 @@ Use **Open** to load a project file exported from Ornament Studio.
 
 ## Draw and arrange
 
-- Use **Add wood** in the Layers list to add a sheet. Select its row to set its
-  name, stock thickness, and color. The top wood row is the front of the assembly.
+- Use **Add material** in the Layers list to add a sheet. Select its row to set its
+  name, stock thickness, and color. The top material row is the front of the assembly.
 - Add a circle, rectangle, polygon, star, heart, gear, leaf, Christmas tree,
   egg, snowflake, crescent moon, bell, scalloped medallion, ghost, flower,
-  butterfly, or imported SVG to the selected wood. Click a shape or its row to
+  butterfly, or imported SVG to the selected material layer. Click a shape or its row to
   edit its properties.
 - **Uniform scaling** in Properties links the width and height of a Circle or
   Rectangle. Turn it off to edit the dimensions independently or drag the
   corner along either of the shape's axes. Start with a Circle to make an
   ellipse. Saved ellipses keep their dimensions and open with scaling unlocked.
-- Drag a wood row by its grip to reorder the stack. Drag a shape by its grip
-  onto a wood row or into its shape list to move it to that sheet. You can also
-  move a selected shape with the **Wood layer** field in Properties.
+- Drag a material row by its grip to reorder the stack. Drag a shape by its grip
+  onto a material row or into its shape list to move it to that sheet. You can also
+  move a selected shape with the **Material layer** field in Properties.
 - New gears start with a tooth centered at the top. **Tooth wall angle** is
   measured from each tooth's centerline. Positive angles narrow the tip.
 - Set a Christmas tree's **Tree style** to **Classic** for a straight-edged
@@ -47,7 +48,7 @@ Use **Open** to load a project file exported from Ornament Studio.
   field and dice button for changing and reproducing its features.
 - Use **Mode** to choose **Solid**, **Outlined**, **Cut**, or **Scoring**.
   Solid retains the shape. Cut subtracts the shape from the shapes beneath it
-  in the same wood layer.
+  in the same material layer.
   Outlined retains a border of the specified width and can add a fill pattern.
   The maze has branching passages and dead ends that fill the outline. Choose **Right-angle**
   for straight walls and square corners,
@@ -89,7 +90,7 @@ Use **Open** to load a project file exported from Ornament Studio.
   around that center. Saved labyrinth layers open as mazes with their existing
   style and density settings.
 - On the same sheet, solid and outlined shapes clear everything beneath their
-  full footprint before adding their own wood. An outlined star with a spiral
+  full footprint before adding their own material. An outlined star with a spiral
   takes over the star-shaped area of a solid disk on that sheet.
 - Drag a layer's grip to change its priority. The top row is the foreground.
   Raise and Lower offer keyboard-accessible alternatives.
@@ -102,9 +103,11 @@ Use **Open** to load a project file exported from Ornament Studio.
   **Pan**, hold Space while dragging, or drag with the middle mouse button.
   In Cut layout, drag anywhere to pan. The + and − buttons zoom from the center.
 - Use **New** for a blank project and **Save project** for an editable copy.
-  Autosave recovers the current project. Use Undo and Redo or Cmd/Ctrl-Z and
+  **Exit CutCharm** returns to the landing page and asks for confirmation if
+  the project has changed since it was created, opened, or saved. Autosave recovers the
+  current project. Use Undo and Redo or Cmd/Ctrl-Z and
   Cmd/Ctrl-Shift-Z. Projects save as version 3. Version 2 files open as a single
-  wood layer with their saved thickness and color.
+  material layer with their saved thickness and color.
 
 ## Scoring
 
@@ -112,13 +115,13 @@ Choose **Scoring** on any shape. **Outline** follows its boundaries.
 **Solid** exports a closed, filled SVG path so the laser software can set its
 own fill density. **Crosshatch** creates two perpendicular sets of vector
 lines, with 2 mm spacing by default. Set the spacing and angle to adjust them.
-Every fill pattern can also score filled bands on the wood. Scoring and fill
+Every fill pattern can also score filled bands on the material. Scoring and fill
 share the controls for width, center, rotation, and layout.
 Maze scoring offers circular and right-angle walls.
 
 **Add text** provides outlined lettering and an original single-line font for
 A–Z, 0–9, spaces, periods, and hyphens. **Import scoring** accepts open SVG
-paths. All scores are clipped to retained wood on their sheet. Higher shapes
+paths. All scores are clipped to retained material on their sheet. Higher shapes
 on that sheet cover lower scoring within their footprints.
 
 ## Bitmap import
@@ -161,14 +164,14 @@ requires WebGL and supports uncompressed meshes with embedded textures.
 
 ## Fabrication
 
-Select a wood layer and open **Connections** to suggest bridges or draw a
+Select a material layer and open **Connections** to suggest bridges or draw a
 bridge with two points.
-Bridge ends extend into the wood where there is room, so the sides stay
+Bridge ends extend into the material where there is room, so the sides stay
 parallel through the joint. Click a bridge in Design, then drag either endpoint
 handle or edit its coordinates in Properties. Press Delete to remove it. If a
 design edit leaves a bridge detached, the editor removes it as part of that
 edit. Undo restores the edit and its bridges.
-Orange areas in Design indicate disconnected wood. Export requires a connected
+Orange areas in Design indicate disconnected material. Export requires a connected
 assembly. Separate cutouts on a sheet can be glued to the next sheet wherever
 their faces overlap. Narrow-feature warnings estimate geometry with an erosion
 check. Actual strength depends on the stock, glue, and cutting settings.
@@ -176,14 +179,14 @@ check. Actual strength depends on the stock, glue, and cutting settings.
 Open **Hanging loop** to add or remove the loop on the back sheet. New projects
 use a 2 mm hole and a 2 mm loop wall. The hole is cleared through the stack.
 Automatic placement uses the thickness-weighted
-center of the assembly and assumes the same density for each wood. For manual
+center of the assembly and assumes the same density for each layer. For manual
 placement, use the slider or the loop handle in Design. The **3D preview**
 rotates the model about the hole to show its resting angle, and optional sway
 respects reduced-motion preferences. If automatic placement leaves a tilt,
 the editor reports it.
 
 **Design** and **3D preview** show the assembled stack. In **Cut layout**, use
-**Cut wood** to pick the sheet to inspect and click **Export SVG** to download
+**Cut material** to pick the sheet to inspect and click **Export SVG** to download
 that sheet's file. Repeat for the other sheets. **Export colors** sets the cut
 and score colors. SVG export uses millimetres and separate groups for cutting,
 stroked scores, and filled scores.
@@ -206,7 +209,7 @@ expand strokes to filled outlines first. Scoring imports use paths directly.
 Convert SVG text, clones, gradients, masks, and effects to paths. External
 references, active content, explicit transparency, and unsupported elements
 are rejected. SVGs are parsed as data. Limits are 500 KB, 500 elements and
-20,000 sampled vertices per SVG. A project supports up to 12 wood layers,
+20,000 sampled vertices per SVG. A project supports up to 12 material layers,
 40 shape and scoring layers, and a 2 MB project file.
 
 Clipper 6.4.2.2 performs polygon operations on a 0.001 mm grid. Curve sampling
@@ -231,8 +234,8 @@ npm run cutcharm:test:browser
 
 The browser suite uses installed Google Chrome. Pass a URL to
 `npm run cutcharm:test:browser -- URL` to test another origin. The suite exercises
-shape composition, linked and independent resizing, drag-and-drop across wood
-layers, wood stack order, per-wood SVG export, the assembled 3D preview,
+shape composition, linked and independent resizing, drag-and-drop across material
+layers, stack order, per-layer SVG export, the assembled 3D preview,
 bitmap tracing, GLB pose scrubbing and rotation, project recovery, bridges,
 resting orientation, and mobile layout.
 Screenshots are saved under `test-results/ornament-*.png`.

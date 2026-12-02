@@ -223,7 +223,7 @@ export function woodLayer(name: string, layers: Layer[] = []): WoodLayer {
 }
 
 export function initial(layers: Layer[] = [{ ...shapeLayer('circle'), size: 120, design: 'outlined', pattern: 'rays', count: 18 }]): Project {
-    return { version: 3, woods: [woodLayer('Wood 1', layers)], bridgeWidth: 2, hanger: true, hangerMode: 'auto', hole: 2, rim: 2,
+    return { version: 3, woods: [woodLayer('Material 1', layers)], bridgeWidth: 2, hanger: true, hangerMode: 'auto', hole: 2, rim: 2,
         cutColor: '#ff0000', scoreColor: '#0000ff' };
 }
 
@@ -255,9 +255,9 @@ export function parseProject(text: string): Project {
     if (saved.version === 2) {
         if (!Array.isArray(saved.layers) || !Array.isArray(saved.bridges)) throw Error('Invalid saved layers.');
         const { layers, bridges, wood, thickness, ...settings } = saved;
-        p = { ...settings, version: 3, woods: [{ ...woodLayer('Wood 1', layers), bridges, color: wood, thickness }] };
+        p = { ...settings, version: 3, woods: [{ ...woodLayer('Material 1', layers), bridges, color: wood, thickness }] };
     } else p = saved;
-    if (!Array.isArray(p.woods) || !p.woods.length || p.woods.length > WOOD_LIMIT) throw Error('Invalid wood stack.');
+    if (!Array.isArray(p.woods) || !p.woods.length || p.woods.length > WOOD_LIMIT) throw Error('Invalid material stack.');
     if (typeof p.hanger !== 'boolean' || !['auto', 'manual'].includes(p.hangerMode))
         throw Error('Invalid hanging loop settings.');
     if (p.hangerPosition !== undefined) finite(p.hangerPosition, 0, 1);
@@ -272,7 +272,7 @@ export function parseProject(text: string): Project {
     }
     for (const wood of p.woods) {
         if (!wood || typeof wood.id !== 'string' || typeof wood.name !== 'string' || wood.name.length > 80 ||
-            typeof wood.visible !== 'boolean' || !Array.isArray(wood.layers) || !Array.isArray(wood.bridges)) throw Error('Invalid wood layer.');
+            typeof wood.visible !== 'boolean' || !Array.isArray(wood.layers) || !Array.isArray(wood.bridges)) throw Error('Invalid material layer.');
         finite(wood.thickness, .5, 12);
     }
     const layers = p.woods.flatMap(wood => wood.layers), bridges = p.woods.flatMap(wood => wood.bridges);

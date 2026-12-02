@@ -19,7 +19,8 @@ const labels = {
   },
 };
 
-export function mountHeader(header) {
+/** @param {{ title: string, icon: string }} [tool] */
+export function mountHeader(header, tool) {
   const preferences = window.fileAndFormPreferences;
   header.classList.add('masthead');
   header.innerHTML = `
@@ -66,6 +67,22 @@ export function mountHeader(header) {
         <select class="language-select"></select>
       </label>
     </dialog>`;
+
+  let toolControls = null;
+  if (tool) {
+    const heading = document.createElement('h1');
+    heading.className = 'wordmark';
+    const mark = new Image(36, 36);
+    mark.className = 'brand-mark';
+    mark.src = tool.icon;
+    mark.alt = '';
+    heading.append(mark, tool.title);
+    header.querySelector('.wordmark').replaceWith(heading);
+
+    toolControls = document.createElement('div');
+    toolControls.className = 'tool-controls';
+    header.querySelector('.site-controls').before(toolControls);
+  }
 
   const fullscreen = header.querySelector('.fullscreen-button');
   const enterIcon = fullscreen.querySelector('.enter-fullscreen-icon');
@@ -130,4 +147,5 @@ export function mountHeader(header) {
   document.addEventListener('fullscreenchange', render);
   document.addEventListener('fileandform:preferences', render);
   render();
+  return toolControls;
 }

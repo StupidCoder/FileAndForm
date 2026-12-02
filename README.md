@@ -32,7 +32,7 @@ The same deployment is available at [fileandform.pages.dev](https://fileandform.
 | Tool | What it makes |
 | --- | --- |
 | **ChromaCarve** | Colored reliefs for 3D UV printing or CNC carving. The name reflects the two parts of the result, its color and its sculpted surface. |
-| **CutCharm** | Laser-cut ornaments with openwork, scoring, and optional stacked wood layers. This brings the existing Ornament Studio into the suite. |
+| **CutCharm** | Laser-cut ornaments with openwork, scoring, and optional stacked material layers. This brings the existing Ornament Studio into the suite. |
 | **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. This would give ChromaCarve’s existing slicing module its own entry point. |
 | **InlayFit** | Artwork made from fitted pieces of wood, veneer, or acrylic. The tool would generate laser-cut inserts and matching openings, or inserts and CNC pockets for a flush surface. |
 

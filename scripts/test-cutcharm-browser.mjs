@@ -123,7 +123,7 @@ try {
   await expect.poll(() => card.locator('xpath=ancestor::article').locator('img').evaluate(image => image.naturalWidth)).toBe(1260);
   await card.click();
   await expect(page).toHaveURL(new URL(route, origin).href);
-  await expect(page.getByRole('heading', { name: 'CutCharm', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'File & Form - CutCharm', exact: true })).toBeVisible();
   await expect.poll(() => page.locator('.brand-mark').evaluate(image => image.naturalWidth)).toBe(144);
   await expect(exportSvg).toBeEnabled();
 
@@ -991,10 +991,10 @@ try {
   await field('Stock thickness (mm)').fill('4');
   await add('Circle', 'Backing disc', 110);
   await add('Star', 'Front star', 68);
-  await button('Add wood').click();
+  await button('Add material').click();
   await field('Name').fill('Walnut');
   await field('Stock thickness (mm)').fill('6');
-  await field('Wood tone').fill('#7d4931');
+  await field('Material color').fill('#7d4931');
   const woodNames = page.locator('.wood-name strong');
   const woodRow = name => page.locator('[data-wood-row]').filter({ hasText: name });
   const gripFor = name => button(`Reorder ${name}`).boundingBox();
@@ -1031,11 +1031,11 @@ try {
   await ready();
 
   await button('Cut layout').click();
-  await select('Cut wood').selectOption({ label: 'Walnut' });
+  await select('Cut material').selectOption({ label: 'Walnut' });
   await expect(material).toHaveCount(1);
   const walnutSvg = await downloadText(page, exportSvg, 'ornament-2-walnut.svg');
   assert(walnutSvg.includes(`d="${await material.getAttribute('d')}"`));
-  await select('Cut wood').selectOption({ label: 'Maple' });
+  await select('Cut material').selectOption({ label: 'Maple' });
   const mapleSvg = await downloadText(page, exportSvg, 'ornament-1-maple.svg');
   assert(mapleSvg.includes('width="110mm"') && mapleSvg.includes(`d="${await material.getAttribute('d')}"`));
   assert.notEqual(walnutSvg, mapleSvg);
@@ -1046,7 +1046,7 @@ try {
   console.log('Checking mobile layout and touch controls');
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'en-US' });
   await mobile.goto(new URL(route, origin).href);
-  await expect(mobile.getByRole('heading', { name: 'CutCharm' })).toBeVisible();
+  await expect(mobile.getByRole('heading', { name: 'File & Form - CutCharm', exact: true })).toBeVisible();
   await expect(mobile.getByRole('button', { name: 'Export SVG' })).toBeEnabled();
   await mobile.screenshot({ path: 'test-results/ornament-mobile.png' });
   for (const width of [320, 390, 768, 820]) {
@@ -1087,11 +1087,17 @@ try {
   assert(await mobileGLB.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
   await mobile.screenshot({ path: 'test-results/ornament-glb-mobile.png' });
   await mobileGLB.getByRole('button', { name: 'Cancel' }).tap();
-  await mobile.getByRole('button', { name: 'Add wood' }).tap();
+  await mobile.getByRole('button', { name: 'Add material' }).tap();
   await mobile.getByRole('button', { name: 'Cut layout' }).tap();
-  await expect(mobile.getByRole('combobox', { name: 'Cut wood' })).toBeVisible();
+  await expect(mobile.getByRole('combobox', { name: 'Cut material' })).toBeVisible();
   assert(await mobile.locator('.viewbar').evaluate(element => element.scrollWidth <= element.clientWidth));
-  await mobile.getByRole('link', { name: 'File & Form', exact: true }).tap();
+  await mobile.getByRole('button', { name: 'Exit CutCharm' }).tap();
+  const mobileExit = mobile.getByRole('dialog', { name: 'Leave CutCharm?' });
+  await expect(mobileExit).toBeVisible();
+  await mobileExit.getByRole('button', { name: 'Stay in CutCharm' }).tap();
+  await expect(mobileExit).toBeHidden();
+  await mobile.getByRole('button', { name: 'Exit CutCharm' }).tap();
+  await mobileExit.getByRole('button', { name: 'Leave CutCharm', exact: true }).tap();
   await expect(mobile.locator(`a[href="${route}"]`)).toBeVisible();
 
   console.log('Checking shared preferences, German editor labels, dark previews, and fullscreen');
@@ -1104,6 +1110,11 @@ try {
   await expect(mobile.locator('html')).toHaveAttribute('lang', 'de');
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(mobile.getByRole('button', { name: 'SVG exportieren' })).toBeVisible();
+  await expect(mobile.getByRole('button', { name: 'Material hinzufügen' })).toBeVisible();
+  await mobile.getByRole('button', { name: 'CutCharm verlassen' }).tap();
+  const germanExit = mobile.getByRole('dialog', { name: 'CutCharm verlassen?' });
+  await expect(germanExit).toBeVisible();
+  await germanExit.getByRole('button', { name: 'In CutCharm bleiben' }).tap();
   await expect(mobile.getByRole('button', { name: 'Kreis hinzufügen' })).toBeVisible();
   await mobile.getByRole('button', { name: '3D-Vorschau' }).tap();
   await expect(mobile.locator('.three-preview canvas')).toBeVisible();
@@ -1118,11 +1129,58 @@ try {
   await mobile.getByRole('button', { name: 'Close', exact: true }).tap();
   await expect(mobile.getByRole('button', { name: 'Export SVG' })).toBeVisible();
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'light');
+  await mobile.setViewportSize({ width: 320, height: 710 });
+  assert(await mobile.getByRole('banner').evaluate(bar => bar.scrollWidth <= bar.clientWidth));
+  const footer = await mobile.locator('.stage-footer').boundingBox();
+  const layers = await mobile.locator('.workspace .left').boundingBox();
+  assert(footer.y + footer.height <= layers.y, 'The stage footer must fit above the Layers panel on narrow screens');
 
   await button('Fullscreen').click();
   await expect(button('Exit fullscreen')).toBeVisible();
   await button('Exit fullscreen').click();
   await expect(button('Fullscreen')).toBeVisible();
+
+  console.log('Checking the project toolbar and exit confirmation');
+  const exitPage = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
+  await exitPage.goto(new URL(route, origin).href);
+  const header = exitPage.getByRole('banner');
+  await expect(header).toHaveCount(1);
+  const toolbar = header.getByRole('group', { name: 'Project controls' });
+  for (const label of ['New', 'Open', 'Save project', 'Export SVG', 'Undo', 'Redo', 'Exit CutCharm']) {
+    await expect(toolbar.getByRole('button', { name: label, exact: true })).toHaveAttribute('title', label);
+  }
+  await expect(header.getByRole('button', { name: 'Settings' })).toBeVisible();
+  await expect(exitPage.getByRole('list', { name: 'Material layers' })).toContainText('Material 1');
+  const exit = toolbar.getByRole('button', { name: 'Exit CutCharm' });
+  const confirmExit = exitPage.getByRole('dialog', { name: 'Leave CutCharm?' });
+  await exit.click();
+  await expect(exitPage).toHaveURL(new URL('/', origin).href);
+  await exitPage.locator(`a[href="${route}"]`).click();
+
+  const name = exitPage.locator('.right').getByLabel('Name', { exact: true });
+  await name.fill('Felt ornament');
+  await downloadText(exitPage, toolbar.getByRole('button', { name: 'Export SVG' }), 'ornament.svg');
+  await exit.click();
+  await expect(confirmExit.getByRole('button', { name: 'Stay in CutCharm' })).toBeFocused();
+  await exitPage.keyboard.press('Escape');
+  await expect(confirmExit).toBeHidden();
+  await expect(exitPage).toHaveURL(new URL(route, origin).href);
+  await toolbar.getByRole('button', { name: 'Undo' }).click();
+  await exit.click();
+  await expect(exitPage).toHaveURL(new URL('/', origin).href);
+
+  await exitPage.locator(`a[href="${route}"]`).click();
+  await name.fill('Foam ornament');
+  await exitPage.reload();
+  await exit.click();
+  await expect(confirmExit).toBeVisible();
+  await exitPage.screenshot({ path: 'test-results/cutcharm-exit-dialog.png' });
+  await confirmExit.getByRole('button', { name: 'Stay in CutCharm' }).click();
+  await expect(name).toHaveValue('Foam ornament');
+  await downloadText(exitPage, toolbar.getByRole('button', { name: 'Save project' }), 'ornament.ornament.json');
+  await exit.click();
+  await expect(exitPage).toHaveURL(new URL('/', origin).href);
+  await exitPage.close();
 
   assert.deepEqual(errors, []);
   console.log('PASS: shape editor, leaf and Christmas tree styles, uniform and independent scaling, scoring, bitmap, SVG and GLB import, project files, bridge editing, 2D navigation, 3D and mobile.');

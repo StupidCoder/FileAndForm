@@ -127,8 +127,8 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
         onPointerCancel={() => end(false)} onLostPointerCapture={() => end(false)}>⠿</button>;
     const dropMark = (match: boolean) => match && drop ? drop.after ? ' drop-after' : ' drop-before' : '';
     return <section className="layer-panel">
-        <div className="panel-heading"><h2>{t("Layers")}</h2><button onClick={onAddWood} disabled={woods.length >= WOOD_LIMIT}>{t("Add wood")}</button></div>
-        <ul className="layers wood-stack" ref={list} aria-label={t("Wood layers")}>
+        <div className="panel-heading"><h2>{t("Layers")}</h2><button onClick={onAddWood} disabled={woods.length >= WOOD_LIMIT}>{t("Add material")}</button></div>
+        <ul className="layers wood-stack" ref={list} aria-label={t("Material layers")}>
             {[...woods].reverse().map(wood => <li key={wood.id} data-wood-id={wood.id}>
                 <div data-wood-row="" className={`layer wood-row${activeWood.id === wood.id ? ' current-wood' : ''}${!selected && activeWood.id === wood.id ? ' selected' : ''}${drop?.woodId === wood.id && !drop.layerId ? drop.wood ? dropMark(true) : ' drop-inside' : ''}`}>
                     {grip(wood.id, wood.name, true)}
@@ -156,17 +156,17 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
             <button onClick={() => onStep(1)} disabled={index < 0 || index === items.length - 1} aria-label={t("Raise layer")} title={t("Raise layer")}>↑</button>
             <button onClick={() => onStep(-1)} disabled={index <= 0} aria-label={t("Lower layer")} title={t("Lower layer")}>↓</button>
             <button onClick={onDuplicate} disabled={!selected}>{t("Duplicate")}</button>
-            <button onClick={onDelete} disabled={!selected && woods.length < 2}>{selected ? t("Delete") : t("Delete wood")}</button>
+            <button onClick={onDelete} disabled={!selected && woods.length < 2}>{selected ? t("Delete") : t("Delete material layer")}</button>
         </div>
     </section>;
 }
 
 export function WoodProperties({ wood, onChange }: { wood: WoodLayer; onChange: (changes: Partial<WoodLayer>) => void }) {
     return <section className="properties">
-        <h2>{t("Wood layer")}</h2>
+        <h2>{t("Material layer")}</h2>
         <label className="field"><span>{t("Name")}</span><input value={wood.name} maxLength={80} onChange={e => onChange({ name: e.currentTarget.value })}/></label>
         <Num label={t("Stock thickness (mm)")} value={wood.thickness} min={.5} max={12} step={.5} onChange={thickness => onChange({ thickness })}/>
-        <label className="field"><span>{t("Wood tone")}</span><input type="color" value={wood.color} onChange={e => onChange({ color: e.currentTarget.value })}/></label>
+        <label className="field"><span>{t("Material color")}</span><input type="color" value={wood.color} onChange={e => onChange({ color: e.currentTarget.value })}/></label>
     </section>;
 }
 
@@ -226,7 +226,7 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
     return <section className="properties">
         <h2>{t("Properties")}</h2>
         <label className="field"><span>{t("Name")}</span><input value={layer.name} maxLength={80} onChange={e => onChange({ ...layer, name: e.currentTarget.value })}/></label>
-        {woods.length > 1 && <label className="field"><span>{t("Wood layer")}</span><select value={woodId} onChange={e => onMove(e.currentTarget.value)}>
+        {woods.length > 1 && <label className="field"><span>{t("Material layer")}</span><select value={woodId} onChange={e => onMove(e.currentTarget.value)}>
             {[...woods].reverse().map(wood => <option key={wood.id} value={wood.id}>{wood.name}</option>)}
         </select></label>}
         {layer.type === 'shape' && <>

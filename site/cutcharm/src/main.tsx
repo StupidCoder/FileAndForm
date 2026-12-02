@@ -1,6 +1,7 @@
 import { t } from './i18n';
 import { useLanguage } from '../../shared/locale';
 import { useState, useEffect, useRef, useCallback, useMemo, type PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
     initial, shapeLayer, scoreLayer, woodLayer, layerFillPattern, parseProject, uid, hasResizableAxes, shapeAspect,
@@ -14,11 +15,13 @@ import { perimeter } from './perimeter';
 import { useGeometry, bridgeSuggestions } from './useGeometry';
 import { LayerStack, ShapeTools, LayerProperties, WoodProperties, Num, type LayerDrop } from './EditorControls';
 import { TraceImport, type TraceSource } from './TraceImport';
+import { ProjectToolbar } from './ProjectToolbar';
 import { mountHeader } from '../../shared/header.js';
 import './style.css';
 
 const brandMark = new URL('./ornament-mark.webp', import.meta.url).href;
 const recoveryKey = 'playground-ornament-v2';
+const recoveryDirtyKey = 'cutcharm.recoveryDirty';
 const defaultFrame = { x: -75, y: -75, w: 150, h: 150 };
 const defaultCamera = { zoom: 1, offset: { X: 0, Y: 0 } };
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
@@ -34,12 +37,16 @@ type Drag = { project: Project; pointer: number; moved: boolean } & (
     { kind: 'layer'; start: Point; layer: Layer; mode: 'move' | 'rotate' | 'scale'; alignment?: { offset: Point; target: Point } }
 );
 
-function load() {
+function load(): { project: Project; checkpoint: string | null } {
     try {
         const value = localStorage.getItem(recoveryKey);
-        if (value) return parseProject(value);
+        if (value) {
+            const project = parseProject(value);
+            return { project, checkpoint: localStorage.getItem(recoveryDirtyKey) === 'true' ? null : JSON.stringify(project) };
+        }
     } catch { /* A corrupt local copy should not block the editor. */ }
-    return initial();
+    const project = initial();
+    return { project, checkpoint: JSON.stringify(project) };
 }
 
 function download(text: string, filename: string, type: string) {
@@ -65,9 +72,12 @@ function changeLayer(project: Project, layer: Layer): Project {
     return wood ? changeWood(project, wood.id, { layers: wood.layers.map(item => item.id === layer.id ? layer : item) }) : project;
 }
 
-function App() {
+function App({ toolbar }: { toolbar: HTMLElement }) {
     useLanguage();
-    const [p, setP] = useState(load);
+    const [recovery] = useState(load);
+    const [p, setP] = useState(recovery.project);
+    const checkpoint = useRef(recovery.checkpoint);
+    const exitDialog = useRef<HTMLDialogElement>(null);
     const [woodId, setWoodId] = useState(() => p.woods.at(-1)!.id);
     const [selected, setSelected] = useState<string | null>(() => p.woods.at(-1)!.layers.at(-1)?.id ?? null);
     const [selectedBridge, setSelectedBridge] = useState<string | null>(null);
@@ -197,18 +207,23 @@ function App() {
         }
     }
 
+    const saveRecovery = useCallback(() => {
+        try {
+            const text = JSON.stringify(current.current);
+            localStorage.setItem(recoveryKey, text);
+            if (text === checkpoint.current) localStorage.removeItem(recoveryDirtyKey);
+            else localStorage.setItem(recoveryDirtyKey, 'true');
+        } catch { setMessage('Local recovery could not save. Use Save project to keep your work.'); }
+    }, []);
+
     useEffect(() => {
-        const save = () => {
-            try { localStorage.setItem(recoveryKey, JSON.stringify(current.current)); }
-            catch { setMessage('Local recovery could not save. Use Save project to keep your work.'); }
-        };
-        const timer = setTimeout(save, 300);
-        window.addEventListener('pagehide', save);
+        const timer = setTimeout(saveRecovery, 300);
+        window.addEventListener('pagehide', saveRecovery);
         return () => {
             clearTimeout(timer);
-            window.removeEventListener('pagehide', save);
+            window.removeEventListener('pagehide', saveRecovery);
         };
-    }, [p]);
+    }, [p, saveRecovery]);
 
     useEffect(() => {
         if (pending || drag.current || editingBridge || !r?.detachedBridgeIds.length) return;
@@ -261,7 +276,7 @@ function App() {
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             const isField = event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]');
-            if (event.defaultPrevented || isField || traceSource) return;
+            if (event.defaultPrevented || isField || traceSource || exitDialog.current?.open) return;
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
                 event.preventDefault();
                 applyHistory(!event.shiftKey);
@@ -307,6 +322,7 @@ function App() {
     }, []);
 
     function newProject(next: Project) {
+        checkpoint.current = JSON.stringify(next);
         fitPending.current = true;
         update(next);
         const wood = next.woods.at(-1)!;
@@ -336,8 +352,8 @@ function App() {
     function addWood() {
         if (p.woods.length >= WOOD_LIMIT) return;
         let number = p.woods.length + 1;
-        while (p.woods.some(wood => wood.name === t("Wood {count}", { count: number }))) number++;
-        const wood = { ...woodLayer(t("Wood {count}", { count: number })), color: p.woods.length % 2 ? '#925e3d' : '#e4c28c' };
+        while (p.woods.some(wood => wood.name === t("Material {count}", { count: number }))) number++;
+        const wood = { ...woodLayer(t("Material {count}", { count: number })), color: p.woods.length % 2 ? '#925e3d' : '#e4c28c' };
         patch({ woods: [...p.woods, wood] });
         selectLayer(null);
         setWoodId(wood.id);
@@ -632,7 +648,7 @@ function App() {
 
     function exportWood() {
         if (pending || !r || !activeCut) return;
-        const name = activeWood.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'wood';
+        const name = activeWood.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'material';
         const filename = p.woods.length === 1 ? 'ornament.svg' : `ornament-${p.woods.indexOf(activeWood) + 1}-${name}.svg`;
         act(() => download(svgExport(p, r, activeWood.id), filename, 'image/svg+xml'));
     }
@@ -641,19 +657,35 @@ function App() {
         patch({ wasteRelief: { ...wasteRelief, ...changes } });
     }
 
+    function saveProject() {
+        download(JSON.stringify(p, null, 2), 'ornament.ornament.json', 'application/json');
+        checkpoint.current = JSON.stringify(p);
+        saveRecovery();
+    }
+
+    function leave() {
+        exitDialog.current?.close();
+        window.location.assign('/');
+    }
+
+    function requestExit() {
+        if (JSON.stringify(p) === checkpoint.current) leave();
+        else exitDialog.current?.showModal();
+    }
+
     return <div className="studio">
-        <header className="studio-header">
-            <div className="brand"><img className="brand-mark" src={brandMark} alt={t("")} width={36} height={36}/><h1>CutCharm</h1></div>
-            <div className="actions">
-                <button onClick={() => newProject(initial([]))}>{t("New")}</button>
-                <button onClick={() => projectFile.current?.click()}>{t("Open")}</button>
-                <button onClick={() => applyHistory(true)} disabled={!undo.current.length}>{t("Undo")}</button>
-                <button onClick={() => applyHistory(false)} disabled={!redo.current.length}>{t("Redo")}</button>
-                <button onClick={() => download(JSON.stringify(p, null, 2), 'ornament.ornament.json', 'application/json')}>{t("Save project")}</button>
-                <button className="primary" title={p.woods.length > 1 ? t("Export {name}", { name: activeWood.name }) : undefined}
-                    disabled={pending || !connected || !activeCut} onClick={exportWood}>{t("Export SVG")}</button>
-            </div>
-        </header>
+        {createPortal(<ProjectToolbar onNew={() => newProject(initial([]))} onOpen={() => projectFile.current?.click()}
+            onSave={saveProject} onExport={exportWood} onUndo={() => applyHistory(true)} onRedo={() => applyHistory(false)}
+            onExit={requestExit} canUndo={!!undo.current.length} canRedo={!!redo.current.length}
+            canExport={!pending && !!connected && !!activeCut} materialName={p.woods.length > 1 ? activeWood.name : undefined}/>, toolbar)}
+        <dialog ref={exitDialog} className="suite-dialog exit-dialog" aria-labelledby="exit-title" aria-describedby="exit-description">
+            <h2 id="exit-title">{t("Leave CutCharm?")}</h2>
+            <p id="exit-description">{t("You have unsaved changes in this project.")}</p>
+            <form method="dialog" className="exit-actions">
+                <button type="submit" className="primary" autoFocus>{t("Stay in CutCharm")}</button>
+                <button type="button" onClick={leave}>{t("Leave CutCharm")}</button>
+            </form>
+        </dialog>
         <input hidden type="file" accept=".svg,image/svg+xml" ref={file} onChange={e => void importFile(e.currentTarget)}/>
         <input hidden type="file" accept=".json" ref={projectFile} onChange={e => void openProject(e.currentTarget)}/>
         <input hidden type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" ref={bitmapInput} onChange={e => {
@@ -695,7 +727,7 @@ function App() {
                 </details>
                 <details className="project-controls">
                     <summary>{t("Connections")} <span className={`connection-status ${connected ? 'good' : ''}`}>{connected ? t("Connected") : pieceCount ? t("{count} pieces", { count: pieceCount }) : ''}</span></summary>
-                    {p.woods.length > 1 && <p className="hint">{t("Bridges for {wood}", { wood: activeWood.name || t("selected wood") })}</p>}
+                    {p.woods.length > 1 && <p className="hint">{t("Bridges for {material}", { material: activeWood.name || t("selected material") })}</p>}
                     <Num label={t("Bridge width (mm)")} value={p.bridgeWidth} min={.5} max={10} step={.1} onChange={bridgeWidth => patch({ bridgeWidth })}/>
                     <div className="pair">
                         <button disabled={pending || searchingBridges || (activeCut?.parts.length ?? 0) < 2 || bridgeCount >= 100} onClick={() => void findBridges()}>{t("Suggest bridges")}</button>
@@ -733,7 +765,7 @@ function App() {
                         <button aria-pressed={view === 'cut'} onClick={() => selectView('cut')}>{t("Cut layout")}</button>
                         <button aria-pressed={view === '3d'} onClick={() => selectView('3d')}>{t("3D preview")}</button>
                     </div>
-                    {view === 'cut' && p.woods.length > 1 && <label className="cut-wood"><span>{t("Cut wood")}</span><select value={activeWood.id} onChange={e => selectLayer(e.currentTarget.value)}>
+                    {view === 'cut' && p.woods.length > 1 && <label className="cut-wood"><span>{t("Cut material")}</span><select value={activeWood.id} onChange={e => selectLayer(e.currentTarget.value)}>
                         {[...p.woods].reverse().map(wood => <option key={wood.id} value={wood.id}>{wood.name}</option>)}
                     </select></label>}
                     {view === '3d' ? <label className="check"><input type="checkbox" checked={sway} onChange={e => setSway(e.currentTarget.checked)}/>{t("Sway")}</label> :
@@ -809,7 +841,7 @@ function App() {
                         {bridgeStart && <circle cx={bridgeStart.X} cy={bridgeStart.Y} r="1.5" fill="#237d75"/>}
                     </svg>}
                     {!layerCount && <div className="empty-canvas">{t("Add a shape to start")}</div>}
-                    {!!layerCount && view === 'cut' && !pending && !activeCut && <div className="empty-canvas">{t("No cut paths in {wood}", { wood: activeWood.name || t("this wood layer") })}</div>}
+                    {!!layerCount && view === 'cut' && !pending && !activeCut && <div className="empty-canvas">{t("No cut paths in {material}", { material: activeWood.name || t("this material layer") })}</div>}
                 </div>
                 <div className="stage-footer">
                     <span>{displayBounds ? `${displayBounds.w.toFixed(1)} × ${displayBounds.h.toFixed(1)} mm` : t("Millimetres")}</span>
@@ -864,5 +896,5 @@ function BridgeControls({ bridge, index, onChange, onDelete, onEdit }: {
     </section>;
 }
 
-mountHeader(document.getElementById('site-header')!);
-createRoot(document.getElementById('root')!).render(<App/>);
+const toolbar = mountHeader(document.getElementById('site-header')!, { title: 'File & Form - CutCharm', icon: brandMark })!;
+createRoot(document.getElementById('root')!).render(<App toolbar={toolbar}/>);
