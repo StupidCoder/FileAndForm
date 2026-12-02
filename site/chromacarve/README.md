@@ -29,7 +29,7 @@ corresponding GLBs in the shared sample library.
 
 This editor is the relief workspace from
 [ChromaCarve](https://github.com/StupidCoder/ChromaCarve/tree/bb52c49).
-Its slicing workspace is planned for SliceStack.
+Its slicing workspace is available as [SliceStack](../slicestack/README.md).
 
 ## Local verification
 

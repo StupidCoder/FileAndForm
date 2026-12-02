@@ -1,6 +1,6 @@
 import { Mesh } from 'three';
-import { disposeModel, readModel } from '../../../shared/model-preview';
-import { PosedModel } from './posedModel';
+import { disposeModel, readModel } from './model-preview';
+import { PosedModel } from './posed-model';
 
 export async function parseModelFile(file: File, materialFiles: File[] = [], signal = new AbortController().signal) {
   const model = await readModel(file, materialFiles, signal);

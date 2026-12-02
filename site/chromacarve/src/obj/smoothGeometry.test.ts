@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { MAX_SMOOTH_TRIANGLES, smoothGeometry, smoothingSegments, smoothModel } from './smoothGeometry';
+import { MAX_SMOOTH_TRIANGLES, smoothGeometry, smoothingSegments, smoothModel } from '../../../shared/model-smoothing';
 
 function patch() {
   const g = new THREE.BufferGeometry();

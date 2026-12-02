@@ -1,12 +1,13 @@
 # Third-party notices
 
-- `clipper.js`: Clipper 6.4.2.2, from locally installed `clipper-lib` 6.4.2.
+- [`clipper.js`](../../../shared/vendor/clipper.js): Clipper 6.4.2.2, from locally installed `clipper-lib` 6.4.2.
   Copyright Angus Johnson 2010–2017; JavaScript translation by Timo. Boost
   Software License 1.0. Embedded JSBN code copyright Tom Wu, 2005.
   Original attribution comments are retained. The only adaptation replaces the
   UMD wrapper with an ES module export and selects its platform-neutral branch.
 - `clipper.d.ts`: DefinitelyTyped's `@types/clipper-lib` 6.4.0, MIT licensed;
-  see CLIPPER-TYPES-LICENSE.txt. A default export declaration was added.
+  see [CLIPPER-TYPES-LICENSE.txt](../../../shared/vendor/CLIPPER-TYPES-LICENSE.txt).
+  A default export declaration was added.
 - Helvetiker font data is imported from Three.js's bundled examples, copyright
   Magenta Ltd. 2004. See FONT-LICENSE.txt. The data includes the license notice.
 - The single-line drafting alphabet in `single-line-text.ts` is original project code.

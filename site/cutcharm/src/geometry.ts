@@ -1,4 +1,4 @@
-import C, { type PolyNode } from './vendor/clipper.js';
+import C, { type PolyNode } from '../../shared/vendor/clipper.js';
 import {
     DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE, DEFAULT_FILIGREE_AXES,
     DEFAULT_FOLIAGE_DENSITY, DEFAULT_FOLIAGE_FLOWERS,

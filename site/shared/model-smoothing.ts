@@ -1,8 +1,8 @@
 import type { BufferGeometry } from 'three';
-import { smoothGeometry, smoothingSegments as segmentLimit } from '../../../shared/smooth-geometry';
-import type { ModelAsset } from '../assets/assetStore';
+import { smoothGeometry, smoothingSegments as segmentLimit } from './smooth-geometry';
+import type { ModelAsset } from './posed-model';
 
-export { smoothGeometry, MAX_SMOOTH_TRIANGLES } from '../../../shared/smooth-geometry';
+export { smoothGeometry, MAX_SMOOTH_TRIANGLES } from './smooth-geometry';
 
 export function smoothingSegments(geometry: BufferGeometry, requested = 4) {
   return segmentLimit((geometry.index?.count ?? geometry.getAttribute('position').count) / 3, requested);

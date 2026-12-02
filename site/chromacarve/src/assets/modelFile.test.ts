@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { parseModelFile } from './modelFile';
+import { parseModelFile } from '../../../shared/model-file';
 import { getModelInput, loadModelFile } from './assetStore';
-import { animatedModelFile } from '../test/animatedModel';
+import { animatedModelFile } from '../../../shared/__tests__/fixtures/animated-model';
 
 describe('shared model imports', () => {
   it('keeps GLB pose sampling and disposal independent between imports', async () => {

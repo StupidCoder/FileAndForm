@@ -18,12 +18,7 @@ export const landingMessages = {
 
     slicestackArt: 'Ein Hase mit gestufter Kontur aus Sperrholzschichten, daneben drei einzelne Querschnitte.',
     slicestackSummary: 'Schneide flache Profile und setze sie zu einem 3D-Modell zusammen.',
-    slicestackAbout: 'Über SliceStack',
-    slicestackIntro: 'Zerlege ein 3D-Modell in flache Teile, die du aus Plattenmaterial schneiden und der Reihe nach zusammensetzen kannst.',
-    slicestackPose: 'Wähle die Ausrichtung und Pose des Modells.',
-    slicestackThickness: 'Passe die Schichtdicke an dein Material an.',
-    slicestackOutput: 'Schneide die Profile aus und staple sie, um die Form nachzubauen.',
-    slicestackStatus: 'SliceStack bringt das Schichtwerkzeug aus ChromaCarve zu File & Form.',
+    slicestackOpen: 'SliceStack öffnen',
 
     inlayfitArt: 'Eine dunkle Katze und eine Mondsichel aus Walnussholz, bündig in helles Ahornholz eingesetzt.',
     inlayfitSummary: 'Passgenaue Einlagen aus Holz, Furnier oder Acryl.',

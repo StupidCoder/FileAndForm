@@ -7,7 +7,7 @@ import { t } from '../../i18n';
 import { BitmapImport } from '../BitmapImport';
 import { ModelImport, type ModelInput } from '../ModelImport';
 import { resolveModel } from '../../obj/modelSource';
-import { smoothingSegments } from '../../obj/smoothGeometry';
+import { smoothingSegments } from '../../../../shared/model-smoothing';
 import { useProjectStore, type ModelSettings, type ModelSource } from '../../state/store';
 import { ObjRotationViewport } from '../ObjRotationViewport';
 import { ModelPoseControls } from '../../../../shared/ModelPoseControls';

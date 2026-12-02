@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Matrix4, Quaternion, Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import { ImportDialog } from '../../../shared/ImportDialog';
 import type { ModelView } from '../../../shared/ModelPreview';
 import type { BitmapPixels } from '../../../shared/bitmap-pixels';
+import { cameraQuaternion } from '../../../shared/model-preview';
 import { getSourceModel, loadModelFile } from '../assets/assetStore';
 import { t } from '../i18n';
 import type { ModelSettings } from '../state/store';
@@ -76,9 +77,7 @@ export function ModelImport({ input, model, aspect, onImport, onClose }: {
     try {
       const { view } = result;
       const assetRef = await loadModelFile(input.file, view.materialFiles, controller.signal);
-      const quat = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(view.direction, new Vector3(), new Vector3(0, 1, 0)));
-      quat.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), roll * Math.PI / 180));
-      onImport({ source: 'obj', assetRef, rotationQuat: [quat.x, quat.y, quat.z, quat.w], scale, roll,
+      onImport({ source: 'obj', assetRef, rotationQuat: cameraQuaternion(view.direction, roll), scale, roll,
         animationIndex: view.pose.index, animationTime: view.pose.seconds,
         smoothGeometry: view.smoothing.enabled, smoothingSegments: view.smoothing.segments, smoothingStrength: view.smoothing.strength,
         useModelColors: reattach && model.useModelColors !== undefined ? model.useModelColors : !!getSourceModel(assetRef)?.hasModelColors });

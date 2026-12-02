@@ -8,7 +8,7 @@ export function ImportDialog({ title, fileName, closeLabel, onClose, source, out
   onClose: () => void;
   source: ReactNode;
   output: ReactNode;
-  settings: ReactNode;
+  settings?: ReactNode;
   footer: ReactNode;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
@@ -26,7 +26,7 @@ export function ImportDialog({ title, fileName, closeLabel, onClose, source, out
     </div>
     <div className="bitmap-body">
       <div className="bitmap-previews">{source}{output}</div>
-      <div className="bitmap-options">{settings}</div>
+      {settings && <div className="bitmap-options">{settings}</div>}
     </div>
     <div className="bitmap-footer">{footer}</div>
   </dialog>;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ModelAsset } from '../assets/assetStore';
+import type { ModelAsset } from '../../../shared/posed-model';
 import type { Fill, ModelSettings, Project } from '../state/store';
 import { defaultPatternParams, defaultStoneParams, defaultWoodParams, outputResolution } from '../state/store';
 import { getImageAsset } from '../assets/assetStore';

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { t } from '../i18n';
-import { createStudioEnvironment } from '../three/studioEnvironment';
+import { createStudioEnvironment } from '../../../shared/studio-environment';
 import { geometryKey, resolveModel } from '../obj/modelSource';
 import { useProjectStore, type ModelSettings } from '../state/store';
 

@@ -1,19 +1,12 @@
 import * as THREE from 'three';
 import { fetchSampleModel, type SampleModelId } from '../../../shared/sample-models';
-import type { PosedModel } from './posedModel';
-import { parseModelFile } from './modelFile';
+import type { ModelAsset, PosedModel } from '../../../shared/posed-model';
+import { parseModelFile } from '../../../shared/model-file';
 
 /** JSON references loaded images and models by filename. The binary assets stay in memory. */
 interface ImageAsset {
   image: HTMLImageElement;
   texture: THREE.Texture;
-}
-
-export interface ModelAsset {
-  geometry: THREE.BufferGeometry;
-  radius: number;
-  materials?: THREE.MeshBasicMaterial[];
-  studioMaterials?: (THREE.MeshBasicMaterial | THREE.MeshStandardMaterial)[];
 }
 
 const images = new Map<string, ImageAsset>();

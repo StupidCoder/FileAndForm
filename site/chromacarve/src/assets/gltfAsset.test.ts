@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { PosedModel } from './posedModel';
+import { PosedModel } from '../../../shared/posed-model';
 
 function triangle() {
   const g = new THREE.BufferGeometry();

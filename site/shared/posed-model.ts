@@ -1,8 +1,13 @@
 import * as THREE from 'three';
-import { studioMaterial } from '../three/studioEnvironment';
-import { bakeSurface, surfaceGeometry, surfaceRanges } from '../../../shared/posed-surface';
-import { disposeModel } from '../../../shared/model-preview';
-import type { ModelAsset } from './assetStore';
+import { studioMaterial } from './studio-environment';
+import { bakeSurface, surfaceGeometry, surfaceRanges } from './posed-surface';
+import { disposeModel } from './model-preview';
+export interface ModelAsset {
+  geometry: THREE.BufferGeometry;
+  radius: number;
+  materials?: THREE.MeshBasicMaterial[];
+  studioMaterials?: (THREE.MeshBasicMaterial | THREE.MeshStandardMaterial)[];
+}
 
 /** Retains the animated source; consumers receive a static, centered pose. */
 export class PosedModel {

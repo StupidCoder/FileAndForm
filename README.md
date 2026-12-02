@@ -4,8 +4,9 @@ File & Form is a browser-based workbench for turning artwork and 3D models into
 pieces you can make with a laser cutter, UV printer, or CNC mill.
 
 [CutCharm](https://fileandform.app/cutcharm/), formerly Playground’s Ornament Studio,
-and [ChromaCarve](https://fileandform.app/chromacarve/) are available now. The
-landing page also introduces SliceStack and InlayFit.
+[ChromaCarve](https://fileandform.app/chromacarve/), and
+[SliceStack](https://fileandform.app/slicestack/) are available now.
+The landing page also introduces InlayFit.
 
 ## Develop locally
 
@@ -17,7 +18,8 @@ npm run dev -- --port 4184
 Open [the local preview](http://localhost:4184/). Run `npm test` for the
 geometry and tracing tests and `npm run build` for the production bundle.
 See the [CutCharm README](site/cutcharm/README.md) and
-[ChromaCarve README](site/chromacarve/README.md) for browser verification, and
+[ChromaCarve README](site/chromacarve/README.md) and
+[SliceStack README](site/slicestack/README.md) for browser verification, and
 [artwork prompts](docs/artwork.md) for all four illustrations.
 
 ## Hosting
@@ -33,7 +35,7 @@ The same deployment is available at [fileandform.pages.dev](https://fileandform.
 | --- | --- |
 | **ChromaCarve** | Colored reliefs for 3D UV printing or CNC carving. The name reflects the two parts of the result, its color and its sculpted surface. |
 | **CutCharm** | Laser-cut ornaments with openwork, scoring, and optional stacked material layers. This brings the existing Ornament Studio into the suite. |
-| **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. It will give the standalone ChromaCarve project’s slicing workspace its own entry point. |
+| **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. This is the standalone ChromaCarve project’s former slicing workspace. |
 | **InlayFit** | Artwork made from fitted pieces of wood, veneer, or acrylic. The tool would generate laser-cut inserts and matching openings, or inserts and CNC pockets for a flush surface. |
 
 ## Landing page
@@ -153,10 +155,11 @@ inside the same dialog.
 | **SliceStack** | The posed mesh for slicing. |
 | **InlayFit** | Editable regions for fitted pieces, traced from the rendered pose. |
 
-CutCharm and ChromaCarve use [the shared import dialog](site/shared/ImportDialog.tsx)
+CutCharm, ChromaCarve, and SliceStack use [the shared import dialog](site/shared/ImportDialog.tsx)
 and [3D model preview](site/shared/ModelPreview.tsx). CutCharm traces the
 rendered pose into vectors. ChromaCarve keeps the model, pose, and framing
-for its color and depth renderer.
+for its color and depth renderer. SliceStack makes cross-sections from the
+selected pose at the specified stock thickness.
 
 ### Bitmap import dialog
 

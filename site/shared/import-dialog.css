@@ -11,7 +11,7 @@
 .bitmap-header > div { min-width: 0; }
 .bitmap-header h2 { font-size: 21px; }
 .bitmap-header .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 3px 0 0; }
-.bitmap-body { display: grid; grid-template-columns: minmax(0, 1fr) 232px; }
+.bitmap-body:has(.bitmap-options) { display: grid; grid-template-columns: minmax(0, 1fr) 232px; }
 .bitmap-previews {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
     gap: 12px; background: var(--paper); padding: 16px;
@@ -56,7 +56,7 @@
 @media (max-width: 680px) {
     .bitmap-dialog.suite-dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
     .bitmap-header, .bitmap-footer { padding: 10px; }
-    .bitmap-body { grid-template-columns: minmax(0, 1fr); }
+    .bitmap-body:has(.bitmap-options) { grid-template-columns: minmax(0, 1fr); }
     .bitmap-previews { padding: 9px; gap: 7px; }
     .bitmap-sheet { height: clamp(130px, 29dvh, 225px); padding: 5px; }
     .bitmap-options { border-left: 0; border-top: 1px solid var(--edge, var(--frame)); padding: 5px 11px 10px; }

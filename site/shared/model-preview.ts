@@ -11,6 +11,13 @@ import type { SmoothingRequest, SmoothingResult } from './smoothing-worker';
 type PreviewModel = Pick<GLTF, 'scene' | 'scenes' | 'animations'> & { cachedBounds?: boolean; missingFiles?: string[] };
 export type GeometrySmoothing = { enabled: boolean; segments: number; strength: number };
 
+export function cameraQuaternion(direction: T.Vector3, roll = 0): [number, number, number, number] {
+    const basis = new T.Matrix4().lookAt(direction, new T.Vector3(), new T.Vector3(0, 1, 0));
+    const view = new T.Quaternion().setFromRotationMatrix(basis);
+    view.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), T.MathUtils.degToRad(roll)));
+    return [view.x, view.y, view.z, view.w];
+}
+
 async function readGLB(file: File): Promise<GLTF> {
     if (file.size > 32 * 1024 * 1024) throw Error('Choose a GLB smaller than 32 MB.');
     const buffer = await file.arrayBuffer();

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { createStudioEnvironment } from '../three/studioEnvironment';
-import type { ModelAsset } from '../assets/assetStore';
+import { createStudioEnvironment } from '../../../shared/studio-environment';
+import type { ModelAsset } from '../../../shared/posed-model';
 
 /**
  * Renders a model into a float render target as a normalized height map, viewed

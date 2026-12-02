@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { getSourceModel, legacySampleModel, type ModelAsset } from '../assets/assetStore';
+import { getSourceModel, legacySampleModel } from '../assets/assetStore';
+import type { ModelAsset } from '../../../shared/posed-model';
 import type { ModelSettings } from '../state/store';
-import { smoothModel } from './smoothGeometry';
+import { smoothModel } from '../../../shared/model-smoothing';
 import { sampleModels, type SampleModelId } from '../../../shared/sample-models';
 
 const legacyIds = new Map(sampleModels.map(({ id }) => [id.replaceAll('-', '_'), id]));
