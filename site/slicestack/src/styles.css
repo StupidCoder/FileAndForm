@@ -122,10 +122,16 @@
 }
 .stack-inspector-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; }
 .layer-review h2 { font-size: 1.22rem; }
+.section-view-tools { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+.section-view-tools small { color: var(--muted); line-height: 1.3; }
+.section-view-tools > div { display: flex; gap: 4px; }
+.section-view-tools button { min-width: 32px; min-height: 32px; }
 .layer-review svg {
   display: block; width: 100%; height: clamp(150px, 25dvh, 300px);
   border: 1px solid var(--frame); border-radius: 5px; background: var(--canvas);
+  touch-action: none; cursor: grab; user-select: none;
 }
+.layer-review svg[data-dragging="true"], .layer-review svg[data-dragging="true"] * { cursor: grabbing; }
 .slice-piece { stroke: var(--plywood-edge); stroke-width: 1.3; fill: var(--plywood); cursor: pointer; }
 .slice-piece[data-selected="true"] { stroke: var(--mark-ink); stroke-width: 2; fill: color-mix(in srgb, var(--mark-ink) 24%, var(--plywood)); }
 .slice-original { fill: none; stroke: var(--plywood-edge); stroke-width: 1.2; pointer-events: none; }
@@ -134,8 +140,9 @@
 .slice-invalid { stroke: var(--issue-ink); stroke-width: 2; fill: none; }
 .slice-trimmed { fill: none; stroke: var(--cut-ink); stroke-width: 3; stroke-dasharray: 4 2; stroke-linecap: round; pointer-events: none; }
 .slice-fault { color: var(--cut-ink); }
-.slice-fault rect { fill: none; stroke: currentColor; stroke-width: 1.8; }
-.slice-fault circle { fill: currentColor; stroke: var(--surface); stroke-width: 1; }
+.slice-fault rect { fill: none; stroke: currentColor; stroke-width: 1.8; pointer-events: all; cursor: zoom-in; }
+.slice-fault circle { fill: currentColor; stroke: var(--surface); stroke-width: 1; pointer-events: none; }
+.slices-layout button.jump-to-fault:not(.suite-button) { padding: 2px 6px; }
 .slice-suggestion { fill: var(--mark-ink); fill-opacity: .18; stroke: var(--mark-ink); stroke-width: 2; stroke-dasharray: 4 3; }
 .piece-review { padding-top: 10px; border-top: 1px solid var(--frame); }
 
@@ -168,6 +175,7 @@
   .stack-split:has(.stack-inspector) { grid-template-rows: auto auto; }
   .stack-viewport { min-height: 42dvh; }
   .stack-inspector { overflow: visible; }
+  .section-view-tools button { min-width: 42px; min-height: 42px; }
   .sheet-drawing { min-height: 40dvh; margin: 8px; }
   .slicestack :is(.slices-layout, .bitmap-dialog) :is(select, input[type="number"]) { font-size: 16px; }
 }

@@ -1,5 +1,6 @@
 import { t } from './i18n';
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { useSectionView } from './useSectionView';
 import type { Point2, SliceResult } from './geometry/types';
 import type { ContactMarking } from './geometry/markings';
 import { mm } from './PhysicalSetup';
@@ -10,12 +11,24 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
   result: SliceResult; index: number; piece?: string; onPiece: (id: string) => void; markings: ContactMarking[];
 }) {
   const [showOriginal, setShowOriginal] = useState(false);
+  const view = useSectionView();
+  const helpId = useId();
+  const { zoom, x: cameraX, y: cameraY } = view.camera;
   const layer = result.layers[index];
   const { min, max } = result.bounds;
   const width = max[0] - min[0], height = max[1] - min[1];
   const span = Math.max(width, height) || 1;
   const pad = span * 0.08;
-  const frameSize = span * 0.075;
+  const fitWidth = width + 2 * pad, fitHeight = height + 2 * pad;
+  const frameSize = span * 0.075 / zoom;
+  const fitX = min[0] - pad, fitY = -max[1] - pad;
+  const viewBox = [
+    fitX + cameraX * fitWidth, fitY + cameraY * fitHeight,
+    fitWidth / zoom, fitHeight / zoom,
+  ].join(' ');
+  const focusFault = ([x, y]: Point2) => view.focus(
+    { x: (x - fitX) / fitWidth, y: (-y - fitY) / fitHeight }, Math.max(4, span * 3),
+  );
   const issues = result.issues.filter(issue => issue.layer === index);
   const pieces = layer.valid ? layer.pieces : layer.suggestion?.pieces ?? [];
   const original = layer.invalidSegments ?? (showOriginal ? layer.repair?.originalSegments : undefined);
@@ -25,7 +38,15 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
   return <section className="workbench-panel layer-review" aria-label={t('Cross-section inspector')}>
     <h2>{t('Layer {index} cross-section', { index: index + 1 })}</h2>
     <p className="muted">{t('Layer bounds: {bottom} to {top} mm', { bottom: mm(layer.bottomMm), top: mm(layer.topMm) })}</p>
-    <svg viewBox={`${min[0] - pad} ${-max[1] - pad} ${width + 2 * pad} ${height + 2 * pad}`}
+    <div className="section-view-tools">
+      <small id={helpId}>{t('Scroll or pinch to zoom. Drag to pan.')}</small>
+      <div role="group" aria-label={t('Cross-section zoom')}>
+        <button type="button" aria-label={t('Zoom out')} disabled={!view.canZoomOut} onClick={() => view.move(1 / 1.5)}>−</button>
+        <button type="button" aria-label={t('Fit cross-section')} onClick={view.fit}>{t('Fit')}</button>
+        <button type="button" aria-label={t('Zoom in')} disabled={!view.canZoomIn} onClick={() => view.move(1.5)}>+</button>
+      </div>
+    </div>
+    <svg {...view.svgProps} viewBox={viewBox} aria-describedby={helpId}
       role="img" aria-label={t('Layer {index} cross-section', { index: index + 1 })}>
       <g transform="scale(1,-1)">
         {pieces.map(part => <path key={part.id} className={layer.valid ? 'slice-piece' : 'slice-suggestion'}
@@ -42,11 +63,12 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
           d={trimmed.segments.map(line => path(line)).join(' ')}/>}
         {markings.map(mark => <path key={`${mark.below}:${mark.above}`} className="slice-markings" vectorEffect="non-scaling-stroke"
           d={[...mark.guides, ...mark.label].map(line => path(line)).join(' ')}/>)}
-        {layer.contourFaults?.map(({ point: [x, y], kind }) => <g key={`${x}:${y}:${kind}`} className="slice-fault">
+        {layer.contourFaults?.map(({ point: [x, y], kind }) => <g key={`${x}:${y}:${kind}`} className="slice-fault"
+          onClick={() => focusFault([x, y])}>
           <title>{t(kind === 'junction' ? 'Branching junction' : 'Open end')}</title>
           <rect x={x - frameSize / 2} y={y - frameSize / 2} width={frameSize} height={frameSize}
             rx={frameSize / 9} vectorEffect="non-scaling-stroke"/>
-          <circle cx={x} cy={y} r={frameSize / 11} vectorEffect="non-scaling-stroke"/>
+          <circle cx={x} cy={y} r={frameSize / 11} visibility={zoom < 8 ? 'visible' : 'hidden'} vectorEffect="non-scaling-stroke"/>
         </g>)}
       </g>
     </svg>
@@ -59,7 +81,10 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
     {layer.valid && !layer.pieces.length && <p className="muted">{t('No material at this sampling plane.')}</p>}
     {layer.valid && layer.repair && <label className="toggle"><input type="checkbox" checked={showOriginal}
       onChange={event => setShowOriginal(event.target.checked)}/>{t('Show original contours and repair connections')}</label>}
-    {!!layer.contourFaults?.length && <p className="muted">{t('Red frames mark branching junctions and open ends.')}</p>}
+    {!!layer.contourFaults?.length && <p className="muted">{t('Select a red frame to zoom to a branching junction or open end.')}{' '}
+      <button type="button" className="jump-to-fault" onClick={() => focusFault(layer.contourFaults![0].point)}>
+        {t('Zoom to first fault')}</button>
+    </p>}
     {layer.suggestion && <p className="muted">{t(proposedTrim ?
       'Red dashes show the dead ends to remove. Blue shows the proposed outline.' :
       'Blue shows the proposed outline and repair connections.')}</p>}

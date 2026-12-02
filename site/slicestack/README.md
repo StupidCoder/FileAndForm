@@ -13,8 +13,9 @@ and optionally smooth the posed surface.
    slab or piece to inspect its cross-section, assembly contacts, and optional
    hidden markings. SliceStack tries local contour repair when exact slicing
    fails. Unresolved slots stay open and have amber markers. Select a marker
-   to inspect the failed contours. Red frames pinpoint branching junctions
-   and open ends in the cross-section. When a repair is available, preview
+   to inspect the failed contours. Scroll or pinch to zoom, drag to pan, and
+   use **Fit** to restore the full view. Select a red frame to center and zoom
+   in on a branching junction or open end. When a repair is available, preview
    and apply it to that layer. SliceStack can trim a short dead-end branch
    when the remaining contours can form a valid section. Per-layer repairs
    can be undone from the cross-section.

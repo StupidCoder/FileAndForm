@@ -40,6 +40,10 @@ async function download(page, button) {
   return { name: file.suggestedFilename(), data: await readFile(await file.path()) };
 }
 
+async function readViewBox(svg) {
+  return (await svg.getAttribute('viewBox')).split(' ').map(Number);
+}
+
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
   const errors = [];
@@ -78,7 +82,7 @@ try {
   console.log('Inspecting the stack, cross-sections, assembly and hidden markings');
   await page.getByRole('slider', { name: 'Layers shown' }).press('Home');
   await expect(page.getByRole('img', { name: /Layer 1 cross-section/ })).toBeVisible();
-  await page.getByLabel('Inspect piece').selectOption({ index: 1 });
+  await page.locator('.layer-review .slice-piece').first().click();
   await expect(page.getByRole('heading', { name: 'Piece 1.1', exact: true })).toBeVisible();
   await button('Above 2.1').click();
   await expect(page.getByRole('img', { name: /Layer 2 cross-section/ })).toBeVisible();
@@ -153,6 +157,47 @@ try {
   await page.screenshot({ path: 'test-results/slicestack-roman-junction.png' });
   await expect(page.locator('.slice-trimmed')).toBeVisible();
   await expect(page.getByText('The longest branch is 0.04 mm.', { exact: false })).toBeVisible();
+  const section = page.getByRole('img', { name: 'Layer 11 cross-section', exact: true });
+  const full = await readViewBox(section);
+  const anchor = await section.evaluate(svg => {
+    const fault = svg.querySelector('.slice-fault circle');
+    const point = new DOMPoint(fault.cx.baseVal.value, fault.cy.baseVal.value);
+    const screen = point.matrixTransform(fault.getScreenCTM());
+    return { x: Math.round(screen.x), y: Math.round(screen.y) };
+  });
+  const anchorInView = () => section.evaluate((svg, point) => {
+    const local = new DOMPoint(point.x, point.y).matrixTransform(svg.getScreenCTM().inverse());
+    return [local.x, local.y];
+  }, anchor);
+  const before = await anchorInView();
+  await page.mouse.move(anchor.x, anchor.y);
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -500);
+  await expect.poll(async () => (await readViewBox(section))[2]).toBeLessThan(full[2] / 100);
+  const after = await anchorInView();
+  assert(Math.hypot(after[0] - before[0], after[1] - before[1]) < 0.001, 'wheel zoom stays anchored to the fault');
+  await button('Fit cross-section').click();
+  await junction.first().locator('rect').click();
+  await expect.poll(async () => (await readViewBox(section))[2]).toBeLessThan(full[2] / 50);
+  await expect.poll(() => section.evaluate(svg => {
+    const fault = svg.querySelector('.slice-fault circle');
+    const screen = new DOMPoint(fault.cx.baseVal.value, fault.cy.baseVal.value).matrixTransform(fault.getScreenCTM());
+    const rect = svg.getBoundingClientRect();
+    return Math.hypot(screen.x - (rect.left + rect.width / 2), screen.y - (rect.top + rect.height / 2));
+  })).toBeLessThan(1);
+  await page.screenshot({ path: 'test-results/slicestack-roman-zoom.png' });
+  const zoomed = await readViewBox(section);
+  const sectionBounds = await section.boundingBox();
+  const centerX = sectionBounds.x + sectionBounds.width / 2;
+  const centerY = sectionBounds.y + sectionBounds.height / 2;
+  await page.mouse.move(centerX, centerY);
+  await page.mouse.down();
+  await page.mouse.move(centerX + 30, centerY + 20, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await readViewBox(section))[0]).toBeLessThan(zoomed[0]);
+  assert.equal((await readViewBox(section))[2], zoomed[2], 'panning preserves zoom');
+  await section.press('ArrowRight');
+  await button('Fit cross-section').click();
+  assert.deepEqual(await readViewBox(section), full);
   await button('Trim branches on layer 11').click();
   await expect(page.getByRole('status').filter({ hasText: '25 of 30 layers ready' })).toBeVisible();
   await button('Undo layer repair').click();
@@ -220,6 +265,22 @@ try {
   await expect(mobile.getByRole('spinbutton', { name: 'Materialdicke (mm)', exact: true })).toBeVisible();
   await mobile.getByRole('tab', { name: 'Stapel', exact: true }).click();
   await expect(mobile.locator('.stack-canvas canvas')).toBeVisible({ timeout: 15000 });
+  await mobile.getByRole('spinbutton', { name: 'Schicht prüfen', exact: true }).fill('1');
+  const mobileSection = mobile.getByRole('img', { name: 'Querschnitt von Schicht 1', exact: true });
+  await mobileSection.scrollIntoViewIfNeeded();
+  const mobileFull = await readViewBox(mobileSection);
+  const bounds = await mobileSection.boundingBox();
+  const x = Math.round(bounds.x + bounds.width / 2), y = Math.round(bounds.y + bounds.height / 2);
+  const cdp = await mobile.context().newCDPSession(mobile);
+  const pinch = (type, gap) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: type === 'touchEnd' ? [] : [{ x: x - gap, y, id: 1 }, { x: x + gap, y, id: 2 }],
+  });
+  await pinch('touchStart', 22);
+  await pinch('touchMove', 50);
+  await pinch('touchEnd', 0);
+  await expect.poll(async () => (await readViewBox(mobileSection))[2]).toBeLessThan(mobileFull[2] * .7);
+  await mobile.getByRole('button', { name: 'Ganzen Querschnitt einpassen', exact: true }).click();
+  assert.deepEqual(await readViewBox(mobileSection), mobileFull);
   assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await mobile.screenshot({ path: 'test-results/slicestack-mobile-de.png', fullPage: true });
   console.log('PASS: standalone SliceStack, shared model import, inspectors, SVG/ZIP export, persistence and mobile preferences.');
