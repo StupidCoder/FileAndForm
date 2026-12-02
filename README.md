@@ -7,8 +7,7 @@ Studio into one app alongside InlayFit, a new tool for fitted inlays.
 
 The landing page introduces the four tools. The editors are planned for later
 phases. Playground is intended to remain a place to try new web app ideas
-before they need a project of their own. The planned site address is
-`fileandform.app`.
+before they need a project of their own.
 
 ## Preview the landing page
 
@@ -21,6 +20,16 @@ python3 -m http.server 4183 --bind 127.0.0.1 --directory site
 Open [the local preview](http://127.0.0.1:4183/). The `site/` directory is the
 publishable output and requires no build. The [artwork prompts](docs/artwork.md)
 document all four illustrations.
+
+## Hosting
+
+[File & Form](https://fileandform.app/) is configured on Cloudflare Pages.
+The `fileandform` project automatically deploys pushes to `main` from
+`StupidCoder/FileAndForm`. It serves `site/` directly from the repository root
+with the framework preset set to **None** and an empty build command.
+
+Cloudflare Pages also serves the project at
+[**fileandform.pages.dev**](https://fileandform.pages.dev/).
 
 ## Four tools
 
