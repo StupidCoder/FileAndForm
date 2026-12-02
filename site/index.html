@@ -35,11 +35,8 @@
             data-i18n-alt="chromacarveArt" alt="Colored coastal mountains carved into a maple panel, with turquoise water below the ridges.">
         </div>
         <div class="tool-label">
-          <div>
-            <h2>ChromaCarve</h2>
-            <p data-i18n="chromacarveSummary">Colored reliefs for UV printing and CNC carving.</p>
-          </div>
-          <a class="suite-button tool-link" href="/chromacarve/" data-i18n="chromacarveOpen">Open ChromaCarve</a>
+          <h2><a class="tool-action" href="/chromacarve/">ChromaCarve</a></h2>
+          <p data-i18n="chromacarveSummary">Colored reliefs for UV printing and CNC carving.</p>
         </div>
       </article>
 
@@ -49,11 +46,8 @@
             data-i18n-alt="cutcharmArt" alt="A round birch plywood ornament with a hanging loop and open botanical scrollwork.">
         </div>
         <div class="tool-label">
-          <div>
-            <h2>CutCharm</h2>
-            <p data-i18n="cutcharmSummary">Laser-cut ornaments with openwork and scoring.</p>
-          </div>
-          <a class="suite-button tool-link" href="/cutcharm/" data-i18n="cutcharmOpen">Open CutCharm</a>
+          <h2><a class="tool-action" href="/cutcharm/">CutCharm</a></h2>
+          <p data-i18n="cutcharmSummary">Laser-cut ornaments with openwork and scoring.</p>
         </div>
       </article>
 
@@ -63,11 +57,8 @@
             data-i18n-alt="slicestackArt" alt="A stepped plywood rabbit assembled from horizontal slices, with three loose cross-sections beside it.">
         </div>
         <div class="tool-label">
-          <div>
-            <h2>SliceStack</h2>
-            <p data-i18n="slicestackSummary">Cut flat profiles and stack them into a 3D model.</p>
-          </div>
-          <a class="suite-button tool-link" href="/slicestack/" data-i18n="slicestackOpen">Open SliceStack</a>
+          <h2><a class="tool-action" href="/slicestack/">SliceStack</a></h2>
+          <p data-i18n="slicestackSummary">Cut flat profiles and stack them into a 3D model.</p>
         </div>
       </article>
 
@@ -77,11 +68,8 @@
             data-i18n-alt="inlayfitArt" alt="A dark walnut cat and crescent inlaid flush into a pale maple board.">
         </div>
         <div class="tool-label">
-          <div>
-            <h2>InlayFit</h2>
-            <p data-i18n="inlayfitSummary">Fitted inlays in wood, veneer, or acrylic.</p>
-          </div>
-          <button type="button" class="suite-button details-button" data-i18n="details" data-i18n-label="inlayfitAbout" aria-label="About InlayFit" hidden>Details</button>
+          <h2><button type="button" class="tool-action" aria-haspopup="dialog" aria-controls="tool-details" disabled>InlayFit</button></h2>
+          <p data-i18n="inlayfitSummary">Fitted inlays in wood, veneer, or acrylic.</p>
         </div>
         <template>
           <p data-i18n="inlayfitIntro">Turn artwork into fitted inserts and matching openings or pockets. Use a photo of your stock to place each piece over the grain you want.</p>
@@ -98,7 +86,7 @@
 
   <footer id="site-footer"></footer>
 
-  <dialog class="suite-dialog tool-dialog" aria-labelledby="tool-title">
+  <dialog class="suite-dialog tool-dialog" id="tool-details" aria-labelledby="tool-title">
     <div class="dialog-heading">
       <h2 id="tool-title"></h2>
       <form method="dialog">

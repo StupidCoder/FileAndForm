@@ -37,7 +37,7 @@ try {
 
   console.log('Opening SliceStack from File & Form and slicing a known STL');
   await page.goto(origin);
-  await page.getByRole('link', { name: 'Open SliceStack', exact: true }).click();
+  await page.getByRole('link', { name: 'SliceStack', exact: true }).click();
   await expect(page).toHaveURL(new URL('/slicestack/', origin).href);
   await expect(page.getByRole('heading', { name: 'File & Form - SliceStack' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Source on GitHub' })).toBeVisible();

@@ -10,7 +10,6 @@ const templates = cards.map(card => card.querySelector('template'));
 const copyAttributes = [
   ['data-i18n', 'textContent'],
   ['data-i18n-alt', 'alt'],
-  ['data-i18n-label', 'aria-label'],
   ['data-i18n-content', 'content'],
 ];
 const copies = [document, ...templates.map(template => template.content)].flatMap(root =>
@@ -46,11 +45,11 @@ translateLanding();
 
 if (typeof dialog.showModal === 'function') {
   cards.forEach((card, index) => {
-    const button = card.querySelector('.details-button');
-    button.hidden = false;
+    const button = card.querySelector('.tool-action');
+    button.disabled = false;
     button.addEventListener('click', () => {
       activeTemplate = templates[index];
-      title.textContent = card.querySelector('h2').textContent;
+      title.textContent = button.textContent;
       description.replaceChildren(activeTemplate.content.cloneNode(true));
       dialog.showModal();
     });

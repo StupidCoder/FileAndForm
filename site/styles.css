@@ -54,10 +54,6 @@ h1 {
 }
 
 .tool-label {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
   flex: 1;
   padding: clamp(.85rem, 2vw, 1.225rem) clamp(1rem, 2.2vw, 1.4rem);
   border-top: 1px solid var(--frame);
@@ -68,10 +64,6 @@ h2 {
   letter-spacing: -.01em;
 }
 
-.tool-label > div {
-  align-self: start;
-}
-
 .tool-label p {
   color: var(--muted);
   font-size: 1rem;
@@ -79,16 +71,40 @@ h2 {
   margin-top: .3rem;
 }
 
-.details-button::after, .tool-link::after {
+.tool-action {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.tool-action:disabled {
+  cursor: default;
+}
+
+.tool-card:hover .tool-action:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: .12em;
+}
+
+.tool-action:not(:disabled)::after {
   content: "";
   position: absolute;
   inset: 0;
+  border-radius: .45rem;
 }
 
-.tool-card:hover :is(.details-button, .tool-link) {
-  background: var(--control-hover);
-  border-color: var(--control-hover);
-  color: var(--control-hover-ink);
+.tool-action:focus-visible {
+  outline: none;
+}
+
+.tool-action:focus-visible::after {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
 }
 
 .tool-description {
@@ -116,10 +132,6 @@ h2 {
     grid-template-columns: minmax(0, 1fr) minmax(15rem, 18rem);
     column-gap: 1.5rem;
   }
-
-  .tool-label {
-    align-items: start;
-  }
 }
 
 @media (max-width: 700px) {
@@ -143,20 +155,4 @@ h2 {
   .tool-grid {
     grid-template-columns: 1fr;
   }
-
-  .tool-label {
-    align-items: center;
-  }
 }
-
-@media (max-width: 360px) {
-  .tool-label {
-    gap: .5rem;
-  }
-
-  .details-button, .tool-link {
-    padding-inline: .55rem;
-  }
-}
-
-.tool-link { text-decoration: none; }

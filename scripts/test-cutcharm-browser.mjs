@@ -160,10 +160,10 @@ try {
   console.log('Checking project links on the landing page and in CutCharm');
   await page.goto(origin);
   await checkProjectLinks();
-  const card = page.locator(`a[href="${route}"]`);
-  await expect(card).toContainText('CutCharm');
-  await expect.poll(() => card.locator('xpath=ancestor::article').locator('img').evaluate(image => image.naturalWidth)).toBe(1260);
-  await card.click();
+  const link = page.getByRole('link', { name: 'CutCharm', exact: true });
+  const card = link.locator('xpath=ancestor::article');
+  await expect.poll(() => card.locator('img').evaluate(image => image.naturalWidth)).toBe(1260);
+  await card.click({ position: { x: 24, y: 24 } });
   await expect(page).toHaveURL(new URL(route, origin).href);
   await expect(page.getByRole('heading', { name: 'File & Form - CutCharm', exact: true })).toBeVisible();
   await checkProjectLinks();

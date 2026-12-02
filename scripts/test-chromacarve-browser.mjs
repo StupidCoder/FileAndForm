@@ -50,7 +50,7 @@ try {
 
   console.log('Opening the relief editor from the File & Form landing page');
   await page.goto(origin);
-  await page.getByRole('link', { name: 'Open ChromaCarve', exact: true }).click();
+  await page.getByRole('link', { name: 'ChromaCarve', exact: true }).click();
   await expect(page).toHaveURL(new URL('/chromacarve/', origin).href);
   await expect(page.getByRole('heading', { name: 'File & Form - ChromaCarve' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Source on GitHub' })).toBeVisible();
