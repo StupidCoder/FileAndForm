@@ -120,15 +120,48 @@ printed pieces fit together.
 
 ## Shared code
 
-- A GLB workspace could provide model loading, camera orbit, animation selection,
-  and pose scrubbing. Each tool would use the selected pose for its own
-  operation, such as rendering a silhouette or slicing the posed mesh.
-- A wood material library could reuse ChromaCarve’s procedural textures and keep
-  grain scale and direction consistent across previews. InlayFit would add
-  per-piece grain placement and photographed stock.
-- CutCharm’s bitmap tracing could also give InlayFit editable regions. The tools
-  that generate cut files could share compatible stock profiles and calibration
-  data, such as kerf for a given material and machine setup.
+### GLB import dialog
+
+Use one dialog for opening a model, orbiting the live preview, choosing an
+animation, and scrubbing to a pose. Give each tool its own output controls
+inside the same dialog.
+
+| Tool | What it gets from the import |
+| --- | --- |
+| **CutCharm** | A vector outline and optional scoring layers traced from the rendered pose. |
+| **ChromaCarve** | A bitmap of the rendered pose, with controls such as framing and resolution. |
+| **SliceStack** | The posed mesh for slicing. |
+| **InlayFit** | Editable regions for fitted pieces, traced from the rendered pose. |
+
+Start with Ornament Studio’s existing GLB dialog during the CutCharm migration
+and make vectorization the first tool-specific panel.
+
+### Bitmap import dialog
+
+Share image loading and the side-by-side source and output previews. CutCharm
+and InlayFit use the same vectorization controls and tracing engine. CutCharm
+can turn the result into cut and score geometry, and InlayFit can turn it into
+regions to assign materials to. ChromaCarve can use the image preview with
+bitmap output controls.
+
+### Sample models and procedural shapes
+
+- Offer the same sample model picker across the tools, starting with
+  ChromaCarve’s AI-generated, royalty-free GLBs. Share the files, thumbnails,
+  and usage notes. Selecting a sample opens it in the same GLB dialog as a
+  local file.
+- Share CutCharm’s procedural shape picker, property controls, and geometry
+  generators with InlayFit. The same parameters and seed produce the same
+  outline in both tools. CutCharm can use it in an ornament, and InlayFit can
+  use it as an insert or receiving shape.
+
+### Materials and fabrication settings
+
+- Reuse ChromaCarve’s procedural wood textures and keep grain scale and
+  direction consistent across previews. InlayFit adds per-piece grain placement
+  and photographed stock.
+- Tools that generate cut files can share stock profiles and calibration data,
+  such as kerf for a given material and machine setup.
 
 ## Migration questions
 
