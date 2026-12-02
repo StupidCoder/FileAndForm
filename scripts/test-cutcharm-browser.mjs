@@ -1666,7 +1666,7 @@ try {
   await expect(projectLinks.getByRole('link', { name: 'Quellcode auf GitHub' })).toBeVisible();
   await expect(projectLinks.getByText('Gibt es Probleme?', { exact: true })).toBeVisible();
   await expect(projectLinks.getByRole('link', { name: 'Problem auf GitHub melden' })).toBeVisible();
-  await mobile.getByRole('link', { name: 'CutCharm öffnen' }).tap();
+  await mobile.getByRole('link', { name: 'CutCharm', exact: true }).tap();
   await expect(mobile.locator('html')).toHaveAttribute('lang', 'de');
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(mobile.getByRole('button', { name: 'SVG exportieren' })).toBeVisible();
