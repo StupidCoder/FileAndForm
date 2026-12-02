@@ -12,11 +12,18 @@ await mkdir('test-results', { recursive: true });
 const ringSvg = '<svg xmlns="http://www.w3.org/2000/svg"><g transform="translate(20 40)"><path fill-rule="evenodd" d="M0 0H100V100H0Z M25 25H75V75H25Z"/></g></svg>';
 const scoreSvg = '<svg xmlns="http://www.w3.org/2000/svg"><path fill="none" d="M0 0L100 0"/></svg>';
 
-function animatedGLB() {
+function animatedGLB(curved = false) {
   const { json, bin } = glbFixture({ skin: true });
   Object.assign(json.accessors[json.meshes[0].primitives[0].attributes.POSITION], { min: [-1, 0, 0], max: [1, 2, 0] });
   const data = new Float32Array([0, 1, 0, 0, 0, 1, 0, .5, 0, Math.sqrt(.75)]);
   const bytes = Buffer.concat([bin, Buffer.from(data.buffer)]);
+  if (curved) {
+    const mesh = json.meshes[0].primitives[0];
+    const normals = json.bufferViews[json.accessors[mesh.attributes.NORMAL].bufferView];
+    const components = [[-.4, -.4], [.4, -.4], [.4, .4], [-.4, .4]]
+      .flatMap(([x, y]) => [x, y, Math.sqrt(1 - x * x - y * y)]);
+    components.forEach((value, i) => bytes.writeFloatLE(value, normals.byteOffset + 4 * i));
+  }
   const view = json.bufferViews.length, input = json.accessors.length;
   json.bufferViews.push({ buffer: 0, byteOffset: bin.byteLength, byteLength: 8 },
     { buffer: 0, byteOffset: bin.byteLength + 8, byteLength: 32 });
@@ -1069,6 +1076,34 @@ try {
   await expect(glb.getByRole('status')).toHaveText('Choose a valid GLB 2.0 model.');
   await glb.getByRole('button', { name: 'Cancel' }).click();
 
+  console.log('Checking geometry smoothing on a skinned model and the traced silhouette');
+  await importAsset(page, '3D model (GLB, STL, OBJ)', 'curved.glb', animatedGLB(true), 'model/gltf-binary');
+  await glb.getByRole('combobox', { name: 'Details' }).selectOption('none');
+  const addSmoothed = glb.getByRole('button', { name: 'Add layer', exact: true });
+  const smooth = glb.getByRole('checkbox', { name: 'Smooth geometry' });
+  await expect(addSmoothed).toBeEnabled();
+  const originalSilhouette = await modelPath.getAttribute('d');
+  await expect(smooth).not.toBeChecked();
+  await smooth.check();
+  const strength = glb.getByRole('slider', { name: 'Smoothing strength' });
+  await expect(glb.getByRole('combobox', { name: 'Subdivision' })).toHaveValue('4');
+  await expect(modelPath).not.toHaveAttribute('d', originalSilhouette);
+  await strength.press('Home');
+  await expect(modelPath).toHaveAttribute('d', originalSilhouette);
+  await strength.press('End');
+  await expect(modelPath).not.toHaveAttribute('d', originalSilhouette);
+  await animation.selectOption({ label: 'Turn' });
+  await expect(addSmoothed).toBeEnabled();
+  const originalPose = await modelPath.getAttribute('d');
+  await poseTime.press('End');
+  await expect(modelPath).not.toHaveAttribute('d', originalPose);
+  await expect(addSmoothed).toBeEnabled();
+  await expect(smooth).toBeChecked();
+  await addSmoothed.click();
+  await expect(stack).toHaveText(['curved silhouette']);
+  await button('Undo').click();
+  await expect(stack).toHaveCount(0);
+
   console.log('Checking binary and ASCII STL and OBJ import');
   const vertices = [[-2, -1, 0], [1, -1, 0], [0, 2, 1]];
   const binarySTL = Buffer.alloc(84 + 50);
@@ -1387,6 +1422,8 @@ try {
   const mobileGLB = mobile.getByRole('dialog', { name: 'Import 3D model' });
   await mobileGLB.getByRole('combobox', { name: 'Animation' }).selectOption({ label: 'Turn' });
   await expect(mobileGLB.getByRole('slider', { name: 'Pose time' })).toBeVisible();
+  await mobileGLB.getByRole('checkbox', { name: 'Smooth geometry' }).check();
+  await expect(mobileGLB.getByRole('combobox', { name: 'Subdivision' })).toBeVisible();
   await expect(mobileGLB.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
   assert(await mobileGLB.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
   await mobile.screenshot({ path: 'test-results/ornament-glb-mobile.png' });

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AnimationClip, Vector3 } from 'three';
 import type { BitmapPixels } from './bitmap-pixels';
 import { useLanguage } from './locale';
-import { disposeModel, projectModel, readModel } from './model-preview';
+import { disposeModel, projectModel, readModel, type GeometrySmoothing } from './model-preview';
 import { isOBJMaterialFile, objMaterialAccept } from './model-files';
 
 export default function ModelPreview({ file, materialFiles, onPixels, onPending, onError, t }: {
@@ -22,12 +22,18 @@ export default function ModelPreview({ file, materialFiles, onPixels, onPending,
     const [resources, setResources] = useState(() => materialFiles ?? []);
     const [missingFiles, setMissingFiles] = useState<string[]>([]);
     const [pose, setPose] = useState({ index: -1, seconds: 0 });
+    const [smoothing, setSmoothing] = useState<GeometrySmoothing>({ enabled: false, segments: 4, strength: 1 });
+    const smoothingRef = useRef(smoothing);
+    const [appliedSegments, setAppliedSegments] = useState(1);
+    const [smoothingFailed, setSmoothingFailed] = useState(false);
+    const [ready, setReady] = useState(false);
     const clip = clips[pose.index];
     const obj = /\.obj$/i.test(file.name);
 
     useEffect(() => {
         const controller = new AbortController();
         let dispose: (() => void) | undefined;
+        setReady(false);
         onPending();
         void readModel(file, resources, controller.signal).then(model => {
             if (controller.signal.aborted) { disposeModel(model); return; }
@@ -37,10 +43,12 @@ export default function ModelPreview({ file, materialFiles, onPixels, onPending,
                 projection.current = undefined;
                 disposeModel(model);
             };
-            projection.current = projectModel(model, host.current!, onPixels, onPending, onError, viewDirection.current);
+            projection.current = projectModel(model, host.current!, onPixels, onPending, onError, viewDirection.current,
+                () => setSmoothingFailed(true));
             setClips(model.animations);
             setMissingFiles(model.missingFiles ?? []);
-            projection.current.pose(-1, 0);
+            setAppliedSegments(projection.current.pose(-1, 0, smoothingRef.current));
+            setReady(true);
         }).catch(error => {
             dispose?.();
             dispose = undefined;
@@ -53,10 +61,25 @@ export default function ModelPreview({ file, materialFiles, onPixels, onPending,
         projection.current?.canvas.setAttribute('aria-label', t("Model preview. Use the arrow keys to rotate."));
     }, [clips, language, t]);
 
+    function renderPose(index: number, seconds: number, options: GeometrySmoothing) {
+        setSmoothingFailed(false);
+        onError('');
+        try {
+            if (projection.current) setAppliedSegments(projection.current.pose(index, seconds, options));
+        }
+        catch (error) { onError((error as Error).message); }
+    }
+
     function showPose(index: number, seconds: number) {
         setPose({ index, seconds });
-        try { projection.current?.pose(index, seconds); }
-        catch (error) { onError((error as Error).message); }
+        renderPose(index, seconds, smoothing);
+    }
+
+    function changeSmoothing(changes: Partial<GeometrySmoothing>) {
+        const next = { ...smoothing, ...changes };
+        smoothingRef.current = next;
+        setSmoothing(next);
+        renderPose(pose.index, pose.seconds, next);
     }
 
     function attachMaterials(input: HTMLInputElement) {
@@ -67,6 +90,7 @@ export default function ModelPreview({ file, materialFiles, onPixels, onPending,
         onError('');
         onPending();
         setMissingFiles([]);
+        setSmoothingFailed(false);
         setResources([...byName.values()]);
     }
 
@@ -93,5 +117,31 @@ export default function ModelPreview({ file, materialFiles, onPixels, onPending,
                     onChange={e => showPose(pose.index, e.currentTarget.valueAsNumber)}/>
             </label>}
         </div>}
+        <div className="model-smoothing">
+            <label className="check"><input type="checkbox" checked={smoothing.enabled} disabled={!ready}
+                onChange={event => changeSmoothing({ enabled: event.currentTarget.checked })}/>{t("Smooth geometry")}</label>
+            {smoothing.enabled && <>
+                <label className="field"><span>{t("Subdivision")}</span>
+                    <select value={smoothing.segments} disabled={!ready} onChange={event => changeSmoothing({ segments: Number(event.currentTarget.value) })}>
+                        <option value="2">{t("Low")}</option>
+                        <option value="4">{t("Medium")}</option>
+                        <option value="8">{t("High")}</option>
+                    </select>
+                </label>
+                <label className="model-time"><span>{t("Smoothing strength")}</span>
+                    <output aria-hidden="true">{Math.round(smoothing.strength * 100)}%</output>
+                    <input type="range" min={0} max={100} step={5} value={Math.round(smoothing.strength * 100)} disabled={!ready}
+                        aria-label={t("Smoothing strength")}
+                        aria-valuetext={`${Math.round(smoothing.strength * 100)}%`}
+                        onChange={event => changeSmoothing({ strength: event.currentTarget.valueAsNumber / 100 })}/>
+                </label>
+                {ready && smoothing.strength > 0 && (smoothingFailed || appliedSegments < smoothing.segments) &&
+                    <p className="hint" aria-live="polite">
+                        {smoothingFailed ? t("Smoothing failed. Showing the original mesh.") :
+                            appliedSegments === 1 ? t("Subdivision is unavailable for this mesh. Showing the original surface.") :
+                                t("Subdivision limited to {count} triangles per face.", { count: appliedSegments ** 2 })}
+                    </p>}
+            </>}
+        </div>
     </figure>;
 }

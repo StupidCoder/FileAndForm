@@ -170,6 +170,12 @@ For an animated GLB, select an **Animation** and scrub **Pose time** to pick
 a frame, or use **Rest pose**. The vector preview updates as you change the
 pose or viewing angle.
 
+Enable **Smooth geometry** to round faceted curves before tracing. Set the
+subdivision level and smoothing strength in the preview. The importer smooths
+the current pose using vertex normals while retaining UVs and materials. Flat
+faces stay flat. Dense meshes may use a lower subdivision level to stay within
+the preview's geometry budget.
+
 Potrace traces a transparent orthographic render of the selected pose.
 Use the same silhouette, tone band, and edge controls as in bitmap import.
 **Add layers** inserts editable cut and scoring geometry into the project.

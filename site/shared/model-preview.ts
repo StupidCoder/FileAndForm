@@ -4,8 +4,12 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BitmapPixels } from './bitmap-pixels';
 import type { MeshResponse } from './mesh-import-worker';
 import { readOBJMaterials } from './obj-materials';
+import { bakeSurface, surfaceGeometry, surfaceRanges, surfaceTransfers } from './posed-surface';
+import { smoothingSegments } from './smooth-geometry';
+import type { SmoothingRequest, SmoothingResult } from './smoothing-worker';
 
 type PreviewModel = Pick<GLTF, 'scene' | 'scenes' | 'animations'> & { cachedBounds?: boolean; missingFiles?: string[] };
+export type GeometrySmoothing = { enabled: boolean; segments: number; strength: number };
 
 async function readGLB(file: File): Promise<GLTF> {
     if (file.size > 32 * 1024 * 1024) throw Error('Choose a GLB smaller than 32 MB.');
@@ -110,7 +114,7 @@ export function disposeModel(model: PreviewModel) {
 }
 
 export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (pixels: BitmapPixels) => void,
-    onPending: () => void, onError: (message: string) => void, viewDirection?: T.Vector3) {
+    onPending: () => void, onError: (message: string) => void, viewDirection?: T.Vector3, onSmoothingFailure?: () => void) {
     let hasMesh = false;
     model.scene.traverseVisible(node => {
         if (node instanceof T.Mesh && node.geometry.getAttribute('position')?.count) {
@@ -151,6 +155,11 @@ export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (
     const halfSize = new T.Vector3();
 
     let capture: ReturnType<typeof setTimeout> | undefined;
+    let smoothTimer: ReturnType<typeof setTimeout> | undefined;
+    let smoothWorker: Worker | undefined;
+    let smoothPending = false;
+    let smoothed: T.Mesh | undefined;
+    const originalLayers = new Map<T.Mesh, number>();
     let contextLost = false;
     const render = () => {
         camera.updateMatrixWorld();
@@ -166,7 +175,7 @@ export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (
         if (contextLost) return;
         render();
         onPending();
-        if (capture !== undefined) return;
+        if (smoothPending || capture !== undefined) return;
         // Leave the source interactive while sampling fewer frames for the trace worker.
         capture = setTimeout(() => {
             capture = undefined;
@@ -194,16 +203,84 @@ export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (
     const lost = () => {
         contextLost = true;
         clearTimeout(capture);
+        cancelSmoothing();
         onError('The model preview lost WebGL. Reopen the file to try again.');
     };
     controls.addEventListener('change', update);
     canvas.addEventListener('keydown', keys);
     canvas.addEventListener('webglcontextlost', lost);
 
+    function frame(box: T.Box3) {
+        const bounds = box.getBoundingSphere(new T.Sphere());
+        if (!Number.isFinite(bounds.radius) || bounds.radius <= 0) throw Error('This pose has no measurable mesh.');
+        box.getSize(halfSize).multiplyScalar(.5);
+        const direction = camera.position.clone().sub(controls.target).normalize();
+        camera.near = bounds.radius * .01;
+        camera.far = bounds.radius * 6;
+        controls.target.copy(bounds.center);
+        camera.position.copy(bounds.center).addScaledVector(direction, bounds.radius * 3);
+        if (!controls.update()) update();
+    }
+
+    function cancelSmoothing() {
+        clearTimeout(smoothTimer);
+        smoothWorker?.terminate();
+        smoothWorker = undefined;
+        smoothPending = false;
+        if (smoothed) {
+            smoothed.removeFromParent();
+            smoothed.geometry.dispose();
+            smoothed = undefined;
+        }
+        for (const [mesh, mask] of originalLayers) mesh.layers.mask = mask;
+        originalLayers.clear();
+    }
+
+    function smoothPose(ranges: ReturnType<typeof surfaceRanges>, count: number, segments: number, strength: number, box: T.Box3) {
+        smoothPending = true;
+        // Wait for a brief pause in dragging before baking the pose and starting the worker.
+        smoothTimer = setTimeout(() => {
+            const finish = (result: SmoothingResult) => {
+                smoothWorker?.terminate();
+                smoothWorker = undefined;
+                smoothPending = false;
+                if ('surface' in result) {
+                    const geometry = surfaceGeometry(result.surface);
+                    geometry.computeBoundingBox();
+                    if (geometry.boundingBox) box.union(geometry.boundingBox);
+                    smoothed = new T.Mesh(geometry, ranges.map(range => range.material));
+                    smoothed.frustumCulled = false;
+                    scene.add(smoothed);
+                    for (const { mesh } of ranges) {
+                        if (!originalLayers.has(mesh)) originalLayers.set(mesh, mesh.layers.mask);
+                        mesh.layers.disableAll();
+                    }
+                } else onSmoothingFailure?.();
+                frame(box);
+            };
+            try {
+                const surface = bakeSurface(ranges, count);
+                const worker = new Worker(new URL('./smoothing-worker.ts', import.meta.url), { type: 'module' });
+                smoothWorker = worker;
+                worker.onmessage = ({ data }: MessageEvent<SmoothingResult>) => {
+                    if (worker === smoothWorker) finish(data);
+                };
+                worker.onerror = worker.onmessageerror = () => {
+                    if (worker === smoothWorker) finish({ failed: true });
+                };
+                worker.postMessage({ surface, segments, strength } satisfies SmoothingRequest, surfaceTransfers(surface));
+            } catch { finish({ failed: true }); }
+        }, 70);
+    }
+
     return {
         canvas,
         viewDirection: () => camera.position.clone().sub(controls.target).normalize(),
-        pose(index: number, seconds: number) {
+        pose(index: number, seconds: number, smoothing: GeometrySmoothing) {
+            cancelSmoothing();
+            clearTimeout(capture);
+            capture = undefined;
+            if (contextLost) return 1;
             mixer.stopAllAction();
             const clip = model.animations[index];
             if (clip) {
@@ -215,18 +292,19 @@ export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (
             model.scene.updateMatrixWorld(true);
             // Static imports have exact per-mesh bounds calculated by the worker.
             const box = new T.Box3().setFromObject(model.scene, !model.cachedBounds);
-            const bounds = box.getBoundingSphere(new T.Sphere());
-            if (!Number.isFinite(bounds.radius) || bounds.radius <= 0) throw Error('This pose has no measurable mesh.');
-            box.getSize(halfSize).multiplyScalar(.5);
-            const direction = camera.position.clone().sub(controls.target).normalize();
-            camera.near = bounds.radius * .01;
-            camera.far = bounds.radius * 6;
-            controls.target.copy(bounds.center);
-            camera.position.copy(bounds.center).addScaledVector(direction, bounds.radius * 3);
-            if (!controls.update()) update();
+            let segments = 1;
+            if (smoothing.enabled && smoothing.strength > 0) {
+                const ranges = surfaceRanges(model.scene, camera.layers);
+                const count = ranges.reduce((total, range) => total + range.count, 0);
+                segments = count ? smoothingSegments(count / 3, smoothing.segments) : 1;
+                if (segments > 1) smoothPose(ranges, count, segments, smoothing.strength, box);
+            }
+            frame(box);
+            return segments;
         },
         dispose() {
             clearTimeout(capture);
+            cancelSmoothing();
             controls.dispose();
             canvas.removeEventListener('keydown', keys);
             canvas.removeEventListener('webglcontextlost', lost);

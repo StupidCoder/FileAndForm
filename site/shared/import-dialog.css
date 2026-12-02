@@ -43,6 +43,8 @@
 .model-time { display: grid; grid-template-columns: 1fr auto; gap: 5px; padding: 5px 0; }
 .model-time output { color: var(--muted); font-variant-numeric: tabular-nums; }
 .model-time input { grid-column: 1 / -1; width: 100%; margin: 0; }
+.model-smoothing { margin-top: 9px; }
+.model-smoothing .hint { margin: 4px 0 0; }
 .vector-sheet { background: var(--canvas, var(--paper)); }
 .vector-sheet[aria-busy=true] { opacity: .65; }
 .bitmap-options { border-left: 1px solid var(--edge, var(--frame)); padding: 8px 14px 14px; }
