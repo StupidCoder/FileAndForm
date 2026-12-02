@@ -33,6 +33,21 @@ async function fileAction(page, button, name, source, mimeType = 'image/svg+xml'
   await chooser.setFiles({ name, mimeType, buffer: Buffer.from(source) });
 }
 
+async function openShapePicker(page, method = 'click') {
+  await page.getByRole('button', { name: 'Add shape', exact: true })[method]();
+  return page.getByRole('dialog', { name: 'Add shape', exact: true });
+}
+
+async function pickShape(page, label, method = 'click') {
+  const picker = await openShapePicker(page, method);
+  await picker.getByRole('button', { name: label, exact: true })[method]();
+}
+
+async function importAsset(page, option, name, source, mimeType) {
+  const picker = await openShapePicker(page);
+  await fileAction(page, picker.getByRole('button', { name: option, exact: true }), name, source, mimeType);
+}
+
 async function downloadText(page, button, filename) {
   const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
   assert.equal(download.suggestedFilename(), filename);
@@ -99,7 +114,7 @@ try {
   const woodAt = (x, y) => material.evaluate((path, [x, y]) => path.isPointInFill(new DOMPoint(x, y)), [x, y]);
   const ready = () => expect(notice).not.toHaveText('Updating geometry…');
   const add = async (shape, name, size) => {
-    await button(`Add ${shape}`).click();
+    await pickShape(page, shape);
     if (name) await field('Name').fill(name);
     if (size) await field(shape === 'Circle' || shape === 'Rectangle' ? 'Width (mm)' : 'Size (mm)').fill(String(size));
     await ready();
@@ -695,11 +710,11 @@ try {
   await expect(scoreFill).not.toHaveAttribute('d', twistScore);
   await select('Score pattern').selectOption('crosshatch');
   await ready();
-  await fileAction(page, button('Import scoring'), 'line.svg', scoreSvg);
+  await importAsset(page, 'SVG as scoring', 'line.svg', scoreSvg);
   await expect(stack.first()).toHaveText('line');
-  await fileAction(page, button('Import shape'), 'restricted.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>0</script></svg>');
+  await importAsset(page, 'SVG', 'restricted.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>0</script></svg>');
   await expect(notice).toContainText('Unsupported SVG element: script');
-  await fileAction(page, button('Import shape'), 'ring.svg', ringSvg);
+  await importAsset(page, 'SVG', 'ring.svg', ringSvg);
   await expect(stack.first()).toHaveText('ring');
   await field('Size (mm)').fill('60');
   await ready();
@@ -850,7 +865,10 @@ try {
   assert.deepEqual(await viewBox(), initialView);
 
   await button('New').click();
-  await expect(button('Add Ellipse')).toHaveCount(0);
+  const circlePicker = await openShapePicker(page);
+  await expect(circlePicker.getByRole('button', { name: 'Ellipse', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(circlePicker).toBeHidden();
   const uniformScaling = page.getByRole('checkbox', { name: 'Uniform scaling' });
   const width = field('Width (mm)'), height = field('Height (mm)');
   const resizeBy = async (dx, dy) => {
@@ -938,7 +956,7 @@ try {
   await expect(noWebGL.getByText('3D needs WebGL. You can continue editing in Design.')).toBeVisible();
   await expect(noWebGL.getByRole('button', { name: 'Design', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const modelFixture = animatedGLB();
-  await fileAction(noWebGL, noWebGL.getByRole('button', { name: 'Import GLB' }), 'fixture.glb', modelFixture, 'model/gltf-binary');
+  await importAsset(noWebGL, '3D model (GLB)', 'fixture.glb', modelFixture, 'model/gltf-binary');
   await expect(noWebGL.getByRole('dialog', { name: 'Import GLB' }).getByRole('status')).toHaveText('GLB import needs WebGL. You can still import a bitmap.');
   await noWebGL.close();
 
@@ -962,7 +980,7 @@ try {
   await button('New').click();
   await openControls('Hanging loop');
   await field('Add hanging loop').uncheck();
-  await fileAction(page, button('Import bitmap'), 'checker.png', Buffer.from(pixels, 'base64'), 'image/png');
+  await importAsset(page, 'Bitmap', 'checker.png', Buffer.from(pixels, 'base64'), 'image/png');
   const bitmap = page.getByRole('dialog', { name: 'Import bitmap' });
   await expect(bitmap.getByText('Detected border colors.')).toBeVisible();
   await expect(bitmap.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
@@ -990,7 +1008,7 @@ try {
   await button('Redo').click();
   await expect(stack).toHaveCount(3);
 
-  await fileAction(page, button('Import bitmap'), 'invalid.png', '<svg/>', 'image/png');
+  await importAsset(page, 'Bitmap', 'invalid.png', '<svg/>', 'image/png');
   await expect(bitmap.getByRole('status')).toHaveText('Choose a PNG, JPEG or WebP image.');
   await expect(bitmap.getByRole('button', { name: /^Add / })).toBeDisabled();
   await bitmap.getByRole('button', { name: 'Cancel' }).click();
@@ -998,7 +1016,7 @@ try {
   console.log('Checking animated GLB import, pose scrubbing, orbit, and editable layers');
   await button('New').click();
   await field('Add hanging loop').uncheck();
-  await fileAction(page, button('Import GLB'), 'fixture.glb', modelFixture, 'model/gltf-binary');
+  await importAsset(page, '3D model (GLB)', 'fixture.glb', modelFixture, 'model/gltf-binary');
   const glb = page.getByRole('dialog', { name: 'Import GLB' });
   const animation = glb.getByRole('combobox', { name: 'Animation' });
   const modelPath = glb.locator('.bitmap-silhouette');
@@ -1026,7 +1044,7 @@ try {
   await button('Undo').click();
   await expect(stack).toHaveCount(0);
 
-  await fileAction(page, button('Import GLB'), 'invalid.glb', 'invalid', 'model/gltf-binary');
+  await importAsset(page, '3D model (GLB)', 'invalid.glb', 'invalid', 'model/gltf-binary');
   await expect(glb.getByRole('status')).toHaveText('Choose a valid GLB 2.0 model.');
   await glb.getByRole('button', { name: 'Cancel' }).click();
 
@@ -1142,6 +1160,37 @@ try {
   await button('Undo').click();
   await expect(loopMaterial.locator('option:checked')).toHaveText('Middle');
 
+  console.log('Checking the shape picker and its material destination');
+  await woodRow('Back').click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Actions for Back' }).getByRole('menuitem', { name: 'Add shape…' }).click();
+  const backPicker = page.getByRole('dialog', { name: 'Add shape', exact: true });
+  await expect(backPicker).toHaveAccessibleDescription('Add to Back');
+  await expect(backPicker.getByRole('region', { name: 'Create' }).getByRole('button', { name: 'Text' })).toBeVisible();
+  await expect(backPicker.getByRole('region', { name: 'Import' }).getByRole('button')).toHaveCount(4);
+  await page.screenshot({ path: 'test-results/cutcharm-shape-picker.png' });
+  await backPicker.getByRole('button', { name: 'Text', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Shapes in Back' })).toContainText('Text');
+  await expect(page.getByRole('list', { name: 'Shapes in Front' })).not.toContainText('Text');
+
+  await woodRow('Middle').click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Actions for Middle' }).getByRole('menuitem', { name: 'Add shape…' }).click();
+  const middlePicker = page.getByRole('dialog', { name: 'Add shape', exact: true });
+  await expect(middlePicker).toHaveAccessibleDescription('Add to Middle');
+  await fileAction(page, middlePicker.getByRole('button', { name: 'SVG', exact: true }), 'core.svg', ringSvg);
+  await expect(page.getByRole('list', { name: 'Shapes in Middle' })).toContainText('core');
+  await expect(page.getByRole('list', { name: 'Shapes in Back' })).not.toContainText('core');
+
+  await woodRow('Front').click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Actions for Front' }).getByRole('menuitem', { name: 'Add shape…' }).click();
+  const frontPicker = page.getByRole('dialog', { name: 'Add shape', exact: true });
+  await expect(frontPicker).toHaveAccessibleDescription('Add to Front');
+  await fileAction(page, frontPicker.getByRole('button', { name: 'Bitmap', exact: true }),
+    'front-checker.png', Buffer.from(pixels, 'base64'), 'image/png');
+  const frontImport = page.getByRole('dialog', { name: 'Import bitmap' });
+  await frontImport.getByRole('button', { name: 'Add 2 layers' }).click();
+  await expect(page.getByRole('list', { name: 'Shapes in Front' })).toContainText('front-checker silhouette');
+  await expect(page.getByRole('list', { name: 'Shapes in Middle' })).not.toContainText('front-checker');
+
   console.log('Checking mobile layout and touch controls');
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'en-US' });
   await mobile.goto(new URL(route, origin).href);
@@ -1150,7 +1199,7 @@ try {
   await mobile.screenshot({ path: 'test-results/ornament-mobile.png' });
   for (const width of [320, 390, 768, 820]) {
     await mobile.setViewportSize({ width, height: 844 });
-    assert(await mobile.locator('.studio, .workspace, .viewbar, .actions, .shape-tools').evaluateAll(elements =>
+    assert(await mobile.locator('.studio, .workspace, .viewbar, .view-tools').evaluateAll(elements =>
       elements.every(element => element.scrollWidth <= element.clientWidth)), `Controls must fit at ${width}px`);
   }
   await mobile.setViewportSize({ width: 390, height: 844 });
@@ -1165,7 +1214,11 @@ try {
   await mobile.getByRole('menuitem', { name: 'Delete layer', exact: true }).tap();
   await expect(mobile.locator('.layer-name strong')).toHaveText(['Circle']);
   await mobile.getByRole('button', { name: 'New', exact: true }).tap();
-  await mobile.getByRole('button', { name: 'Add Christmas tree', exact: true }).tap();
+  const mobilePicker = await openShapePicker(mobile, 'tap');
+  await expect(mobilePicker).toBeVisible();
+  assert(await mobilePicker.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
+  await mobile.screenshot({ path: 'test-results/cutcharm-shape-picker-mobile.png' });
+  await mobilePicker.getByRole('button', { name: 'Christmas tree', exact: true }).tap();
   await mobile.getByRole('combobox', { name: 'Tree style' }).selectOption('detailed');
   await mobile.getByRole('checkbox', { name: 'Add trunk' }).check();
   await mobile.getByRole('button', { name: 'Randomize tree seed' }).tap();
@@ -1173,22 +1226,22 @@ try {
   await mobile.getByRole('button', { name: 'Fit', exact: true }).tap();
   await mobile.screenshot({ path: 'test-results/ornament-tree-mobile.png', fullPage: true });
 
-  await mobile.getByRole('button', { name: 'Add Leaf', exact: true }).tap();
+  await pickShape(mobile, 'Leaf', 'tap');
   await mobile.getByRole('combobox', { name: 'Leaf style' }).selectOption('ivy');
   await mobile.getByRole('button', { name: 'Randomize leaf seed' }).tap();
   await expect(mobile.getByLabel('Leaf seed', { exact: true })).not.toHaveValue('0');
 
-  await mobile.getByRole('button', { name: 'Add Star' }).tap();
+  await pickShape(mobile, 'Star', 'tap');
   await expect(mobile.locator('.layer-name strong').first()).toHaveText('Star');
   await mobile.getByRole('combobox', { name: 'Mode', exact: true }).selectOption('scoring');
   await expect(mobile.getByRole('combobox', { name: 'Score pattern' })).toBeVisible();
-  await fileAction(mobile, mobile.getByRole('button', { name: 'Import bitmap', exact: true }),
+  await importAsset(mobile, 'Bitmap',
     'checker.png', Buffer.from(pixels, 'base64'), 'image/png');
   const mobileBitmap = mobile.getByRole('dialog', { name: 'Import bitmap' });
   await expect(mobileBitmap.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
   assert(await mobileBitmap.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
   await mobileBitmap.getByRole('button', { name: 'Cancel' }).tap();
-  await fileAction(mobile, mobile.getByRole('button', { name: 'Import GLB' }), 'fixture.glb', modelFixture, 'model/gltf-binary');
+  await importAsset(mobile, '3D model (GLB)', 'fixture.glb', modelFixture, 'model/gltf-binary');
   const mobileGLB = mobile.getByRole('dialog', { name: 'Import GLB' });
   await mobileGLB.getByRole('combobox', { name: 'Animation' }).selectOption({ label: 'Turn' });
   await expect(mobileGLB.getByRole('slider', { name: 'Pose time' })).toBeVisible();
@@ -1225,7 +1278,11 @@ try {
   const germanExit = mobile.getByRole('dialog', { name: 'CutCharm verlassen?' });
   await expect(germanExit).toBeVisible();
   await germanExit.getByRole('button', { name: 'In CutCharm bleiben' }).tap();
-  await expect(mobile.getByRole('button', { name: 'Kreis hinzufügen' })).toBeVisible();
+  await mobile.getByRole('button', { name: 'Form hinzufügen', exact: true }).tap();
+  const germanPicker = mobile.getByRole('dialog', { name: 'Form hinzufügen' });
+  await expect(germanPicker.getByRole('button', { name: 'Kreis', exact: true })).toBeVisible();
+  await expect(germanPicker.getByRole('button', { name: '3D-Modell (GLB)' })).toBeVisible();
+  await germanPicker.getByRole('button', { name: 'Formauswahl schließen' }).tap();
   await mobile.getByRole('button', { name: '3D-Vorschau' }).tap();
   await expect(mobile.locator('.three-preview canvas')).toBeVisible();
   await expect(mobile.locator('.three-preview')).toHaveCSS('background-color', 'rgb(25, 45, 37)');

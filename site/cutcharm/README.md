@@ -14,10 +14,10 @@ Use **Open** to load a project file exported from Ornament Studio.
 
 - Use **Add material** in the Layers list to add a sheet. Select its row to set its
   name, stock thickness, and color. The top material row is the front of the assembly.
-- Add a circle, rectangle, polygon, star, heart, gear, leaf, Christmas tree,
-  egg, snowflake, crescent moon, bell, scalloped medallion, ghost, flower,
-  butterfly, or imported SVG to the selected material layer. Click a shape or its row to
-  edit its properties.
+- Open **Add shape** above the canvas, or use **Add shape…** from a material
+  row’s **⋯** menu. The picker names the destination material and groups built-in
+  shapes and text under **Create**. SVG, bitmap, GLB, and SVG scoring are under
+  **Import**. Click a shape or its row to edit its properties.
 - Open **⋯** on the selected row to duplicate or delete a shape layer, or to
   delete a material layer. Right-clicking a row opens the same actions.
 - **Uniform scaling** in Properties links the width and height of a Circle or
@@ -121,14 +121,15 @@ Every fill pattern can also score filled bands on the material. Scoring and fill
 share the controls for width, center, rotation, and layout.
 Maze scoring offers circular and right-angle walls.
 
-**Add text** provides outlined lettering and an original single-line font for
-A–Z, 0–9, spaces, periods, and hyphens. **Import scoring** accepts open SVG
+**Text** in the shape picker provides outlined lettering and an original
+single-line font for A–Z, 0–9, spaces, periods, and hyphens. **SVG as scoring** accepts open SVG
 paths. All scores are clipped to retained material on their sheet. Higher shapes
 on that sheet cover lower scoring within their footprints.
 
 ## Bitmap import
 
-Choose **Import bitmap** and open a PNG, JPEG, or WebP. The dialog shows the
+Choose **Bitmap** in the shape picker and open a PNG, JPEG, or WebP. The dialog
+shows the
 original beside the vector preview. Automatic subject detection uses real
 transparency when present and removes matching colors connected to the image
 border for opaque images. Adjust Border tolerance for difficult backgrounds,
@@ -153,7 +154,8 @@ as one undoable edit.
 
 ## GLB import
 
-Choose **Import GLB** to open a self-contained GLB 2.0 model under 32 MB. Drag the
+Choose **3D model (GLB)** in the shape picker to open a self-contained GLB 2.0
+model under 32 MB. Drag the
 model to rotate it, or focus the preview and use the arrow keys. Select an
 **Animation** and scrub **Pose time** to pick a frame, or use **Rest pose**.
 The vector preview updates as you change the pose or viewing angle.

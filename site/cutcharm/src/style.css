@@ -171,18 +171,12 @@
 .property-section > .field:first-child { margin-top: 0; }
 
 .stage { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--paper); }
-.shape-tools {
-    display: flex; flex-wrap: wrap; align-items: stretch; justify-content: flex-start; gap: 4px;
-    padding: 7px 10px; border-bottom: 1px solid var(--edge); background: var(--panel);
-}
-.shape-tools button {
-    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-    background: transparent; border-color: transparent; padding: 4px 6px; font-size: 12px; white-space: nowrap;
-}
-.shape-tools svg { width: 19px; height: 19px; fill: none; stroke: var(--pine); stroke-width: 1.55; stroke-linejoin: round; }
-.tool-divider { border-left: 1px solid var(--edge); margin: 4px 2px; }
 .viewbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 9px; padding: 8px 12px; }
 .viewbar button { min-height: 29px; font-size: 12px; padding: 4px 8px; }
+.view-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; }
+.viewbar .add-shape { display: inline-flex; align-items: center; gap: 4px; min-height: 33px; white-space: nowrap; }
+.add-shape svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.studio .shape-picker-heading h2 { font: 700 1.9rem / 1 var(--display); }
 .tabs, .zoom { display: flex; gap: 3px; }
 .tabs { padding: 2px; background: var(--soft); border-radius: 5px; }
 .tabs button { background: transparent; border-color: transparent; white-space: nowrap; }
@@ -234,10 +228,6 @@
     .workspace aside { overflow: visible; }
     .right { border: 0; }
     .field :is(input, select) { width: 85px; }
-    .shape-tools { padding: 4px 7px; gap: 2px; }
-    .shape-tools button { min-height: 28px; font-size: 11px; padding: 3px 4px; }
-    .shape-tools svg { width: 16px; height: 16px; }
-    .tool-divider { display: none; }
 }
 @media (max-width: 365px) {
     .workspace { grid-template-columns: minmax(0, 1fr); }

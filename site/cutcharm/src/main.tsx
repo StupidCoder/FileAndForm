@@ -4,8 +4,8 @@ import { useState, useEffect, useRef, useCallback, useMemo, type PointerEvent as
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
-    initial, shapeLayer, scoreLayer, woodLayer, layerFillPattern, parseProject, uid, hasResizableAxes, shapeAspect,
-    MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, WOOD_LIMIT, DEFAULT_WASTE_RELIEF, MIN_WASTE_GRID_SPACING, MAX_WASTE_GRID_SPACING,
+    initial, label, shapeLayer, scoreLayer, woodLayer, layerFillPattern, parseProject, uid, hasResizableAxes, shapeAspect,
+    MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, WOOD_LIMIT, SHAPES, DEFAULT_WASTE_RELIEF, MIN_WASTE_GRID_SPACING, MAX_WASTE_GRID_SPACING,
     type Project, type Layer, type ShapeLayer, type WoodLayer, type Bridge, type Point, type WasteRelief,
 } from './model';
 import { pathData, svgExport, layerOutline, bounds, patternOrigin, transform } from './geometry';
@@ -13,8 +13,10 @@ import { importSVG, textPaths } from './import';
 import { Preview } from './Preview';
 import { perimeter } from './perimeter';
 import { useGeometry, bridgeSuggestions } from './useGeometry';
-import { LayerStack, ShapeTools, LayerProperties, WoodProperties, Num, type LayerDrop } from './EditorControls';
+import { LayerStack, LayerProperties, WoodProperties, Num, type LayerDrop } from './EditorControls';
 import { TraceImport, type TraceSource } from './TraceImport';
+import { ShapePicker } from '../../shared/ShapePicker';
+import { shapeIcons } from '../../shared/shape-icons';
 import { ProjectToolbar } from './ProjectToolbar';
 import { mountHeader } from '../../shared/header.js';
 import './style.css';
@@ -29,6 +31,14 @@ const arrows: Record<string, Point> = {
     ArrowLeft: { X: -1, Y: 0 }, ArrowRight: { X: 1, Y: 0 },
     ArrowUp: { X: 0, Y: -1 }, ArrowDown: { X: 0, Y: 1 },
 };
+const importOptions = {
+    svg: { label: "SVG", accept: '.svg,image/svg+xml' },
+    bitmap: { label: "Bitmap", accept: 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp' },
+    glb: { label: "3D model (GLB)", accept: '.glb,model/gltf-binary' },
+    scoring: { label: "SVG as scoring", accept: '.svg,image/svg+xml' },
+} as const;
+type ImportKind = keyof typeof importOptions;
+type ImportRequest = { materialId: string; kind: ImportKind };
 type View = 'material' | 'cut' | '3d';
 type Drag = { project: Project; pointer: number; moved: boolean } & (
     { kind: 'loop'; start: Point; track: ReturnType<typeof perimeter> } |
@@ -97,7 +107,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [panning, setPanning] = useState(false);
     const [guides, setGuides] = useState<Partial<Point>>({});
     const [searchingBridges, setSearchingBridges] = useState(false);
-    const [traceSource, setTraceSource] = useState<TraceSource>();
+    const [pickerMaterialId, setPickerMaterialId] = useState<string>();
+    const [traceSource, setTraceSource] = useState<TraceSource & { materialId: string }>();
     const undo = useRef<Project[]>([]), redo = useRef<Project[]>([]);
     const svg = useRef<SVGSVGElement>(null);
     const canvasHost = useRef<HTMLDivElement>(null);
@@ -105,9 +116,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const panDrag = useRef<{ pointer: number; start: Point; offset: Point; units: number } | null>(null);
     const fitPending = useRef(true);
     const file = useRef<HTMLInputElement>(null), projectFile = useRef<HTMLInputElement>(null);
-    const bitmapInput = useRef<HTMLInputElement>(null);
-    const modelInput = useRef<HTMLInputElement>(null);
-    const importScoring = useRef(false);
+    const importRequest = useRef<ImportRequest | null>(null);
     const current = useRef(p);
     current.current = p;
 
@@ -115,6 +124,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         p.woods.find(wood => wood.id === woodId) ?? p.woods.at(-1)!;
     const activeWoodRef = useRef(activeWood.id);
     activeWoodRef.current = activeWood.id;
+    const pickerMaterial = p.woods.find(wood => wood.id === pickerMaterialId);
     const chosen = activeWood.layers.find(layer => layer.id === selected);
     const chosenBridge = activeWood.bridges.find(bridge => bridge.id === selectedBridge);
     const layerCount = p.woods.reduce((sum, wood) => sum + wood.layers.length, 0);
@@ -286,7 +296,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             const isField = event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]');
-            if (event.defaultPrevented || isField || traceSource || exitDialog.current?.open) return;
+            if (event.defaultPrevented || isField || pickerMaterial || traceSource || exitDialog.current?.open) return;
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
                 event.preventDefault();
                 applyHistory(!event.shiftKey);
@@ -332,6 +342,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     }, []);
 
     function newProject(next: Project) {
+        setPickerMaterialId(undefined);
+        importRequest.current = null;
         checkpoint.current = JSON.stringify(next);
         fitPending.current = true;
         update(next);
@@ -346,17 +358,19 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         setMessage('');
     }
 
-    function appendLayers(layers: Layer[], selectedId: string) {
+    function appendLayers(layers: Layer[], materialId: string) {
         if (layerCount + layers.length > 40) throw Error('This project has reached the 40-shape limit.');
-        patchWood({ layers: [...activeWood.layers, ...layers] });
-        setWoodId(activeWood.id);
-        selectLayer(selectedId);
+        const destination = p.woods.find(wood => wood.id === materialId);
+        if (!destination) throw Error('The destination material layer is no longer available.');
+        update(changeWood(p, materialId, { layers: [...destination.layers, ...layers] }));
+        setWoodId(materialId);
+        selectLayer(layers[0].id);
         selectView('material');
         if (!layerCount) fitPending.current = true;
     }
 
-    function append(layer: Layer) {
-        appendLayers([layer], layer.id);
+    function append(layer: Layer, materialId = activeWood.id) {
+        appendLayers([layer], materialId);
     }
 
     function addWood() {
@@ -418,18 +432,33 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         setBridgeStart(null);
     }
 
+    function chooseImport(kind: ImportKind, materialId: string) {
+        const input = file.current!;
+        importRequest.current = { kind, materialId };
+        input.accept = importOptions[kind].accept;
+        input.click();
+    }
+
     async function importFile(input: HTMLInputElement) {
         const source = input.files?.[0];
+        const request = importRequest.current;
+        importRequest.current = null;
         input.value = '';
-        if (!source) return;
-        const scoring = importScoring.current;
+        if (!source || !request) return;
+        const { kind, materialId } = request;
+        if (kind === 'bitmap' || kind === 'glb') {
+            setTraceSource({ kind, file: source, materialId });
+            return;
+        }
         try {
             const svgText = await source.text();
             if (p !== current.current) throw Error('The project changed during import. Choose the SVG again.');
             act(() => {
+                const scoring = kind === 'scoring';
                 const paths = importSVG(svgText, scoring, 90);
                 const name = source.name.replace(/\.svg$/i, '').slice(0, 80);
-                append(scoring ? { ...scoreLayer('svg', paths), name } : { ...shapeLayer('svg'), paths, size: 90, name });
+                const layer = scoring ? { ...scoreLayer('svg', paths), name } : { ...shapeLayer('svg'), paths, size: 90, name };
+                append(layer, materialId);
             });
         } catch (error) {
             setMessage((error as Error).message);
@@ -688,27 +717,37 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 <button type="button" onClick={leave}>{t("Leave CutCharm")}</button>
             </form>
         </dialog>
-        <input hidden type="file" accept=".svg,image/svg+xml" ref={file} onChange={e => void importFile(e.currentTarget)}/>
+        <input hidden type="file" ref={file} onChange={e => void importFile(e.currentTarget)}/>
         <input hidden type="file" accept=".json" ref={projectFile} onChange={e => void openProject(e.currentTarget)}/>
-        <input hidden type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" ref={bitmapInput} onChange={e => {
-            const bitmap = e.currentTarget.files?.[0];
-            if (bitmap) setTraceSource({ kind: 'bitmap', file: bitmap });
-            e.currentTarget.value = '';
-        }}/>
-        <input hidden type="file" accept=".glb,model/gltf-binary" ref={modelInput} onChange={e => {
-            const model = e.currentTarget.files?.[0];
-            if (model) setTraceSource({ kind: 'glb', file: model });
-            e.currentTarget.value = '';
-        }}/>
+        {pickerMaterial && <ShapePicker title={t("Add shape")}
+            destination={t("Add to {name}", { name: pickerMaterial.name || t("Material layer") })}
+            closeLabel={t("Close shape picker")} onClose={() => setPickerMaterialId(undefined)}
+            sections={[
+                { label: t("Create"), choices: [
+                    ...SHAPES.filter(shape => shape !== 'svg').map(shape => ({
+                        id: shape, label: t(label(shape)), icon: shapeIcons[shape],
+                        onChoose: () => act(() => {
+                            const layer = shapeLayer(shape);
+                            append({ ...layer, name: t(layer.name) }, pickerMaterial.id);
+                        }),
+                    })),
+                    { id: 'text', label: t("Text"), icon: shapeIcons.text,
+                        onChoose: () => act(() => append(scoreLayer('text', textPaths('Text')), pickerMaterial.id)) },
+                ] },
+                { label: t("Import"), choices: (Object.keys(importOptions) as ImportKind[]).map(kind => ({
+                    id: kind, label: t(importOptions[kind].label), icon: shapeIcons[kind],
+                    onChoose: () => chooseImport(kind, pickerMaterial.id),
+                })) },
+            ]}/>}
         {traceSource && <TraceImport source={traceSource} slots={40 - layerCount} onClose={() => setTraceSource(undefined)} onImport={layers => act(() => {
-            appendLayers(layers, layers[0].id);
+            appendLayers(layers, traceSource.materialId);
             fitPending.current = true;
             setTraceSource(undefined);
         })}/>}
         <div className="workspace">
             <aside className="left" aria-label={t("Layers and fabrication")}>
                 <LayerStack woods={p.woods} activeWood={activeWood} selected={chosen?.id ?? null} onSelect={id => { selectLayer(id); if (view !== 'cut') selectView('material'); }}
-                    onVisibility={setVisibility} onDrop={placeLayer} onAddWood={addWood}
+                    onVisibility={setVisibility} onDrop={placeLayer} onAddWood={addWood} onAddShape={setPickerMaterialId}
                     onDuplicate={() => chosen && act(() => append({ ...chosen, id: uid(), name: t("{name} copy", { name: chosen.name }).slice(0, 80) }))}
                     onDelete={deleteSelection}/>
                 <details className="project-controls">
@@ -770,20 +809,18 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 </details>
             </aside>
             <div className="stage" role="region" aria-label={t("Drawing workspace")}>
-                <ShapeTools
-                    onAdd={shape => act(() => {
-                        const layer = shapeLayer(shape);
-                        append({ ...layer, name: t(layer.name) });
-                    })}
-                    onBitmap={() => bitmapInput.current?.click()}
-                    onModel={() => modelInput.current?.click()}
-                    onText={() => act(() => append(scoreLayer('text', textPaths('Text'))))}
-                    onImport={scoring => { importScoring.current = scoring; file.current?.click(); }}/>
                 <div className="viewbar">
-                    <div className="tabs" aria-label={t("Views")}>
-                        <button aria-pressed={view === 'material'} onClick={() => selectView('material')}>{t("Design")}</button>
-                        <button aria-pressed={view === 'cut'} onClick={() => selectView('cut')}>{t("Cut layout")}</button>
-                        <button aria-pressed={view === '3d'} onClick={() => selectView('3d')}>{t("3D preview")}</button>
+                    <div className="view-tools">
+                        <button type="button" className="primary add-shape" aria-haspopup="dialog"
+                            onClick={() => setPickerMaterialId(activeWood.id)}>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                            {t("Add shape")}
+                        </button>
+                        <div className="tabs" aria-label={t("Views")}>
+                            <button aria-pressed={view === 'material'} onClick={() => selectView('material')}>{t("Design")}</button>
+                            <button aria-pressed={view === 'cut'} onClick={() => selectView('cut')}>{t("Cut layout")}</button>
+                            <button aria-pressed={view === '3d'} onClick={() => selectView('3d')}>{t("3D preview")}</button>
+                        </div>
                     </div>
                     {view === 'cut' && p.woods.length > 1 && <label className="cut-wood"><span>{t("Cut material")}</span><select value={activeWood.id} onChange={e => selectLayer(e.currentTarget.value)}>
                         {[...p.woods].reverse().map(wood => <option key={wood.id} value={wood.id}>{wood.name}</option>)}

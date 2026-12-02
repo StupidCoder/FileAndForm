@@ -8,7 +8,7 @@ import {
     DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_TRUCHET_TILE, DEFAULT_VEIN_PAIRS,
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
-    DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, type Layer, type Shape, type WoodLayer,
+    DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, type Layer, type WoodLayer,
 } from './model';
 import { gearProfile } from './geometry';
 
@@ -67,8 +67,9 @@ function AddMaterialButton({ onClick, disabled }: { onClick: () => void; disable
     </button>;
 }
 
-function LayerMenu({ name, onDuplicate, onDelete, canDelete }: {
+function LayerMenu({ name, onAddShape, onDuplicate, onDelete, canDelete }: {
     name: string;
+    onAddShape?: () => void;
     onDuplicate?: () => void;
     onDelete: () => void;
     canDelete: boolean;
@@ -119,6 +120,8 @@ function LayerMenu({ name, onDuplicate, onDelete, canDelete }: {
                     !event.currentTarget.contains(event.relatedTarget) && event.currentTarget.matches(':popover-open'))
                     event.currentTarget.hidePopover();
             }}>
+            {onAddShape && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog"
+                onClick={() => run(onAddShape)}>{t("Add shape…")}</button>}
             {onDuplicate && <button type="button" role="menuitem" tabIndex={-1} onClick={() => run(onDuplicate)}>{t("Duplicate layer")}</button>}
             <button type="button" role="menuitem" tabIndex={-1} disabled={!canDelete}
                 onClick={() => run(onDelete)}>{t(onDuplicate ? "Delete layer" : "Delete material layer")}</button>
@@ -126,7 +129,7 @@ function LayerMenu({ name, onDuplicate, onDelete, canDelete }: {
     </>;
 }
 
-export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility, onDrop, onDuplicate, onDelete, onAddWood }: {
+export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility, onDrop, onDuplicate, onDelete, onAddWood, onAddShape }: {
     woods: WoodLayer[];
     activeWood: WoodLayer;
     selected: string | null;
@@ -136,6 +139,7 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
     onDuplicate: () => void;
     onDelete: () => void;
     onAddWood: () => void;
+    onAddShape: (materialId: string) => void;
 }) {
     const list = useRef<HTMLUListElement>(null);
     const [contextRow, setContextRow] = useState<string | null>(null);
@@ -236,7 +240,7 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
                     <input className="layer-visible" type="checkbox" checked={wood.visible} aria-label={t("Show {name}", { name: wood.name })}
                         onChange={e => onVisibility(wood.id, e.currentTarget.checked)}/>
                     {!selected && activeWood.id === wood.id && <LayerMenu name={wood.name} canDelete={woods.length > 1}
-                        onDelete={() => runLayerAction(onDelete)}/>}
+                        onAddShape={() => onAddShape(wood.id)} onDelete={() => runLayerAction(onDelete)}/>}
                 </div>
                 {!!wood.layers.length && <ul className="layers wood-children" aria-label={t("Shapes in {name}", { name: wood.name })}>
                     {[...wood.layers].reverse().map(layer => <li key={layer.id} data-layer-id={layer.id} onContextMenu={event => openContext(event, layer.id)}
@@ -263,45 +267,6 @@ export function WoodProperties({ wood, onChange }: { wood: WoodLayer; onChange: 
         <Num label={t("Stock thickness (mm)")} value={wood.thickness} min={.5} max={12} step={.5} onChange={thickness => onChange({ thickness })}/>
         <label className="field"><span>{t("Material color")}</span><input type="color" value={wood.color} onChange={e => onChange({ color: e.currentTarget.value })}/></label>
     </section>;
-}
-
-const shapeIcons = {
-    circle: <circle cx="12" cy="12" r="8"/>,
-    rectangle: <rect x="4" y="6" width="16" height="12" rx="1"/>,
-    polygon: <path d="m12 3 8.5 6-3.2 10H6.7L3.5 9z"/>,
-    star: <path d="m12 3 2.7 5.7 6.3.8-4.6 4.4 1.1 6.3-5.5-3-5.5 3 1.1-6.3L3 9.5l6.3-.8z"/>,
-    heart: <path d="M12 20S3 14.8 3 9a4.5 4.5 0 0 1 9-1 4.5 4.5 0 0 1 9 1c0 5.8-9 11-9 11Z"/>,
-    gear: <path d="m10 3-.5 2.6-2 .9-2.2-1.4-2.2 3.7 2.1 1.6v2.2l-2.1 1.6 2.2 3.7 2.3-1.2 1.9 1 .5 2.3h4l.5-2.3 1.9-1 2.3 1.2 2.2-3.7-2.1-1.6v-2.2l2.1-1.6-2.2-3.7-2.2 1.4-2-.9L14 3z"/>,
-    leaf: <path d="M12 2C15 6 20 10 18 15c-1 2.6-3.5 4-5.3 4.2L12.7 22h-1.4v-2.8C9 19 6 16.9 5.8 14.2 5.5 10 9 6 12 2Z"/>,
-    'christmas-tree': <path d="M12 2l4 6h-2l4 5h-2l4.5 5H14v4h-4v-4H3.5L8 13H6l4-5H8z"/>,
-    egg: <path d="M12 2c3.6 0 7 6.6 7 12a7 7 0 0 1-14 0c0-5.4 3.4-12 7-12Z"/>,
-    snowflake: <path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M3.8 10.5l4.1-1.1-1.1-4.1m13.4 8.2-4.1 1.1 1.1 4.1m-13.4-5.2 4.1 1.1-1.1 4.1m13.4-8.2-4.1-1.1 1.1-4.1"/>,
-    'crescent-moon': <path d="M17.5 3.9A8.8 8.8 0 1 0 17.5 20.1 8.9 8.9 0 0 1 17.5 3.9Z"/>,
-    bell: <path d="M12 3c-3.1 0-5 2.4-5 6 0 3-1.3 5.2-3 7-.6.7.5 1.8 8 1.8s8.6-1.1 8-1.8c-1.7-1.8-3-4-3-7 0-3.6-1.9-6-5-6ZM9.7 18a2.3 2.3 0 0 0 4.6 0"/>,
-    'scalloped-medallion': <path d="M12 3c1.7-1.4 3.4-.7 4.1 1.4 2.2-.3 3.4 1 3.1 3.1 2.1.7 2.8 2.5 1.4 4.1 1.4 1.7.7 3.4-1.4 4.1.3 2.2-1 3.4-3.1 3.1-.7 2.1-2.5 2.8-4.1 1.4-1.7 1.4-3.4.7-4.1-1.4-2.2.3-3.4-1-3.1-3.1-2.1-.7-2.8-2.5-1.4-4.1-1.4-1.7-.7-3.4 1.4-4.1-.3-2.2 1-3.4 3.1-3.1C8.6 2.3 10.3 1.6 12 3Z"/>,
-    ghost: <path d="M12 3c4.2 0 6 3.7 6 7 0 3.1 1.6 5.4 2.3 8-1 2.7-3.9 2.7-5.3.8-1.4 2.8-4.3 2.8-5.7.3-1.8 2.1-4.6 1.2-5.6-.9C4.8 15 6 13 6 10c0-3.7 1.9-7 6-7zM10 10v1m4-1v1m-2.3 3h.6"/>,
-    flower: <path d="M12 7c-5.7-7.9-10.6 1.4-5.2 4.3-7.8 1.5-1.9 10.1 2.4 6.4 1.4 6.3 9.5 5.3 6.4-1.2 6.5 3.4 8.5-6.7 2-6.7C22 4.4 13.1.8 12 7zM12 10a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8z"/>,
-    butterfly: <path d="M12 10C10 6 4 2 3 6c-.7 3.4 1.8 6.4 4.8 7.3C3 15.1 4.5 21 9 19.3c1.2-.5 2-1.7 3-3.4 1 1.7 1.8 2.9 3 3.4 4.5 1.7 6-4.2 1.2-6C19.2 12.4 21.7 9.4 21 6c-1-4-7 0-9 4zM12 10c0-2.2-.7-3.7-2.1-5m2.1 5c0-2.2.7-3.7 2.1-5"/>,
-};
-
-export function ShapeTools({ onAdd, onImport, onBitmap, onModel, onText }: {
-    onAdd: (shape: Shape) => void;
-    onImport: (scoring: boolean) => void;
-    onBitmap: () => void;
-    onModel: () => void;
-    onText: () => void;
-}) {
-    return <div className="shape-tools" role="group" aria-label={t("Add layers")}>
-        {(Object.keys(shapeIcons) as (keyof typeof shapeIcons)[]).map(shape => <button key={shape} aria-label={t("Add {shape}", { shape: t(label(shape)) })} onClick={() => onAdd(shape)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">{shapeIcons[shape]}</svg><span>{t(label(shape))}</span>
-        </button>)}
-        <div className="tool-divider"/>
-        <button onClick={() => onImport(false)}>{t("Import shape")}</button>
-        <button onClick={onBitmap}>{t("Import bitmap")}</button>
-        <button onClick={onModel}>{t("Import GLB")}</button>
-        <button onClick={onText}>{t("Add text")}</button>
-        <button onClick={() => onImport(true)}>{t("Import scoring")}</button>
-    </div>;
 }
 
 export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove }: {

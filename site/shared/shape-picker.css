@@ -1,0 +1,91 @@
+.shape-picker {
+    width: min(41rem, calc(100% - 1.5rem));
+    max-height: calc(100dvh - 1.5rem);
+    padding: 0;
+    overflow: hidden;
+}
+
+.shape-picker[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.shape-picker-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: .875rem clamp(.75rem, 3vw, 1.25rem);
+    border-block-end: 1px solid var(--frame);
+}
+
+.shape-picker-heading h2 {
+    font: 700 1.9rem / 1 var(--display);
+}
+
+.shape-picker-heading p {
+    margin-top: .35rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.shape-picker-body {
+    min-height: 0;
+    overflow: auto;
+    padding: .875rem clamp(.75rem, 3vw, 1.25rem) 1.15rem;
+    overscroll-behavior: contain;
+}
+
+.shape-picker-body section + section {
+    margin-top: .9rem;
+}
+
+.shape-picker-body h3 {
+    margin: 0 0 .45rem;
+    font-size: .875rem;
+    font-weight: 600;
+}
+
+.shape-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 5.1rem), 1fr));
+    gap: .35rem;
+}
+
+.suite-dialog .shape-choice {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: .3rem;
+    min-width: 0;
+    min-height: 4.2rem;
+    padding: .35rem .25rem;
+    text-align: center;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+}
+
+.shape-choice svg {
+    width: 1.55rem;
+    height: 1.55rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.55;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+@media (max-width: 470px) {
+    .shape-picker-grid {
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 4.4rem), 1fr));
+    }
+
+    .suite-dialog .shape-choice {
+        min-height: 3.75rem;
+    }
+
+    .shape-choice span {
+        font-size: .8rem;
+        hyphens: auto;
+    }
+}

@@ -166,8 +166,10 @@ bitmap output controls.
   ChromaCarve’s AI-generated, royalty-free GLBs. Share the files, thumbnails,
   and usage notes. Selecting a sample opens it in the same GLB dialog as a
   local file.
-- Share CutCharm’s procedural shape picker, property controls, and geometry
-  generators with InlayFit. The same parameters and seed produce the same
+- CutCharm uses the [shared shape picker](site/shared/ShapePicker.tsx) and
+  [shape icons](site/shared/shape-icons.tsx). Tools supply their choices and
+  the actions those choices trigger. Share the procedural property controls
+  and geometry generators with InlayFit. The same parameters and seed produce the same
   outline in both tools. CutCharm can use it in an ornament, and InlayFit can
   use it as an insert or receiving shape.
 
