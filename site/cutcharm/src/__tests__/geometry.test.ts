@@ -106,7 +106,7 @@ describe('manufacturing geometry', () => {
     it('keeps an empty design editable and blocks empty export', () => {
         const p = initial([]);
         p.woods[0].bridges = [{ id: 'leftover', a: { X: 0, Y: 0 }, b: { X: 10, Y: 0 }, width: 2 }];
-        expect(compile(p)).toMatchObject({ material: [], parts: [], hanging: null, fragile: false });
+        expect(compile(p)).toMatchObject({ material: [], parts: [], hanging: null });
         expect(() => svgExport(p)).toThrow('Add retained material');
     });
 

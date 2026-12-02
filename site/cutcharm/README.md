@@ -18,8 +18,8 @@ Use **Open** to load a project file exported from Ornament Studio.
   row’s **⋯** menu. The picker names the destination material and groups built-in
   shapes and text under **Create**. SVG, bitmap, 3D models, and SVG scoring are under
   **Import**. Click a shape or its row to edit its properties.
-- Open **⋯** on the selected row to duplicate or delete a shape layer, or to
-  delete a material layer. Right-clicking a row opens the same actions.
+- Open **⋯** on the selected row for **Duplicate shape**, **Delete shape**, or
+  **Delete material layer**. Right-clicking a row opens the same actions.
 - **Uniform scaling** in Properties links the width and height of a Circle or
   Rectangle. Turn it off to edit the dimensions independently or drag the
   corner along either of the shape's axes. Start with a Circle to make an
@@ -203,17 +203,17 @@ requires WebGL. GLB import supports uncompressed meshes.
 
 ## Fabrication
 
-Select a material layer and open **Connections** to suggest bridges or draw a
-bridge with two points.
+Select a material layer and open **Connections** to check the piece count,
+suggest bridges, or draw a bridge with two points.
 Bridge ends extend into the material where there is room, so the sides stay
-parallel through the joint. Click a bridge in Design, then drag either endpoint
-handle or edit its coordinates in Properties. Press Delete to remove it. If a
-design edit leaves a bridge detached, the editor removes it as part of that
-edit. Undo restores the edit and its bridges.
+parallel through the joint. Click a bridge in Design to change its width or
+endpoint coordinates in Properties. You can also drag either endpoint handle.
+Press Delete to remove a selected bridge. If a design edit leaves a bridge
+detached, the editor removes it as part of that edit. Undo restores the edit
+and its bridges.
 Orange areas in Design indicate disconnected material. Export requires a connected
 assembly. Separate cutouts on a sheet can be glued to the next sheet wherever
-their faces overlap. Narrow-feature warnings estimate geometry with an erosion
-check. Actual strength depends on the stock, glue, and cutting settings.
+their faces overlap.
 
 Open **Hanging loop** and choose a layer under **Loop material**. **Backmost**
 uses the backmost visible layer with cut material, which is also the default

@@ -178,10 +178,10 @@ try {
   await expect(circleActions.locator('svg')).toHaveCount(1);
   const circleMenu = page.getByRole('menu', { name: 'Actions for Circle', exact: true });
   await circleActions.press('Enter');
-  const duplicateCircle = circleMenu.getByRole('menuitem', { name: 'Duplicate layer' });
+  const duplicateCircle = circleMenu.getByRole('menuitem', { name: 'Duplicate shape' });
   await expect(duplicateCircle).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(circleMenu.getByRole('menuitem', { name: 'Delete layer' })).toBeFocused();
+  await expect(circleMenu.getByRole('menuitem', { name: 'Delete shape' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(circleMenu).toBeHidden();
   await expect(circleActions).toBeFocused();
@@ -194,7 +194,7 @@ try {
   await duplicateCircle.click();
   await expect(stack.first()).toHaveText('Circle copy');
   await button('Actions for Circle copy').click();
-  await page.getByRole('menuitem', { name: 'Delete layer', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete shape', exact: true }).click();
   await expect(stack).toHaveText(['Circle']);
 
   for (const view of ['Design', 'Cut layout']) {
@@ -868,6 +868,10 @@ try {
   await select('Mode').selectOption('outlined');
   await add('Circle', 'Island', 28);
   await openControls('Connections');
+  const connections = page.locator('details.project-controls').filter({ has: page.locator('summary').filter({ hasText: 'Connections' }) });
+  await expect(connections.locator('.connection-status')).toHaveText('2 pieces');
+  await expect(connections.getByRole('button')).toHaveText(['Suggest bridges', 'Draw bridge']);
+  await expect(connections.locator('.field, .hint')).toHaveCount(0);
   await expect(exportSvg).toBeDisabled();
   await button('Suggest bridges').click();
   const accept = page.getByRole('button', { name: /^Accept \d+$/ });
@@ -877,6 +881,8 @@ try {
   await button('Suggest bridges').click();
   await accept.click();
   await expect(exportSvg).toBeEnabled();
+  await expect(connections.locator('.connection-status')).toHaveText('Connected');
+  await expect(connections.getByRole('button')).toHaveText(['Suggest bridges', 'Draw bridge']);
 
   const bridgeHits = preview.locator('.bridge-hit');
   const clickBridge = async () => {
@@ -913,6 +919,13 @@ try {
   await page.mouse.click(end.x, end.y);
   await expect(exportSvg).toBeEnabled();
   await clickBridge();
+  const bridgeWidth = field('Width (mm)');
+  await expect(bridgeWidth).toHaveValue('2');
+  const withDefaultBridge = await material.getAttribute('d');
+  await bridgeWidth.fill('3');
+  await bridgeWidth.press('Tab');
+  await expect(material).not.toHaveAttribute('d', withDefaultBridge);
+  await expect(exportSvg).toBeEnabled();
   const bridgeEnds = preview.locator('.bridge-endpoint-handle');
   await expect(bridgeEnds).toHaveCount(2);
   const bridgeEnd = endpoint => preview.locator(`.bridge-endpoint-handle[data-endpoint="${endpoint}"]`);
@@ -1463,7 +1476,7 @@ try {
   await expect(page.getByText('The selected layer needs visible material for the loop.')).toBeHidden();
   await woodRow('Middle').click({ button: 'right' });
   const middleMenu = page.getByRole('menu', { name: 'Actions for Middle' });
-  await expect(middleMenu.getByRole('menuitem', { name: 'Duplicate layer' })).toHaveCount(0);
+  await expect(middleMenu.getByRole('menuitem', { name: 'Duplicate shape' })).toHaveCount(0);
   await middleMenu.getByRole('menuitem', { name: 'Delete material layer' }).click();
   await expect(woodNames).toHaveText(['Front', 'Back']);
   await expect(loopMaterial).toHaveValue('');
@@ -1520,10 +1533,10 @@ try {
   const menuBounds = await mobileMenu.boundingBox();
   assert(menuBounds.x >= 0 && menuBounds.y >= 0 && menuBounds.x + menuBounds.width <= 390 && menuBounds.y + menuBounds.height <= 844);
   await mobile.screenshot({ path: 'test-results/cutcharm-layer-menu-mobile.png' });
-  await mobileMenu.getByRole('menuitem', { name: 'Duplicate layer' }).tap();
+  await mobileMenu.getByRole('menuitem', { name: 'Duplicate shape' }).tap();
   await expect(mobile.locator('.layer-name strong').first()).toHaveText('Circle copy');
   await mobile.getByRole('button', { name: 'Actions for Circle copy', exact: true }).tap();
-  await mobile.getByRole('menuitem', { name: 'Delete layer', exact: true }).tap();
+  await mobile.getByRole('menuitem', { name: 'Delete shape', exact: true }).tap();
   await expect(mobile.locator('.layer-name strong')).toHaveText(['Circle']);
   await mobile.getByRole('button', { name: 'New', exact: true }).tap();
   const mobilePicker = await openShapePicker(mobile, 'tap');
@@ -1608,6 +1621,10 @@ try {
     'Bild (PNG, JPG)', 'Vektor (SVG)', 'Vektor als Gravur (SVG)', '3D-Modell (GLB, STL, OBJ)', '3D-Modellbeispiele',
   ]);
   await germanPicker.getByRole('button', { name: 'Formauswahl schließen' }).tap();
+  await mobile.locator('.layer-name').first().tap();
+  await mobile.locator('.layer.selected[data-layer-id] .layer-menu-trigger').tap();
+  await expect(mobile.getByRole('menu').getByRole('menuitem')).toHaveText(['Form duplizieren', 'Form löschen']);
+  await mobile.keyboard.press('Escape');
   await mobile.getByRole('button', { name: '3D-Vorschau' }).tap();
   await expect(mobile.locator('.three-preview canvas')).toBeVisible();
   await expect(mobile.locator('.three-preview')).toHaveCSS('background-color', 'rgb(25, 45, 37)');

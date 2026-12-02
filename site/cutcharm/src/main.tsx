@@ -694,7 +694,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const pieceCount = r?.parts.length ?? 0;
     const renderedWoods = (view === 'cut' ? layout?.sections : r?.woods) ?? [];
     const displayBounds = view === 'cut' ? layout?.bounds : pieceCount ? r?.bounds : undefined;
-    let stageHint = chosen ? 'Drag to move · Arrow keys nudge 0.5 mm' : 'Select a layer to edit';
+    let stageHint = chosen ? 'Drag to move · Arrow keys nudge 0.5 mm' : 'Select a shape to edit';
     if (showLoop) stageHint = 'Drag the loop along the outline';
     if (chosenBridge) stageHint = 'Drag the bridge ends · Delete to remove';
     if (view === 'cut' || panMode || spaceHeld || panning) stageHint = 'Drag to pan · Scroll to zoom';
@@ -804,8 +804,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 </details>
                 <details className="project-controls">
                     <summary>{t("Connections")} <span className={`connection-status ${connected ? 'good' : ''}`}>{connected ? t("Connected") : pieceCount ? t("{count} pieces", { count: pieceCount }) : ''}</span></summary>
-                    {p.woods.length > 1 && <p className="hint">{t("Bridges for {material}", { material: activeWood.name || t("selected material") })}</p>}
-                    <Num label={t("Bridge width (mm)")} value={p.bridgeWidth} min={.5} max={10} step={.1} onChange={bridgeWidth => patch({ bridgeWidth })}/>
                     <div className="pair">
                         <button disabled={pending || searchingBridges || (activeCut?.parts.length ?? 0) < 2 || bridgeCount >= 100} onClick={() => void findBridges()}>{t("Suggest bridges")}</button>
                         <button disabled={!drawingBridge && (pending || !activeCut || bridgeCount >= 100)} onClick={() => { setDrawingBridge(!drawingBridge); setBridgeStart(null); setView('material'); setPanMode(false); }}>{drawingBridge ? t("Cancel bridge") : t("Draw bridge")}</button>
@@ -814,11 +812,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                         <button onClick={() => { patchWood({ bridges: [...activeWood.bridges, ...proposals.slice(0, 100 - bridgeCount)] }); setMessage(''); }}>{t("Accept {count}", { count: Math.min(proposals.length, 100 - bridgeCount) })}</button>
                         <button onClick={() => { setProposals([]); setMessage(''); }}>{t("Discard")}</button>
                     </div>}
-                    {!!activeWood.bridges.length && <div className="bridge-list">
-                        {activeWood.bridges.map((bridge, i) => <button key={bridge.id} aria-pressed={bridge.id === selectedBridge}
-                            onClick={() => { selectBridge(bridge.id); selectView('material'); }}>{t("Bridge {number}", { number: i + 1 })}</button>)}
-                    </div>}
-                    {activeCut?.fragile && <p className="hint">{t("Some details are narrower than the bridge width.")}</p>}
                 </details>
                 <details className="project-controls">
                     <summary>{t("Export settings")}</summary>
@@ -913,9 +906,9 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                             <g transform={selectionTransform}>
                                 <rect x={selectedBounds.x} y={selectedBounds.y} width={selectedBounds.w} height={selectedBounds.h} vectorEffect="non-scaling-stroke"/>
                                 <circle className="scale-handle" cx={selectedBounds.x + selectedBounds.w} cy={selectedBounds.y + selectedBounds.h}
-                                    r={span * .012} vectorEffect="non-scaling-stroke" onPointerDown={e => startTransform(e, 'scale')}><title>{t("Resize layer")}</title></circle>
+                                    r={span * .012} vectorEffect="non-scaling-stroke" onPointerDown={e => startTransform(e, 'scale')}><title>{t("Resize shape")}</title></circle>
                                 <circle className="rotate-handle" cx={selectedBounds.x + selectedBounds.w / 2} cy={selectedBounds.y - span * .03}
-                                    r={span * .012} vectorEffect="non-scaling-stroke" onPointerDown={e => startTransform(e, 'rotate')}><title>{t("Rotate layer")}</title></circle>
+                                    r={span * .012} vectorEffect="non-scaling-stroke" onPointerDown={e => startTransform(e, 'rotate')}><title>{t("Rotate shape")}</title></circle>
                             </g>
                         </g>}
                         {view === 'material' && patternCenter && !drawingBridge && <g className="pattern-origin" transform={`translate(${patternCenter.X} ${patternCenter.Y})`}>

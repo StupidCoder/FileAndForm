@@ -959,18 +959,18 @@ export function compile(p: Project) {
     const woods = body.flatMap((wood, index) => {
         const material = loop ? loop.woods[index].material : wood.material;
         if (!material.length) return [];
-        const parts = components(material), eroded = offset(material, -p.bridgeWidth / 2);
+        const parts = components(material);
         const elevation = depth;
         depth += wood.thickness;
         return [{ id: wood.id, thickness: wood.thickness, color: wood.color, elevation, material, parts,
             scores: clipLines(wood.scores, material), scoreFills: components(boolean(wood.scoreFills, material, 'intersection')),
             wasteCuts: p.wasteRelief?.enabled ? wasteGridCuts(material, parts, p.wasteRelief.spacing) : [],
-            fragile: !eroded.length || components(eroded).length > parts.length, bounds: bounds(material) }];
+            bounds: bounds(material) }];
     });
     const material = woods.length > 1 ? boolean(woods.flatMap(wood => wood.material)) : woods[0]?.material ?? [];
     return { woods, depth, material, parts: assemblyParts(woods), bounds: bounds(material),
         scores: woods.flatMap(wood => wood.scores), scoreFills: woods.flatMap(wood => wood.scoreFills),
-        hanging: loop ? loop.hanging : null, fragile: woods.some(wood => wood.fragile),
+        hanging: loop ? loop.hanging : null,
         detachedBridgeIds: body.flatMap(wood => wood.detachedBridgeIds) };
 }
 

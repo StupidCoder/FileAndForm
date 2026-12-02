@@ -78,7 +78,7 @@ function LayerMenu({ name, onAddShape, onDuplicate, onDelete, canDelete }: {
     const id = useId();
     const trigger = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
-    const label = t("Actions for {name}", { name: name || t(onDuplicate ? "Layer" : "Material layer") });
+    const label = t("Actions for {name}", { name: name || t(onDuplicate ? "Shape" : "Material layer") });
     const actions = (panel: HTMLDivElement) => [...panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     const handleKeys = (event: KeyboardEvent<HTMLDivElement>) => {
         event.stopPropagation();
@@ -123,9 +123,9 @@ function LayerMenu({ name, onAddShape, onDuplicate, onDelete, canDelete }: {
             }}>
             {onAddShape && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog"
                 onClick={() => run(onAddShape)}>{t("Add shape…")}</button>}
-            {onDuplicate && <button type="button" role="menuitem" tabIndex={-1} onClick={() => run(onDuplicate)}>{t("Duplicate layer")}</button>}
+            {onDuplicate && <button type="button" role="menuitem" tabIndex={-1} onClick={() => run(onDuplicate)}>{t("Duplicate shape")}</button>}
             <button type="button" role="menuitem" tabIndex={-1} disabled={!canDelete}
-                onClick={() => run(onDelete)}>{t(onDuplicate ? "Delete layer" : "Delete material layer")}</button>
+                onClick={() => run(onDelete)}>{t(onDuplicate ? "Delete shape" : "Delete material layer")}</button>
         </div>
     </>;
 }
@@ -278,7 +278,7 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
     onChange: (layer: Layer) => void;
     onText: (text: string, font: 'outline' | 'single') => void;
 }) {
-    if (!layer) return <section><h2>{t("Properties")}</h2><p className="hint">{t("Select a layer on the canvas or in the list.")}</p></section>;
+    if (!layer) return <section><h2>{t("Properties")}</h2><p className="hint">{t("Select a shape on the canvas or in the list.")}</p></section>;
     const gear = layer.type === 'shape' && layer.shape === 'gear' ? gearProfile(layer) : undefined;
     const pattern = layer.type === 'shape' ? layerFillPattern(layer) : undefined;
     const resizableAxes = hasResizableAxes(layer);
