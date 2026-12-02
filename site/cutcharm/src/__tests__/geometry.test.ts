@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { foliageLayout } from '../foliage';
 import { area, boolean, bounds, circle, clipLines, compile, components, cutLayout, layerOutline, offset, pathData, rect, solid, stroke, suggestBridges, svgExport, transform } from '../geometry';
 import { DEFAULT_WASTE_RELIEF, initial, parseProject, scoreLayer, shapeLayer, woodLayer, FILL_PATTERNS, LEAF_STYLES, PACKED_SHAPES, SHAPES, TREE_CROWNS, type Bridge, type Layer, type Project } from '../model';
 import nested from '../../examples/nested.ornament.json';
@@ -668,6 +669,20 @@ describe('shape layers', () => {
         const cutouts = material.filter(path => area(path) < 0).map(solid);
         expect(cutouts.length).toBeGreaterThan(10);
         expect(cutouts.every(path => offset([path], -.39).length > 0)).toBe(true);
+    });
+
+    it('smooths short bends in a dense circular Flowering vines layout', () => {
+        const cavity = [circle(30.5, 0, 0)];
+        const { vines } = foliageLayout(cavity, bounds(cavity), { X: 0, Y: 0 }, {
+            count: 30, flowerShare: .30, seed: 0, smoothing: 3.35, clip: line => clipLines([line], cavity),
+        });
+        const turns = vines.flatMap(({ path }) => path.slice(1, -1).map((b, i) => {
+            const a = path[i], c = path[i + 2];
+            const incoming = Math.atan2(b.Y - a.Y, b.X - a.X), outgoing = Math.atan2(c.Y - b.Y, c.X - b.X);
+            return Math.acos(Math.cos(outgoing - incoming)) * 180 / Math.PI;
+        }));
+        expect(vines.length).toBeGreaterThan(10);
+        expect(Math.max(...turns)).toBeLessThan(28);
     });
 
     it('fits seeded Flowering vines around a hole and into a concave outline', () => {

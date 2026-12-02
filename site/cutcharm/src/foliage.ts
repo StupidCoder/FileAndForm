@@ -4,7 +4,8 @@ import { seededRange } from './patternRandom';
 import { voronoiCells } from './voronoi';
 
 type Site = Point & { flower: boolean };
-type Cell = { site: Site; boundary: Point[]; guides: Paths; tips: Point[] };
+type Anchor = { point: Point; tangent: Point };
+type Cell = { site: Site; boundary: Point[]; guides: Paths; tips: Anchor[] };
 type Layout = { vines: { path: Point[]; taper: boolean }[]; cells: Cell[] };
 type Node = { point: Point; edges: number[] };
 type Edge = { a: number; b: number; owners: number[] };
@@ -62,32 +63,61 @@ function sharedEdges(cells: Paths) {
     return [...edges.values()].filter(edge => edge.owners.length === 2);
 }
 
-function smoothPath(nodes: Point[], vary: ReturnType<typeof seededRange>): Paths {
-    const path = [nodes[0]];
-    for (let i = 1; i < nodes.length; i++) {
-        const a = nodes[i - 1], b = nodes[i], middle = mix(a, b, .5);
-        const amount = vary(.09, .16) * (i % 2 ? 1 : -1);
-        path.push(point(middle.X - (b.Y - a.Y) * amount, middle.Y + (b.X - a.X) * amount), b);
+function smoothPath(path: Point[], smoothing: number, parent?: Point): Paths {
+    const lengths = [0], integrals = [point(0, 0)];
+    for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1], b = path[i], length = distance(a, b), sum = integrals[i - 1];
+        lengths.push(lengths[i - 1] + length);
+        integrals.push(point(sum.X + (a.X + b.X) * length / 2, sum.Y + (a.Y + b.Y) * length / 2));
     }
-    const tangents = path.map((p, index) => {
-        const before = path[Math.max(0, index - 1)], after = path[Math.min(path.length - 1, index + 1)];
-        const limit = .30 * Math.min(index ? distance(before, p) : Infinity,
-            index + 1 < path.length ? distance(p, after) : Infinity);
-        const length = distance(before, after);
-        const scale = length > 0 ? limit / length : 0;
-        return point((after.X - before.X) * scale, (after.Y - before.Y) * scale);
+    const last = path.length - 1, total = lengths[last];
+    if (total < .001) return [];
+    // Average over a fixed distance so short Voronoi edges cannot introduce sharp bends.
+    // Reflect the curve through both endpoints to preserve its rim and branch attachments.
+    const radius = Math.min(smoothing, total * .4);
+    function integralAt(s: number): Point {
+        if (s < 0) {
+            const reflected = integralAt(-s);
+            return point(reflected.X + 2 * s * path[0].X, reflected.Y + 2 * s * path[0].Y);
+        }
+        if (s > total) {
+            const reflected = integralAt(2 * total - s);
+            return point(reflected.X + 2 * (s - total) * path[last].X, reflected.Y + 2 * (s - total) * path[last].Y);
+        }
+        const i = lengths.findIndex(length => length > s) - 1;
+        if (i < 0) return integrals[last];
+        const step = s - lengths[i], sum = integrals[i];
+        const middle = mix(path[i], path[i + 1], step / (2 * (lengths[i + 1] - lengths[i])));
+        return point(sum.X + step * middle.X, sum.Y + step * middle.Y);
+    }
+    function averaged(s: number): Point {
+        const a = integralAt(s - radius), b = integralAt(s + radius);
+        return point((b.X - a.X) / (2 * radius), (b.Y - a.Y) / (2 * radius));
+    }
+    // Let a side vine sweep out of its parent before returning to its own route.
+    const transition = parent ? Math.min(smoothing * 2, lengths[1] * .9) : 0;
+    const ahead = averaged(radius * .05);
+    const heading = unit(path[0], ahead);
+    const lead = parent ? turnToward(path[0], ahead, parent, .65) : heading;
+    return path.slice(1).map((_, i) => {
+        const span = lengths[i + 1] - lengths[i];
+        const steps = Math.max(12, Math.ceil(span / (radius / 5)));
+        return Array.from({ length: steps + 1 }, (_, step) => {
+            if (i === 0 && step === 0) return path[0];
+            if (i === last - 1 && step === steps) return path[last];
+            const s = lengths[i] + span * step / steps;
+            const p = averaged(s);
+            if (s >= transition) return p;
+            const deviation = s * (1 - s / transition) ** 2;
+            return point(p.X + (lead.X - heading.X) * deviation, p.Y + (lead.Y - heading.Y) * deviation);
+        });
     });
-    const segments = path.slice(1).map((end, i) => {
-        const start = path[i], a = tangents[i], b = tangents[i + 1];
-        return cubicPoints(start, point(start.X + a.X, start.Y + a.Y), point(end.X - b.X, end.Y - b.Y), end, 6);
-    });
-    return nodes.slice(1).map((_, i) => [...segments[i * 2], ...segments[i * 2 + 1].slice(1)]);
 }
 
 export function foliageLayout(region: Paths, box: Bounds, origin: Point, options: {
-    count: number; flowerShare: number; seed: number; clip: (line: Point[]) => Paths;
+    count: number; flowerShare: number; seed: number; smoothing: number; clip: (line: Point[]) => Paths;
 }): Layout {
-    const { count, flowerShare, seed, clip } = options;
+    const { count, flowerShare, seed, smoothing, clip } = options;
     const sites = sampleSites(region, box, count, flowerShare, seed);
     const { x, y, w, h } = box;
     // Pad the tessellation so its outer edges lie beyond the artwork.
@@ -162,15 +192,14 @@ export function foliageLayout(region: Paths, box: Bounds, origin: Point, options
     }
 
     const vines: Layout['vines'] = [];
-    const bend = seededRange(seed ^ 0x7d7a29b3);
-    function route(root: number, first: number) {
-        const path = [nodes[root].point], links: number[] = [];
+    function route(root: number, first: number, parent?: Anchor) {
+        const path = [parent?.point ?? nodes[root].point], links: number[] = [], joints: number[] = [];
         let node = root, edge: number | undefined = first;
         while (edge !== undefined) {
             links.push(edge);
             node = otherEnd(edge, node);
             path.push(nodes[node].point);
-            for (const side of children[node].slice(1)) route(node, side);
+            joints.push(node);
             edge = children[node][0];
         }
         const taper = !anchors.has(node);
@@ -178,11 +207,17 @@ export function foliageLayout(region: Paths, box: Bounds, origin: Point, options
             const end = path.length - 1;
             path[end] = mix(path[end - 1], path[end], .72);
         }
-        const segments = smoothPath(path, bend);
+        const segments = smoothPath(path, smoothing, parent?.tangent);
+        if (!segments.length) return;
         for (const [i, section] of segments.entries()) {
             for (const owner of edges[links[i]].owners) cells[owner].guides.push(section);
+            for (const side of children[joints[i]].slice(1)) route(joints[i], side, anchorAt(section, section.length - 1));
         }
-        if (taper) for (const owner of edges[links[links.length - 1]].owners) cells[owner].tips.push(path[path.length - 1]);
+        if (taper) {
+            const section = segments[segments.length - 1];
+            const tip = anchorAt(section, section.length - 1);
+            for (const owner of edges[links[links.length - 1]].owners) cells[owner].tips.push(tip);
+        }
         vines.push({ path: segments.flatMap((section, i) => i ? section.slice(1) : section), taper });
     }
     for (const { id } of starters) {
@@ -192,6 +227,30 @@ export function foliageLayout(region: Paths, box: Bounds, origin: Point, options
         for (const branch of children[id]) route(id, branch);
     }
     return { vines, cells };
+}
+
+function unit(a: Point, b: Point): Point {
+    const length = distance(a, b) || 1;
+    return point((b.X - a.X) / length, (b.Y - a.Y) / length);
+}
+
+function anchorAt(path: Point[], index: number): Anchor {
+    return { point: path[index], tangent: unit(path[Math.max(0, index - 1)], path[Math.min(path.length - 1, index + 1)]) };
+}
+
+function turnToward(root: Point, end: Point, tangent: Point, amount: number): Point {
+    const direction = unit(root, end);
+    const facing = tangent.X * direction.X + tangent.Y * direction.Y;
+    return mix(direction, facing < 0 ? point(-tangent.X, -tangent.Y) : tangent, amount);
+}
+
+function shoot(anchor: Anchor, end: Point, width: number, terminal = false): Point[] {
+    const { point: root, tangent } = anchor;
+    const length = distance(root, end);
+    const lead = terminal ? tangent : turnToward(root, end, tangent, .65);
+    const handle = terminal ? Math.min(length * .62, width * 7) : Math.min(length * .39, width * 3);
+    return taperedStroke(cubicPoints(root,
+        point(root.X + lead.X * handle, root.Y + lead.Y * handle), mix(root, end, .72), end, 20), width, width);
 }
 
 function blade(base: Point, tip: Point, span: number): Point[] {
@@ -215,22 +274,25 @@ function bloom(center: Point, radius: number, petals: number, phase: number): Po
 export function* foliageMotifs(cell: Cell, width: number, minimum: number, seed: number) {
     const vary = seededRange(seed);
     const { site, boundary, guides, tips } = cell;
-    const roots = guides.flatMap(path => [path[3], path[6], path[9]])
-        .sort((a, b) => distance(a, site) - distance(b, site)).slice(0, 7);
+    const roots = guides.flatMap(path => [.25, .5, .75].map(t => anchorAt(path, Math.round(t * (path.length - 1)))))
+        .sort((a, b) => distance(a.point, site) - distance(b.point, site)).slice(0, 7);
     const clearance = Math.sqrt(Math.min(...spans([boundary]).map(({ a, b }) => distanceSquaredToSegment(site, a, b))));
     const neck = Math.max(minimum, width * .54);
     const petalCount = Math.round(vary(4.5, 6.5)), phase = vary(0, 2 * Math.PI);
-    for (const root of site.flower ? [...tips, ...roots] : []) {
+    const flowerAnchors = site.flower ? [...tips, ...roots] : [];
+    for (const [i, anchor] of flowerAnchors.entries()) {
+        const root = anchor.point;
         const length = distance(root, site);
         if (length <= .01) continue;
         const radius = Math.min(clearance * .94, length * .89);
-        const branch = taperedStroke([root, site], neck, neck);
+        const branch = shoot(anchor, site, neck, i < tips.length);
         for (const scale of [1, .77, .57]) {
             const size = radius * scale;
             if (size >= neck) yield { root, parts: [branch, bloom(site, size, petalCount, phase)] };
         }
     }
-    for (const root of roots) {
+    for (const anchor of roots) {
+        const root = anchor.point;
         const far = [...boundary].sort((a, b) => distance(root, b) - distance(root, a)).slice(0, 2);
         const targets = [...far.map(corner => mix(site, corner, .78)), site];
         for (const target of targets) {
@@ -241,7 +303,7 @@ export function* foliageMotifs(cell: Cell, width: number, minimum: number, seed:
                 const base = mix(root, tip, .16), contact = mix(root, tip, .45);
                 const span = Math.min(length * .28, clearance * 1.04) * vary(.89, 1.11);
                 if (span < neck * .63) continue;
-                yield { root, parts: [taperedStroke([root, contact], neck, neck), blade(base, tip, span)] };
+                yield { root, parts: [shoot(anchor, contact, neck), blade(base, tip, span)] };
             }
         }
     }

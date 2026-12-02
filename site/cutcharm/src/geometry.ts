@@ -529,6 +529,7 @@ function foliageStrips(l: ShapeLayer, shape: Paths, origin: Point): Paths {
     const seed = l.patternSeed ?? 0;
     const { vines, cells } = foliageLayout(cavity, bounds(cavity), origin, {
         count, flowerShare: (l.foliageFlowers ?? DEFAULT_FOLIAGE_FLOWERS) / 100, seed,
+        smoothing: Math.max(width * 1.4, Math.sqrt(surface / count) * .34),
         clip: line => clipLines([line], cavity),
     });
     const stems = boolean(vines.flatMap(({ path, taper }) => taper
