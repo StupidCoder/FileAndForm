@@ -21,6 +21,16 @@ function clippedCell(cell: Point[], site: Point, neighbor: Point, inset: number)
     return clipped;
 }
 
+export function voronoiCells(domain: Point[], sites: Point[]): Paths {
+    return sites.map((site, index) => {
+        let cell = domain;
+        for (let i = 0; i < sites.length && cell.length; i++) {
+            if (i !== index) cell = clippedCell(cell, site, sites[i], 0);
+        }
+        return cell;
+    });
+}
+
 export function voronoiOpenings(box: Bounds, origin: Point, pitch: number, width: number, seed: number): Paths {
     const left = (box.x - origin.X) / pitch, top = (box.y - origin.Y) / pitch;
     const right = left + box.w / pitch, bottom = top + box.h / pitch;

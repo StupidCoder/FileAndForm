@@ -90,6 +90,13 @@ Use **Open** to load a project file exported from Ornament Studio.
   and curled branches and simplifies the detail when space is tight. **Pattern
   width** controls the stems. **Minimum feature** sets the narrowest stroke and
   skips cutouts that are too small to contain a circle of that diameter.
+- **Flowering vines** reserves space for leaves and blossoms with seeded
+  Voronoi cells. Curved vines follow selected cell edges and adapt to the outline.
+  **Cell density** sets the target number of cells, **Flowers (%)** controls how
+  many are reserved for blossoms, and the pattern center guides where the vines
+  start. **Pattern width** sets the main stem width. In cut fills, vines connect
+  to the rim and **Minimum feature** limits fine stems and tiny cutouts.
+  Inspired by [Lingdong Huang’s procedural floral patterns](https://www.media.mit.edu/projects/non-overlapping-floral-patterns/overview/).
 - **Star-and-cross lattice** repeats eight-pointed stars with crosses in the
   gaps. **Truchet curves** rotates paired quarter-circle arcs to form loops and
   meanders. Both use **Tile size**. Cut Truchet patterns join the arc networks so
@@ -102,7 +109,7 @@ Use **Open** to load a project file exported from Ornament Studio.
 - **Easter Egg** adds stripes, a zigzag, and two rows of dots. Use **Zigzags**
   to adjust the repeat across the shape. Cut fills punch the dots through
   connected bands, and scoring marks the dots directly on the material.
-- **Maze**, **Packed shapes**, **Voronoi**, **Bamboo spirals**, **Floral Filigree**, and
+- **Maze**, **Packed shapes**, **Voronoi**, **Bamboo spirals**, **Floral Filigree**, **Flowering vines**, and
   **Truchet curves** save a **Random seed**. Enter a seed to reuse a layout, or
   click the dice to generate a new one. This works in fill and scoring.
 - Drag the crosshair to move a fill independently, or set the pattern center

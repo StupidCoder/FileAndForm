@@ -670,6 +670,27 @@ describe('shape layers', () => {
         expect(cutouts.every(path => offset([path], -.39).length > 0)).toBe(true);
     });
 
+    it('fits seeded Flowering vines around a hole and into a concave outline', () => {
+        const outer = boolean([rect(-60, -45, 120, 90)], [rect(16, 5, 50, 45)], 'difference');
+        const paths = boolean(outer, [circle(9, -17, -10)], 'difference');
+        const layer = { ...shapeLayer('svg'), size: 120, paths, design: 'outlined' as const, pattern: 'flowering-vines' as const,
+            foliageDensity: 30, foliageFlowers: 36, foliageMinFeature: .7, patternSeed: 91, patternX: 10, patternRotation: 29 };
+        const p = project([layer]);
+        const saved = parseProject(JSON.stringify(p));
+        const cut = compile(saved);
+        const bare = compile(project([{ ...layer, pattern: 'none' }]));
+        const vines = boolean(cut.material, bare.material, 'difference');
+        expect(cut.parts).toHaveLength(1);
+        expect(vines.reduce((sum, path) => sum + area(path), 0)).toBeGreaterThan(100);
+        expect(hasWood(cut.material, -17, -10)).toBe(false);
+        expect(hasWood(cut.material, 40, 20)).toBe(false);
+        expect(boolean(cut.material, offset(layerOutline(layer), .005), 'difference')).toEqual([]);
+        expect(compile(p).material).toEqual(cut.material);
+        expect(compile(project([{ ...layer, patternSeed: 92 }])).material).not.toEqual(cut.material);
+        expect(compile(project([{ ...layer, foliageFlowers: 0 }])).material).not.toEqual(cut.material);
+        expect(svgExport(saved, cut)).toContain('id="cut"');
+    });
+
     it.each(SHAPES.filter(name => name !== 'svg'))('computes all fills for a %s', shape => {
         for (const pattern of FILL_PATTERNS) {
             const result = compile(project([{ ...shapeLayer(shape), design: 'outlined', pattern }]));

@@ -1,6 +1,7 @@
 import C, { type PolyNode } from './vendor/clipper.js';
 import {
     DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE, DEFAULT_FILIGREE_AXES,
+    DEFAULT_FOLIAGE_DENSITY, DEFAULT_FOLIAGE_FLOWERS,
     DEFAULT_SNOWFLAKE_BRANCHES, DEFAULT_SNOWFLAKE_WIDTH, DEFAULT_CRESCENT_THICKNESS, DEFAULT_BELL_FLARE,
     DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_TRUCHET_TILE, DEFAULT_VEIN_PAIRS,
     DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
@@ -16,6 +17,8 @@ import { singleText } from './single-line-text';
 import { voronoiOpenings } from './voronoi';
 import { growScrollwork } from './scrollwork';
 import { floralFiligree } from './floralFiligree';
+import { foliageLayout, foliageMotifs } from './foliage';
+import { taperedStroke } from './curves';
 import { leafOutline } from './leaf';
 import { bellOutline, butterflyProfile, cloudParts, cloverParts, flowerProfile, ghostProfile, gingerbreadProfile, scallopedOutline, snowflakeArms, treeParts } from './ornamentShapes';
 import { leaflessTreeParts, reshapeTree } from './treeShapes';
@@ -514,6 +517,55 @@ function leafVeinStrips(layer: ShapeLayer, shape: Paths, origin: Point, box: Ret
     return boolean(strips);
 }
 
+function foliageStrips(l: ShapeLayer, shape: Paths, origin: Point): Paths {
+    const cut = l.design === 'outlined';
+    const cavity = cut ? offset(shape, -l.border) : boolean(shape);
+    const minimum = l.foliageMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE;
+    const width = Math.max(l.width, minimum);
+    const surface = cavity.reduce((sum, path) => sum + area(path), 0);
+    const density = Math.round(l.foliageDensity ?? DEFAULT_FOLIAGE_DENSITY);
+    const count = Math.min(density, Math.floor(surface / (3.4 * width) ** 2));
+    if (count < 2) return [];
+    const seed = l.patternSeed ?? 0;
+    const { vines, cells } = foliageLayout(cavity, bounds(cavity), origin, {
+        count, flowerShare: (l.foliageFlowers ?? DEFAULT_FOLIAGE_FLOWERS) / 100, seed,
+        clip: line => clipLines([line], cavity),
+    });
+    const stems = boolean(vines.flatMap(({ path, taper }) => taper
+        ? [solid(taperedStroke(path, width, Math.max(minimum, width * .50)))] : stroke(path, width)));
+    if (!stems.length) return [];
+
+    const occupied = offset(stems, minimum);
+    const safeArea = offset(cavity, -minimum);
+    const ornament: Paths = [];
+    const hasArea = (paths: Paths) => paths.some(path => area(path) > .001);
+    for (const [index, cell] of cells.entries()) {
+        if (!cell.guides.length) continue;
+        const room = boolean([cell.boundary], safeArea, 'intersection');
+        if (!room.length) continue;
+        const blocked = boolean(occupied, room, 'intersection');
+        for (const { root, parts } of foliageMotifs(cell, width, minimum, seed ^ Math.imul(index + 1, 0x9e3779b1))) {
+            const motif = boolean(parts.map(solid));
+            const junction = [circle(width / 2 + minimum * 1.6, root.X, root.Y)];
+            const free = boolean(motif, junction, 'difference');
+            if (!free.length || hasArea(boolean(free, room, 'difference')) ||
+                hasArea(boolean(free, blocked, 'intersection')) ||
+                hasArea(boolean(motif, ornament, 'intersection')) ||
+                !hasArea(boolean(motif, stems, 'intersection'))) continue;
+            ornament.push(...motif);
+            occupied.push(...offset(motif, minimum));
+            break;
+        }
+    }
+
+    const filled = boolean(stems, ornament);
+    if (!cut) return filled;
+    // Every retained vine in openwork must reach the rim after clipping.
+    const rim = boolean(shape, cavity, 'difference');
+    return components(boolean(filled, shape, 'intersection'))
+        .filter(part => boolean(part, rim, 'intersection').length).flat();
+}
+
 function patternStrips(l: ShapeLayer, pattern: FillPattern, shape: Paths, rotation: number): Paths {
     const count = Math.round(l.count);
     const inverse = { x: 0, y: 0, rotation: -rotation };
@@ -521,6 +573,7 @@ function patternStrips(l: ShapeLayer, pattern: FillPattern, shape: Paths, rotati
     const origin = rotation ? transform([[center]], inverse)[0][0] : center;
     const patternSpace = rotation ? transform(shape, inverse) : shape;
     const box = bounds(patternSpace);
+    if (pattern === 'flowering-vines') return foliageStrips(l, patternSpace, origin);
     if (pattern === 'floral-filigree') {
         const size = rotation ? bounds(shape) : box;
         const minimum = l.filigreeMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE;
@@ -653,9 +706,9 @@ function outlineCutouts(l: ShapeLayer, shape: Paths): Paths {
     const pattern = layerFillPattern(l);
     if (!inside.length || !pattern) return inside;
     const cutouts = boolean(inside, fillPattern(l, pattern, shape), 'difference');
-    if (pattern !== 'floral-filigree') return cutouts;
+    if (pattern !== 'floral-filigree' && pattern !== 'flowering-vines') return cutouts;
     // Drop openings too small to contain even one feature of the requested width.
-    const minimum = l.filigreeMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE;
+    const minimum = (pattern === 'flowering-vines' ? l.foliageMinFeature : l.filigreeMinFeature) ?? DEFAULT_MIN_PATTERN_FEATURE;
     return components(cutouts).filter(part => offset(part, -minimum / 2).length).flat();
 }
 

@@ -129,6 +129,8 @@ export const t = createTranslator({
         "Flat": "Flach",
         "Flat base": "Flache Unterseite",
         "Flower": "Blüte",
+        "Flowering vines": "Blütenranken",
+        "Flowers (%)": "Blüten (%)",
         "Floral Filigree": "Florales Filigran",
         "Flower seed": "Blüten-Startwert",
         "Forked": "Gegabelt",

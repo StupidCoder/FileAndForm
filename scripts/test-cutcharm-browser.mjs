@@ -512,6 +512,33 @@ try {
   await expect(scoreFill).toHaveAttribute('d', /^M/);
   assert((await downloadText(page, exportSvg, 'ornament.svg')).includes('id="score-fill"'));
 
+  console.log('Checking outline-adaptive Flowering vines');
+  await select('Score pattern').selectOption('flowering-vines');
+  await expect(field('Flowers (%)')).toHaveValue('30');
+  await expect(scoreFill).toHaveAttribute('d', /^M/);
+  assert((await downloadText(page, exportSvg, 'ornament.svg')).includes('id="score-fill"'));
+  await button('New').click();
+  await add('Star', undefined, 110);
+  await select('Mode').selectOption('outlined');
+  await expect(exportSvg).toBeEnabled();
+  const foliageRim = await material.getAttribute('d');
+  await select('Fill pattern').selectOption('flowering-vines');
+  await expect(field('Cell density')).toHaveValue('24');
+  await expect(material).not.toHaveAttribute('d', foliageRim);
+  await expect(exportSvg).toBeEnabled();
+  await button('Fit').click();
+  await page.screenshot({ path: 'test-results/cutcharm-flowering-vines.png' });
+  const defaultFoliage = await material.getAttribute('d');
+  await field('Flowers (%)').fill('65');
+  await expect(material).not.toHaveAttribute('d', defaultFoliage);
+  await expect(exportSvg).toBeEnabled();
+  const moreFlowers = await material.getAttribute('d');
+  await button('Randomize seed').click();
+  await expect(material).not.toHaveAttribute('d', moreFlowers);
+  await expect(exportSvg).toBeEnabled();
+  const foliageProject = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
+  assert.equal(foliageProject.woods[0].layers[0].foliageFlowers, 65);
+
   console.log('Checking leaf styles and seed controls');
   await button('New').click();
   await add('Leaf', undefined, 120);
