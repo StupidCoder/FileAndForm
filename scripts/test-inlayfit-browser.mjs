@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { chromium, devices, expect } from '@playwright/test';
+import { encode } from 'fast-png';
+
+const origin = process.argv[2] || 'http://127.0.0.1:4184';
+const bitmap = (name, width, height, pixel) => ({
+  name, mimeType: 'image/png',
+  buffer: Buffer.from(encode({ width, height, channels: 4, depth: 8,
+    data: Uint8Array.from(Array.from({ length: width * height }, (_, i) => pixel(i % width, Math.floor(i / width))).flat()) })),
+});
+const photo = bitmap('stock.png', 100, 60, (x, y) => [120 + x, 72 + x, 45 + y, 255]);
+const artwork = bitmap('mark.png', 48, 48, (x, y) => x > 8 && x < 36 && y > 6 && y < 40 ? [41, 28, 12, 255] : [0, 0, 0, 0]);
+const vector = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M10 12h60v50H10z M4 3h6v4H4z"/><circle cx="100" cy="35" r="20" fill="#783322"/></svg>';
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+await mkdir('test-results', { recursive: true });
+
+function archive(bytes) {
+  const files = new Map();
+  for (let offset = 0; bytes.readUInt32LE(offset) === 0x04034b50;) {
+    const size = bytes.readUInt32LE(offset + 18);
+    const nameSize = bytes.readUInt16LE(offset + 26);
+    const name = bytes.toString('utf8', offset + 30, offset + 30 + nameSize);
+    const begin = offset + 30 + nameSize + bytes.readUInt16LE(offset + 28);
+    files.set(name, bytes.toString('utf8', begin, begin + size));
+    offset = begin + size;
+  }
+  return files;
+}
+async function download(page, button) {
+  const [file] = await Promise.all([page.waitForEvent('download'), button.click()]);
+  return readFile(await file.path());
+}
+async function chooseFile(page, button, payload) {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+  await chooser.setFiles(payload);
+}
+
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const tab = name => page.getByRole('tab', { name, exact: true });
+  const field = name => page.getByRole('spinbutton', { name, exact: true });
+  const section = name => page.getByRole('complementary', { name });
+
+  console.log('Opening the editable sample and previewing shared procedural grain');
+  await page.goto(origin);
+  await page.getByRole('link', { name: 'InlayFit', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'File & Form - InlayFit' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('Moon garden');
+  await expect(page.locator('#inlay-board-grain image')).toHaveAttribute('href', /^data:image\//, { timeout: 15000 });
+  await page.screenshot({ path: 'test-results/inlayfit-design.png' });
+  await button('Crescent Walnut').click();
+  await expect(field('Grain angle (°)')).toHaveValue('-23');
+  await field('Grain angle (°)').fill('-20');
+  await button('Undo').click();
+  await expect(field('Grain angle (°)')).toHaveValue('-23');
+  await button('Redo').click();
+  await expect(field('Grain angle (°)')).toHaveValue('-20');
+  const view = page.getByRole('img', { name: 'Inlay design preview' });
+  const home = await view.getAttribute('viewBox');
+  await button('Zoom in').click();
+  await expect(view).not.toHaveAttribute('viewBox', home);
+  await button('Fit').click();
+  await expect(view).toHaveAttribute('viewBox', home);
+
+  console.log('Rectifying a stock photo and checking stock placement in the cut file');
+  await tab('Stock').click();
+  await chooseFile(page, button('Add stock photo'), photo);
+  const photoDialog = page.getByRole('dialog', { name: 'Photograph stock' });
+  await expect(photoDialog.getByRole('img', { name: 'Straightened stock' })).toBeVisible();
+  await photoDialog.getByRole('button', { name: 'Corner 1', exact: true }).press('Shift+ArrowRight');
+  await photoDialog.getByRole('button', { name: 'Use stock photo', exact: true }).click();
+  await expect(button('Replace stock photo')).toBeVisible();
+  const stockPart = page.locator('.inlay-stage--stock .inlay-part.is-selected');
+  const before = await stockPart.getAttribute('d');
+  const position = +(await field('Stock X (mm)').inputValue());
+  await field('Stock X (mm)').fill(String(position + .5));
+  await expect(stockPart).not.toHaveAttribute('d', before);
+  const positioned = await stockPart.getAttribute('d');
+  const stockPhoto = await page.locator('#inlay-board-grain image').getAttribute('href');
+  assert.match(stockPhoto, /^data:image\//);
+  await page.screenshot({ path: 'test-results/inlayfit-stock.png' });
+
+  await tab('Cut layout').click();
+  await expect(page.locator('.inlay-stage--cut .inlay-part.is-selected')).toHaveAttribute('d', positioned);
+  const laser = archive(await download(page, button('Download job (ZIP)')));
+  assert.match(laser.get('base-openings.svg'), /width="164mm" height="112mm"/);
+  assert(laser.get('insert-stock-1.svg').includes(positioned));
+  assert.equal(JSON.parse(laser.get('job-settings.json')).origin, 'top-left of each stock');
+  await page.getByLabel('Receiving geometry').selectOption('cnc');
+  await field('Pocket depth (mm)').fill('2.5');
+  const cnc = archive(await download(page, button('Download job (ZIP)')));
+  assert(cnc.has('base-pockets.svg'));
+  assert.equal(JSON.parse(cnc.get('job-settings.json')).pocketDepth, 2.5);
+
+  console.log('Calibrating kerf, choosing clearance and restoring a saved profile');
+  await tab('Fit test').click();
+  const coupon = archive(await download(page, button('Download fit test (ZIP)')));
+  assert.match(coupon.get('fit-test-openings.svg'), /#0000ff.*#ff0000/);
+  assert.deepEqual(JSON.parse(coupon.get('fit-test-values.json')).clearancesMm, [-.05, 0, .05, .1, .15, .2]);
+  await page.getByText('Measure kerf', { exact: true }).click();
+  await field('Measured square (mm)').fill('19.8');
+  await button('Apply measured kerf').click();
+  await button('Pair 5, 0.15 mm').click();
+  await button('Apply selected fit').click();
+  await page.getByLabel('Profile name').fill('Workshop veneer');
+  await page.getByLabel('Machine and cutting settings').fill('Birch settings, one pass');
+  await button('Save fit profile').click();
+  await expect(page.getByText('Fit profile saved in this browser.')).toBeVisible();
+  await page.screenshot({ path: 'test-results/inlayfit-fit.png' });
+  await tab('Design').click();
+  await expect(page.getByText('Project saved in this browser.')).toBeVisible();
+  const projectFile = await download(page, button('Save project'));
+  assert.match(JSON.parse(projectFile).stocks[0].photo, /^data:image\//);
+  assert.equal(JSON.parse(projectFile).stocks[0].kerf, .2);
+  assert.equal(JSON.parse(projectFile).clearance, .15);
+
+  await page.reload();
+  await tab('Fit test').click();
+  await expect(page.getByLabel('Saved profiles').locator('option', { hasText: 'Workshop veneer' })).toHaveCount(1);
+  await page.getByLabel('Saved profiles').selectOption({ label: 'Workshop veneer' });
+  await expect(page.getByLabel('Machine and cutting settings')).toHaveValue('Birch settings, one pass');
+  await tab('Cut layout').click();
+  await expect(field('Clearance per edge (mm)')).toHaveValue('0.15');
+  await tab('Stock').click();
+  await expect(button('Replace stock photo')).toBeVisible();
+
+  console.log('Adding vector, bitmap, sample model and procedural inlays');
+  await button('New project').click();
+  await button('Start empty').click();
+  await button('Add shape').click();
+  await chooseFile(page, button('Vector (SVG)'), { name: 'vector.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(vector) });
+  await expect(section('Design controls').getByRole('button', { name: /vector 1/ })).toBeVisible();
+  await expect(section('Design controls').getByRole('button', { name: /vector 2/ })).toBeVisible();
+  await section('Design controls').getByRole('button', { name: /vector 1/ }).click();
+  await button('Separate loose pieces').click();
+  await expect(section('Design controls').getByRole('button', { name: /vector 1 1/ })).toBeVisible();
+  await expect(section('Design controls').getByRole('button', { name: /vector 1 2/ })).toBeVisible();
+  await button('Add shape').click();
+  await chooseFile(page, button('Bitmap (PNG, JPG)'), artwork);
+  const trace = page.getByRole('dialog', { name: 'Import bitmap' });
+  await expect(trace.getByRole('img', { name: 'Traced paths' })).toBeVisible({ timeout: 15000 });
+  await trace.getByRole('button', { name: 'Add region', exact: true }).click();
+  await expect(section('Design controls').getByRole('button', { name: /mark silhouette/ })).toBeVisible();
+  await button('Add shape').click();
+  await button('Star').click();
+  await expect(field('Points')).toHaveValue('5');
+  await field('Points').fill('7');
+  await expect(field('Points')).toHaveValue('7');
+  await button('Add shape').click();
+  await button('3D model samples').click();
+  await button('Rose').click();
+  const model = page.getByRole('dialog', { name: 'Import 3D model', exact: true });
+  await model.getByRole('button', { name: 'Add region', exact: true }).click({ timeout: 30000 });
+  await expect(section('Design controls').getByRole('button', { name: /rose silhouette/i })).toBeVisible();
+
+  if (process.env.INLAY_TTF_FILE) {
+    await button('Add shape').click();
+    await chooseFile(page, button('TrueType font (TTF)'), process.env.INLAY_TTF_FILE);
+    const glyphs = page.getByRole('dialog', { name: 'TrueType glyph' });
+    await glyphs.getByRole('textbox', { name: 'Character' }).fill('O');
+    const glyphPreview = glyphs.getByRole('img', { name: 'Outline preview' });
+    await expect(glyphPreview).toBeVisible();
+    assert.equal((await glyphPreview.locator('path').getAttribute('d')).match(/M/g).length, 2, 'The O retains its hole');
+    await glyphs.getByRole('button', { name: 'Add region' }).click();
+    await expect(section('Design controls').getByRole('button', { name: /^O / })).toBeVisible();
+  }
+  await chooseFile(page, button('Open project'), { name: 'saved.json', mimeType: 'application/json', buffer: projectFile });
+  await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('Moon garden');
+  assert.deepEqual(errors, [], 'Browser errors');
+
+  console.log('Checking mobile, German labels and shared settings');
+  const mobile = await browser.newPage({ ...devices['iPhone 13'], locale: 'en-US' });
+  await mobile.goto(new URL('/inlayfit/', origin).href);
+  await mobile.getByRole('button', { name: 'Settings' }).click();
+  const settings = mobile.getByRole('dialog', { name: 'Settings' });
+  await settings.getByRole('checkbox', { name: 'Dark mode' }).check();
+  await settings.getByRole('combobox', { name: 'Language' }).selectOption('de');
+  await mobile.getByRole('button', { name: 'Schließen', exact: true }).click();
+  await expect(mobile.getByRole('heading', { name: 'Einlagen', exact: true })).toBeVisible();
+  await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
+  assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await mobile.screenshot({ path: 'test-results/inlayfit-mobile.png', fullPage: true });
+  console.log('PASS: InlayFit shape and material editing, photo placement, exports, calibration, recovery and mobile settings.');
+} finally {
+  await browser.close();
+}

@@ -11,7 +11,7 @@ const eventPoint = (event: MouseEvent | PointerEvent<SVGSVGElement>): Point => (
 
 /** The camera tracks offsets as fractions of the fitted view box. This keeps
  * its position stable when the geometry is recomputed or the panel resizes. */
-export function useSectionView() {
+export function useSvgView() {
   const ref = useRef<SVGSVGElement>(null);
   const [camera, setCamera] = useState(fitted);
   const pointers = useRef(new Map<number, Point>());

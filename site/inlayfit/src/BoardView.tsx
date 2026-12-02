@@ -1,0 +1,146 @@
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { pathData } from '../../cutcharm/src/geometry';
+import { useSvgView } from '../../shared/useSvgView';
+import type { Paths } from '../../cutcharm/src/model';
+import type { InlayGeometry } from './fabrication';
+import type { InlayProject, Stock } from './model';
+import { stockGrain } from './wood';
+import { t } from './i18n';
+
+type Point = { x: number; y: number };
+type Drag = { id: string; pointer: number; origin: Point; start: Point; mode: 'design' | 'stock'; moved: boolean };
+
+function Grain({ stock, id, transform, stockTexture }: {
+  stock: Stock; id: string; transform?: string; stockTexture?: string;
+}) {
+  return <pattern id={id} width={stock.width} height={stock.height} patternUnits="userSpaceOnUse" patternTransform={transform}>
+    <rect width={stock.width} height={stock.height} fill={stock.color}/>
+    {stockTexture && <image href={stockTexture} width={stock.width} height={stock.height} preserveAspectRatio="none"/>}
+  </pattern>;
+}
+
+export function BoardView({ project, geometry, stock, mode, selected, onSelect, onMove, onFinish }: {
+  project: InlayProject; geometry: InlayGeometry; stock: Stock; mode: 'design' | 'stock' | 'cut';
+  selected?: string; onSelect: (id: string) => void;
+  onMove: (id: string, mode: 'design' | 'stock', point: Point, draft: boolean) => void;
+  onFinish: (save: boolean) => void;
+}) {
+  const view = useSvgView();
+  const drag = useRef<Drag | undefined>(undefined);
+  const [grain, setGrain] = useState<Record<string, string | undefined>>({});
+  const { base, stocks } = project;
+  useEffect(() => {
+    if (mode === 'cut') return;
+    const frame = window.requestAnimationFrame(() => setGrain(Object.fromEntries(
+      (mode === 'design' ? [base, ...stocks] : [stock]).map(item => [item.id, stockGrain(item)]),
+    )));
+    return () => window.cancelAnimationFrame(frame);
+  }, [base, stocks, stock, mode]);
+  const material = mode === 'design' ? base : stock;
+  const isBase = material.id === base.id;
+  const span = Math.max(material.width, material.height);
+  const pad = span * .11;
+  const w = material.width + pad * 2, h = material.height + pad * 2;
+  const camera = view.camera;
+  const step = span > 185 ? 25 : span > 85 ? 20 : 10;
+  const horizontal = Array.from({ length: Math.floor(material.width / step) + 1 }, (_, index) => index * step);
+  const vertical = Array.from({ length: Math.floor(material.height / step) }, (_, index) => (index + 1) * step);
+  const labelSize = span * .019;
+
+  function svgPoint(event: PointerEvent<SVGSVGElement>): Point {
+    const matrix = event.currentTarget.getScreenCTM();
+    const point = new DOMPoint(event.clientX, event.clientY);
+    return matrix ? point.matrixTransform(matrix.inverse()) : point;
+  }
+
+  function pointerDown(event: PointerEvent<SVGSVGElement>) {
+    const id = (event.target as Element).closest('[data-region]')?.getAttribute('data-region');
+    const region = project.regions.find(item => item.shape.id === id);
+    if (!region || mode === 'cut' || event.button !== 0 || drag.current || event.shiftKey) {
+      if (!drag.current) view.svgProps.onPointerDown(event);
+      return;
+    }
+    const origin = mode === 'design' ? { x: region.shape.x, y: region.shape.y } : { x: region.stockX, y: region.stockY };
+    onSelect(region.shape.id);
+    drag.current = { id: region.shape.id, pointer: event.pointerId, origin, start: svgPoint(event), mode, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function pointerMove(event: PointerEvent<SVGSVGElement>) {
+    const active = drag.current;
+    if (!active) { view.svgProps.onPointerMove(event); return; }
+    if (active.pointer !== event.pointerId) return;
+    const position = svgPoint(event);
+    const dx = position.x - active.start.x, dy = position.y - active.start.y;
+    if (!active.moved && Math.hypot(dx, dy) < .3 / camera.zoom) return;
+    active.moved = true;
+    onMove(active.id, active.mode, { x: active.origin.x + dx, y: active.origin.y + dy }, true);
+  }
+  function finish(event: PointerEvent<SVGSVGElement>, save: boolean) {
+    if (drag.current?.pointer === event.pointerId) {
+      const moved = drag.current.moved;
+      drag.current = undefined;
+      if (moved) onFinish(save);
+    } else view.svgProps.onPointerUp(event);
+  }
+
+  function drawPart(id: string, paths: Paths, fill: string, name: string) {
+    return <path key={id} className={`inlay-part ${id === selected ? 'is-selected' : ''}`}
+      data-region={id} aria-label={name} d={pathData(paths)} fill={fill} fillRule="evenodd" vectorEffect="non-scaling-stroke"
+      onClick={mode === 'cut' ? () => onSelect(id) : undefined}><title>{name}</title></path>;
+  }
+
+  return <section className={`inlay-stage inlay-stage--${mode}`} aria-label={t('Artwork workspace')}>
+    <div className="inlay-stage-bar">
+      <div><strong>{mode === 'design' ? t('Finished inlay') : material.name}</strong>
+        <span>{material.width} × {material.height} mm</span></div>
+      <div className="inlay-zoom">
+        <button type="button" className="suite-button" aria-label={t('Zoom out')} disabled={!view.canZoomOut} onClick={() => view.move(1 / 1.5)}>−</button>
+        <button type="button" className="suite-button" onClick={view.fit}>{t('Fit')}</button>
+        <button type="button" className="suite-button" aria-label={t('Zoom in')} disabled={!view.canZoomIn} onClick={() => view.move(1.5)}>+</button>
+      </div>
+    </div>
+    <div className="inlay-canvas">
+      <svg {...view.svgProps} viewBox={`${-pad + camera.x * w} ${-pad + camera.y * h} ${w / camera.zoom} ${h / camera.zoom}`}
+        role="img" aria-label={t(mode === 'design' ? 'Inlay design preview' : mode === 'stock' ? 'Stock placement preview' : 'Cut layout preview')}
+        onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={event => finish(event, true)}
+        onPointerCancel={event => finish(event, false)} onLostPointerCapture={event => finish(event, false)}
+        onKeyDown={event => {
+          const region = project.regions.find(item => item.shape.id === selected);
+          const movement = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+          if (!movement || !region || mode === 'cut' || (mode === 'stock' && region.stockId !== stock.id) || event.altKey) {
+            view.svgProps.onKeyDown(event); return;
+          }
+          event.preventDefault();
+          const scale = event.shiftKey ? 5 : .5;
+          onMove(region.shape.id, mode, { x: (mode === 'design' ? region.shape.x : region.stockX) + movement[0] * scale,
+            y: (mode === 'design' ? region.shape.y : region.stockY) + movement[1] * scale }, false);
+        }}>
+        <defs>
+          {mode !== 'cut' && <Grain stock={material} id="inlay-board-grain" stockTexture={grain[material.id]}/>}
+          {mode === 'design' && geometry.parts.map(({ region, stock }) => <Grain key={region.shape.id} stock={stock}
+            id={`inlay-grain-${region.shape.id}`} stockTexture={grain[stock.id]}
+            transform={`translate(${region.shape.x} ${region.shape.y}) rotate(${region.grain}) translate(${-region.stockX} ${-region.stockY})`}/>)}
+        </defs>
+        <rect className="inlay-board" width={material.width} height={material.height}
+          fill={mode === 'cut' ? 'var(--sheet)' : 'url(#inlay-board-grain)'}/>
+        <g className="inlay-dimensions" fontSize={labelSize} pointerEvents="none">
+          {horizontal.map(value => <g key={value}><path d={`M${value} 0v${-1.6}`}/><text x={value} y={-3} textAnchor="middle">{value}</text></g>)}
+          {vertical.map(value => <g key={value}><path d={`M0 ${value}h-1.6`}/><text x={-3} y={value} dominantBaseline="middle" textAnchor="end">{value}</text></g>)}
+          <text x={-3} y={-3} textAnchor="end">mm</text>
+        </g>
+        {mode === 'design' ? <>
+          <path d={pathData(geometry.openings)} fill="#362b25" fillRule="evenodd" pointerEvents="none"/>
+          {geometry.parts.map(({ region, finished, visible }) =>
+            drawPart(region.shape.id, finished.length ? finished : visible, `url(#inlay-grain-${region.shape.id})`, region.shape.name))}
+        </> : isBase ?
+          <path className="inlay-cut" d={pathData(mode === 'cut' ? geometry.baseCut : geometry.openings)} fillRule="evenodd"
+            fill={mode === 'cut' && project.mode === 'cnc' ? '#dba46255' : 'none'} vectorEffect="non-scaling-stroke"/> :
+          geometry.parts.filter(part => part.stock.id === stock.id).map(({ region, onStock }) =>
+            drawPart(region.shape.id, onStock, mode === 'cut' ? 'transparent' : '#f3e7d526', region.shape.name))}
+        <path className="inlay-origin" d={`M0 ${labelSize * 2}V0H${labelSize * 2}`} vectorEffect="non-scaling-stroke" pointerEvents="none"/>
+      </svg>
+    </div>
+    <div className="inlay-stage-footer">{t(mode === 'design' ? 'Drag a region to move it. Scroll or pinch to zoom.' :
+      mode === 'stock' && !isBase ? 'Drag a cut over the grain. Stock origin is top left.' : 'Stock origin is top left. Dimensions are in millimetres.')}</div>
+  </section>;
+}

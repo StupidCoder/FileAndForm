@@ -1,6 +1,6 @@
 import { t } from './i18n';
 import { useId, useState } from 'react';
-import { useSectionView } from './useSectionView';
+import { useSvgView } from '../../shared/useSvgView';
 import type { Point2, SliceResult } from './geometry/types';
 import type { ContactMarking } from './geometry/markings';
 import { mm } from './PhysicalSetup';
@@ -12,7 +12,7 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
 }) {
   const [showOriginal, setShowOriginal] = useState(false);
   const [compareWidth, setCompareWidth] = useState(false);
-  const view = useSectionView();
+  const view = useSvgView();
   const helpId = useId();
   const { zoom, x: cameraX, y: cameraY } = view.camera;
   const layer = result.layers[index];

@@ -11,7 +11,7 @@ import {
     DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
-    DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, type Layer, type WoodLayer,
+    DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, type Layer, type ShapeLayer, type WoodLayer,
 } from './model';
 import { gearProfile } from './geometry';
 
@@ -272,6 +272,128 @@ export function WoodProperties({ wood, onChange }: { wood: WoodLayer; onChange: 
     </section>;
 }
 
+export function ProceduralShapeFields({ layer, onChange }: { layer: ShapeLayer; onChange: (layer: ShapeLayer) => void }) {
+    const gear = layer.shape === 'gear' ? gearProfile(layer) : undefined;
+    const resizableAxes = hasResizableAxes(layer);
+    const uniform = !resizableAxes || layer.uniformScaling !== false;
+    const height = resizableAxes ? layer.size * layer.aspect : 0;
+    return <div className="property-section">
+        <h3>{layer.shape === 'svg' ? t("SVG shape") : t(label(layer.shape))}</h3>
+        <Num label={t(resizableAxes ? "Width (mm)" : "Size (mm)")} value={layer.size} step={resizableAxes ? .1 : 1}
+            min={uniform ? MIN_SHAPE_SIZE : Math.max(MIN_SHAPE_SIZE, height / MAX_ASPECT)}
+            max={uniform ? MAX_SHAPE_SIZE : Math.min(MAX_SHAPE_SIZE, height / MIN_ASPECT)}
+            onChange={size => onChange({ ...layer, size, aspect: uniform ? layer.aspect : shapeAspect(size, height) })}/>
+        {resizableAxes && <>
+            <Num label={t("Height (mm)")} value={height} step={.1}
+                min={uniform ? MIN_SHAPE_SIZE * layer.aspect : layer.size * MIN_ASPECT}
+                max={uniform ? MAX_SHAPE_SIZE * layer.aspect : layer.size * MAX_ASPECT}
+                onChange={nextHeight => {
+                    const size = Math.max(MIN_SHAPE_SIZE, Math.min(MAX_SHAPE_SIZE, nextHeight / layer.aspect));
+                    onChange(uniform ? { ...layer, size } : { ...layer, aspect: shapeAspect(layer.size, nextHeight) });
+                }}/>
+            <label className="check"><input type="checkbox" checked={uniform}
+                onChange={e => onChange({ ...layer, uniformScaling: e.currentTarget.checked })}/>{t("Uniform scaling")}</label>
+        </>}
+        {['star', 'polygon', 'gear'].includes(layer.shape) && <Num label={t(layer.shape === 'gear' ? "Teeth" : "Points")} min={3} max={24} value={layer.points} onChange={points => onChange({ ...layer, points: Math.round(points) })}/>}
+        {(layer.shape === 'star' || layer.shape === 'gear') && <Num label={t("Inner radius ratio")} min={.2} max={.9} step={.05} value={layer.depth} onChange={depth => onChange({ ...layer, depth })}/>}
+        {gear && <><Num label={t("Tooth wall angle (°)")} min={gear.min} max={gear.max} step={.5} value={gear.angle}
+            onChange={toothWallAngle => onChange({ ...layer, toothWallAngle })}/>
+            <p className="hint">{t("Positive angles taper toward the tip.")}</p></>}
+        {layer.shape === 'christmas-tree' && <>
+            <label className="field"><span>{t("Tree style")}</span><select value={layer.treeStyle ?? 'classic'}
+                onChange={e => onChange({ ...layer, treeStyle: e.currentTarget.value as typeof layer.treeStyle })}>
+                {TREE_STYLES.map(style => <option key={style} value={style}>{t(label(style))}</option>)}
+            </select></label>
+            {layer.treeStyle === 'detailed' && <>
+                <label className="check"><input type="checkbox" checked={layer.treeTrunk ?? false}
+                    onChange={e => onChange({ ...layer, treeTrunk: e.currentTarget.checked })}/>{t("Add trunk")}</label>
+                <SeedControl label={t("Tree seed")} action={t("Randomize tree seed")} value={layer.treeSeed ?? 0}
+                    onChange={treeSeed => onChange({ ...layer, treeSeed })}/>
+            </>}
+        </>}
+        {layer.shape === 'leaf' && <>
+            <label className="field"><span>{t("Leaf style")}</span><select value={layer.leafStyle ?? 'smooth'}
+                onChange={e => onChange({ ...layer, leafStyle: e.currentTarget.value as typeof layer.leafStyle })}>
+                {LEAF_STYLES.map(style => <option key={style} value={style}>{t(label(style))}</option>)}
+            </select></label>
+            <SeedControl label={t("Leaf seed")} action={t("Randomize leaf seed")} value={layer.leafSeed ?? 0}
+                onChange={leafSeed => onChange({ ...layer, leafSeed })}/>
+        </>}
+        {layer.shape === 'snowflake' && <>
+            <Num label={t("Branch pairs")} min={0} max={4} value={layer.snowflakeBranches ?? DEFAULT_SNOWFLAKE_BRANCHES}
+                onChange={count => onChange({ ...layer, snowflakeBranches: Math.round(count) })}/>
+            <Num label={t("Arm width (%)")} min={6} max={18} value={layer.snowflakeWidth ?? DEFAULT_SNOWFLAKE_WIDTH}
+                onChange={snowflakeWidth => onChange({ ...layer, snowflakeWidth })}/>
+            <label className="field"><span>{t("Tip shape")}</span><select value={layer.snowflakeTip ?? 'pointed'}
+                onChange={e => onChange({ ...layer, snowflakeTip: e.currentTarget.value as typeof layer.snowflakeTip })}>
+                {SNOWFLAKE_TIPS.map(tip => <option key={tip} value={tip}>{t(label(tip))}</option>)}
+            </select></label>
+            <SeedControl label={t("Snowflake seed")} action={t("Randomize snowflake seed")} value={layer.snowflakeSeed ?? 0}
+                onChange={snowflakeSeed => onChange({ ...layer, snowflakeSeed })}/>
+        </>}
+        {layer.shape === 'crescent-moon' && <>
+            <Num label={t("Thickness (%)")} min={12} max={55} value={layer.crescentThickness ?? DEFAULT_CRESCENT_THICKNESS}
+                onChange={crescentThickness => onChange({ ...layer, crescentThickness })}/>
+            <label className="check"><input type="checkbox" checked={layer.crescentBlunt ?? false}
+                onChange={e => onChange({ ...layer, crescentBlunt: e.currentTarget.checked })}/>{t("Blunt tips")}</label>
+        </>}
+        {layer.shape === 'bell' && <>
+            <Num label={t("Rim flare (%)")} min={10} max={55} value={layer.bellFlare ?? DEFAULT_BELL_FLARE}
+                onChange={bellFlare => onChange({ ...layer, bellFlare })}/>
+            <label className="check"><input type="checkbox" checked={layer.bellClapper ?? true}
+                onChange={e => onChange({ ...layer, bellClapper: e.currentTarget.checked })}/>{t("Add clapper")}</label>
+        </>}
+        {layer.shape === 'scalloped-medallion' && <>
+            <Num label={t("Scallops")} min={4} max={24} value={layer.scallops ?? DEFAULT_SCALLOPS}
+                onChange={count => onChange({ ...layer, scallops: Math.round(count) })}/>
+            <Num label={t("Scallop depth (%)")} min={3} max={25} value={layer.scallopDepth ?? DEFAULT_SCALLOP_DEPTH}
+                onChange={scallopDepth => onChange({ ...layer, scallopDepth })}/>
+        </>}
+        {layer.shape === 'ghost' && <label className="check"><input type="checkbox" checked={layer.ghostFace ?? true}
+            onChange={e => onChange({ ...layer, ghostFace: e.currentTarget.checked })}/>{t("Face cutouts")}</label>}
+        {layer.shape === 'gingerbread-man' && <label className="check"><input type="checkbox" checked={layer.gingerbreadIcing ?? true}
+            onChange={e => onChange({ ...layer, gingerbreadIcing: e.currentTarget.checked })}/>{t("Icing cutouts")}</label>}
+        {layer.shape === 'clover' && <label className="field"><span>{t("Leaflets")}</span>
+            <select value={layer.cloverLeaflets ?? 3} onChange={e => onChange({ ...layer, cloverLeaflets: e.currentTarget.value === '4' ? 4 : 3 })}>
+                <option value="3">3</option><option value="4">4</option>
+            </select>
+        </label>}
+        {layer.shape === 'flower' && <Num label={t("Petal rings")} min={1} max={3} value={layer.flowerRings ?? DEFAULT_FLOWER_RINGS}
+            onChange={rings => onChange({ ...layer, flowerRings: Math.round(rings) })}/>}
+        {layer.shape === 'butterfly' && <label className="check"><input type="checkbox" checked={layer.butterflyAntennae ?? true}
+            onChange={e => onChange({ ...layer, butterflyAntennae: e.currentTarget.checked })}/>{t("Antennae")}</label>}
+        {layer.shape === 'cloud' && <>
+            <Num label={t("Puffs")} min={3} max={7} value={layer.cloudPuffs ?? DEFAULT_CLOUD_PUFFS}
+                onChange={puffs => onChange({ ...layer, cloudPuffs: Math.round(puffs) })}/>
+            <label className="check"><input type="checkbox" checked={layer.cloudFlatBase ?? false}
+                onChange={e => onChange({ ...layer, cloudFlatBase: e.currentTarget.checked })}/>{t("Flat base")}</label>
+        </>}
+        {layer.shape === 'tree' && <>
+            <label className="field"><span>{t("Tree style")}</span><select value={layer.treeLeafless ? 'leafless' : 'leafy'}
+                onChange={e => onChange({ ...layer, treeLeafless: e.currentTarget.value === 'leafless' })}>
+                <option value="leafy">{t("Leafy")}</option>
+                <option value="leafless">{t("Leafless")}</option>
+            </select></label>
+            <label className="field"><span>{t("Crown shape")}</span><select value={layer.treeCrown ?? 'rounded'}
+                onChange={e => onChange({ ...layer, treeCrown: e.currentTarget.value as typeof layer.treeCrown })}>
+                {TREE_CROWNS.map(crown => <option key={crown} value={crown}>{t(label(crown))}</option>)}
+            </select></label>
+            <Num label={t("Trunk width (%)")} min={12} max={32} value={layer.trunkWidth ?? DEFAULT_TREE_TRUNK_WIDTH}
+                onChange={trunkWidth => onChange({ ...layer, trunkWidth })}/>
+            <Num label={t("Trunk length (%)")} min={55} max={155} value={layer.treeTrunkLength ?? 100}
+                onChange={treeTrunkLength => onChange({ ...layer, treeTrunkLength })}/>
+            {layer.treeLeafless
+                ? <Num label={t("Branch pairs")} min={3} max={6} value={layer.treeBranchPairs ?? DEFAULT_TREE_BRANCH_PAIRS}
+                    onChange={pairs => onChange({ ...layer, treeBranchPairs: Math.round(pairs) })}/>
+                : <label className="check"><input type="checkbox" checked={layer.treeSideBranches ?? true}
+                    onChange={e => onChange({ ...layer, treeSideBranches: e.currentTarget.checked })}/>{t("Side branches")}</label>}
+        </>}
+        {['ghost', 'flower', 'butterfly', 'cloud', 'tree', 'clover'].includes(layer.shape) &&
+            <SeedControl label={t(label(layer.shape) + " seed")} action={t("Randomize " + layer.shape + " seed")} value={layer.shapeSeed ?? 0}
+                onChange={shapeSeed => onChange({ ...layer, shapeSeed })}/>}
+    </div>;
+}
+
 export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove }: {
     layer?: Layer;
     woods: WoodLayer[];
@@ -281,11 +403,7 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
     onText: (text: string, font: 'outline' | 'single') => void;
 }) {
     if (!layer) return <section><h2>{t("Properties")}</h2><p className="hint">{t("Select a shape on the canvas or in the list.")}</p></section>;
-    const gear = layer.type === 'shape' && layer.shape === 'gear' ? gearProfile(layer) : undefined;
     const pattern = layer.type === 'shape' ? layerFillPattern(layer) : undefined;
-    const resizableAxes = hasResizableAxes(layer);
-    const uniform = !resizableAxes || layer.uniformScaling !== false;
-    const height = resizableAxes ? layer.size * layer.aspect : 0;
     return <section className="properties">
         <h2>{t("Properties")}</h2>
         <label className="field"><span>{t("Name")}</span><input value={layer.name} maxLength={80} onChange={e => onChange({ ...layer, name: e.currentTarget.value })}/></label>
@@ -293,121 +411,7 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
             {[...woods].reverse().map(wood => <option key={wood.id} value={wood.id}>{wood.name}</option>)}
         </select></label>}
         {layer.type === 'shape' && <>
-            <div className="property-section">
-                <h3>{layer.shape === 'svg' ? t("SVG shape") : t(label(layer.shape))}</h3>
-                <Num label={t(resizableAxes ? "Width (mm)" : "Size (mm)")} value={layer.size} step={resizableAxes ? .1 : 1}
-                    min={uniform ? MIN_SHAPE_SIZE : Math.max(MIN_SHAPE_SIZE, height / MAX_ASPECT)}
-                    max={uniform ? MAX_SHAPE_SIZE : Math.min(MAX_SHAPE_SIZE, height / MIN_ASPECT)}
-                    onChange={size => onChange({ ...layer, size, aspect: uniform ? layer.aspect : shapeAspect(size, height) })}/>
-                {resizableAxes && <>
-                    <Num label={t("Height (mm)")} value={height} step={.1}
-                        min={uniform ? MIN_SHAPE_SIZE * layer.aspect : layer.size * MIN_ASPECT}
-                        max={uniform ? MAX_SHAPE_SIZE * layer.aspect : layer.size * MAX_ASPECT}
-                        onChange={nextHeight => {
-                            const size = Math.max(MIN_SHAPE_SIZE, Math.min(MAX_SHAPE_SIZE, nextHeight / layer.aspect));
-                            onChange(uniform ? { ...layer, size } : { ...layer, aspect: shapeAspect(layer.size, nextHeight) });
-                        }}/>
-                    <label className="check"><input type="checkbox" checked={uniform}
-                        onChange={e => onChange({ ...layer, uniformScaling: e.currentTarget.checked })}/>{t("Uniform scaling")}</label>
-                </>}
-                {['star', 'polygon', 'gear'].includes(layer.shape) && <Num label={t(layer.shape === 'gear' ? "Teeth" : "Points")} min={3} max={24} value={layer.points} onChange={points => onChange({ ...layer, points: Math.round(points) })}/>}
-                {(layer.shape === 'star' || layer.shape === 'gear') && <Num label={t("Inner radius ratio")} min={.2} max={.9} step={.05} value={layer.depth} onChange={depth => onChange({ ...layer, depth })}/>}
-                {gear && <><Num label={t("Tooth wall angle (°)")} min={gear.min} max={gear.max} step={.5} value={gear.angle}
-                    onChange={toothWallAngle => onChange({ ...layer, toothWallAngle })}/>
-                    <p className="hint">{t("Positive angles taper toward the tip.")}</p></>}
-                {layer.shape === 'christmas-tree' && <>
-                    <label className="field"><span>{t("Tree style")}</span><select value={layer.treeStyle ?? 'classic'}
-                        onChange={e => onChange({ ...layer, treeStyle: e.currentTarget.value as typeof layer.treeStyle })}>
-                        {TREE_STYLES.map(style => <option key={style} value={style}>{t(label(style))}</option>)}
-                    </select></label>
-                    {layer.treeStyle === 'detailed' && <>
-                        <label className="check"><input type="checkbox" checked={layer.treeTrunk ?? false}
-                            onChange={e => onChange({ ...layer, treeTrunk: e.currentTarget.checked })}/>{t("Add trunk")}</label>
-                        <SeedControl label={t("Tree seed")} action={t("Randomize tree seed")} value={layer.treeSeed ?? 0}
-                            onChange={treeSeed => onChange({ ...layer, treeSeed })}/>
-                    </>}
-                </>}
-                {layer.shape === 'leaf' && <>
-                    <label className="field"><span>{t("Leaf style")}</span><select value={layer.leafStyle ?? 'smooth'}
-                        onChange={e => onChange({ ...layer, leafStyle: e.currentTarget.value as typeof layer.leafStyle })}>
-                        {LEAF_STYLES.map(style => <option key={style} value={style}>{t(label(style))}</option>)}
-                    </select></label>
-                    <SeedControl label={t("Leaf seed")} action={t("Randomize leaf seed")} value={layer.leafSeed ?? 0}
-                        onChange={leafSeed => onChange({ ...layer, leafSeed })}/>
-                </>}
-                {layer.shape === 'snowflake' && <>
-                    <Num label={t("Branch pairs")} min={0} max={4} value={layer.snowflakeBranches ?? DEFAULT_SNOWFLAKE_BRANCHES}
-                        onChange={count => onChange({ ...layer, snowflakeBranches: Math.round(count) })}/>
-                    <Num label={t("Arm width (%)")} min={6} max={18} value={layer.snowflakeWidth ?? DEFAULT_SNOWFLAKE_WIDTH}
-                        onChange={snowflakeWidth => onChange({ ...layer, snowflakeWidth })}/>
-                    <label className="field"><span>{t("Tip shape")}</span><select value={layer.snowflakeTip ?? 'pointed'}
-                        onChange={e => onChange({ ...layer, snowflakeTip: e.currentTarget.value as typeof layer.snowflakeTip })}>
-                        {SNOWFLAKE_TIPS.map(tip => <option key={tip} value={tip}>{t(label(tip))}</option>)}
-                    </select></label>
-                    <SeedControl label={t("Snowflake seed")} action={t("Randomize snowflake seed")} value={layer.snowflakeSeed ?? 0}
-                        onChange={snowflakeSeed => onChange({ ...layer, snowflakeSeed })}/>
-                </>}
-                {layer.shape === 'crescent-moon' && <>
-                    <Num label={t("Thickness (%)")} min={12} max={55} value={layer.crescentThickness ?? DEFAULT_CRESCENT_THICKNESS}
-                        onChange={crescentThickness => onChange({ ...layer, crescentThickness })}/>
-                    <label className="check"><input type="checkbox" checked={layer.crescentBlunt ?? false}
-                        onChange={e => onChange({ ...layer, crescentBlunt: e.currentTarget.checked })}/>{t("Blunt tips")}</label>
-                </>}
-                {layer.shape === 'bell' && <>
-                    <Num label={t("Rim flare (%)")} min={10} max={55} value={layer.bellFlare ?? DEFAULT_BELL_FLARE}
-                        onChange={bellFlare => onChange({ ...layer, bellFlare })}/>
-                    <label className="check"><input type="checkbox" checked={layer.bellClapper ?? true}
-                        onChange={e => onChange({ ...layer, bellClapper: e.currentTarget.checked })}/>{t("Add clapper")}</label>
-                </>}
-                {layer.shape === 'scalloped-medallion' && <>
-                    <Num label={t("Scallops")} min={4} max={24} value={layer.scallops ?? DEFAULT_SCALLOPS}
-                        onChange={count => onChange({ ...layer, scallops: Math.round(count) })}/>
-                    <Num label={t("Scallop depth (%)")} min={3} max={25} value={layer.scallopDepth ?? DEFAULT_SCALLOP_DEPTH}
-                        onChange={scallopDepth => onChange({ ...layer, scallopDepth })}/>
-                </>}
-                {layer.shape === 'ghost' && <label className="check"><input type="checkbox" checked={layer.ghostFace ?? true}
-                    onChange={e => onChange({ ...layer, ghostFace: e.currentTarget.checked })}/>{t("Face cutouts")}</label>}
-                {layer.shape === 'gingerbread-man' && <label className="check"><input type="checkbox" checked={layer.gingerbreadIcing ?? true}
-                    onChange={e => onChange({ ...layer, gingerbreadIcing: e.currentTarget.checked })}/>{t("Icing cutouts")}</label>}
-                {layer.shape === 'clover' && <label className="field"><span>{t("Leaflets")}</span>
-                    <select value={layer.cloverLeaflets ?? 3} onChange={e => onChange({ ...layer, cloverLeaflets: e.currentTarget.value === '4' ? 4 : 3 })}>
-                        <option value="3">3</option><option value="4">4</option>
-                    </select>
-                </label>}
-                {layer.shape === 'flower' && <Num label={t("Petal rings")} min={1} max={3} value={layer.flowerRings ?? DEFAULT_FLOWER_RINGS}
-                    onChange={rings => onChange({ ...layer, flowerRings: Math.round(rings) })}/>}
-                {layer.shape === 'butterfly' && <label className="check"><input type="checkbox" checked={layer.butterflyAntennae ?? true}
-                    onChange={e => onChange({ ...layer, butterflyAntennae: e.currentTarget.checked })}/>{t("Antennae")}</label>}
-                {layer.shape === 'cloud' && <>
-                    <Num label={t("Puffs")} min={3} max={7} value={layer.cloudPuffs ?? DEFAULT_CLOUD_PUFFS}
-                        onChange={puffs => onChange({ ...layer, cloudPuffs: Math.round(puffs) })}/>
-                    <label className="check"><input type="checkbox" checked={layer.cloudFlatBase ?? false}
-                        onChange={e => onChange({ ...layer, cloudFlatBase: e.currentTarget.checked })}/>{t("Flat base")}</label>
-                </>}
-                {layer.shape === 'tree' && <>
-                    <label className="field"><span>{t("Tree style")}</span><select value={layer.treeLeafless ? 'leafless' : 'leafy'}
-                        onChange={e => onChange({ ...layer, treeLeafless: e.currentTarget.value === 'leafless' })}>
-                        <option value="leafy">{t("Leafy")}</option>
-                        <option value="leafless">{t("Leafless")}</option>
-                    </select></label>
-                    <label className="field"><span>{t("Crown shape")}</span><select value={layer.treeCrown ?? 'rounded'}
-                        onChange={e => onChange({ ...layer, treeCrown: e.currentTarget.value as typeof layer.treeCrown })}>
-                        {TREE_CROWNS.map(crown => <option key={crown} value={crown}>{t(label(crown))}</option>)}
-                    </select></label>
-                    <Num label={t("Trunk width (%)")} min={12} max={32} value={layer.trunkWidth ?? DEFAULT_TREE_TRUNK_WIDTH}
-                        onChange={trunkWidth => onChange({ ...layer, trunkWidth })}/>
-                    <Num label={t("Trunk length (%)")} min={55} max={155} value={layer.treeTrunkLength ?? 100}
-                        onChange={treeTrunkLength => onChange({ ...layer, treeTrunkLength })}/>
-                    {layer.treeLeafless
-                        ? <Num label={t("Branch pairs")} min={3} max={6} value={layer.treeBranchPairs ?? DEFAULT_TREE_BRANCH_PAIRS}
-                            onChange={pairs => onChange({ ...layer, treeBranchPairs: Math.round(pairs) })}/>
-                        : <label className="check"><input type="checkbox" checked={layer.treeSideBranches ?? true}
-                            onChange={e => onChange({ ...layer, treeSideBranches: e.currentTarget.checked })}/>{t("Side branches")}</label>}
-                </>}
-                {['ghost', 'flower', 'butterfly', 'cloud', 'tree', 'clover'].includes(layer.shape) &&
-                    <SeedControl label={t(label(layer.shape) + " seed")} action={t("Randomize " + layer.shape + " seed")} value={layer.shapeSeed ?? 0}
-                        onChange={shapeSeed => onChange({ ...layer, shapeSeed })}/>}
-            </div>
+            <ProceduralShapeFields layer={layer} onChange={onChange}/>
             <div className="property-section">
                 <label className="field"><span>{t("Mode")}</span><select value={layer.design} onChange={e => onChange({ ...layer, design: e.currentTarget.value as typeof layer.design })}>
                     {MODES.map(mode => <option key={mode} value={mode}>{t(label(mode))}</option>)}

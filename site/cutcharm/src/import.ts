@@ -20,7 +20,7 @@ export function textPaths(text: string, single = false): Paths {
     const b = bounds(paths);
     return paths.map(p => [...p, p[0]].map(v => ({ X: v.X - b.x - b.w / 2, Y: v.Y - b.y - b.h / 2 })));
 }
-export function importSVG(source: string, score: boolean, targetSize: number): Paths {
+function readSVG(source: string) {
     if (/<!DOCTYPE|<!ENTITY/i.test(source))
         throw Error('SVG document declarations are not supported.');
     if (source.length > 500000)
@@ -45,7 +45,19 @@ export function importSVG(source: string, score: boolean, targetSize: number): P
         if (el.getAttribute('display') === 'none' || el.getAttribute('visibility') === 'hidden')
             el.remove();
     }
-    const parsed = new SVGLoader().parse(new XMLSerializer().serializeToString(doc));
+    return new SVGLoader().parse(new XMLSerializer().serializeToString(doc));
+}
+
+function filledPaths(path: ReturnType<typeof readSVG>['paths'][number]) {
+    const groups = SVGLoader.createShapes(path).map(shape => [
+        solid(shape.getPoints(16).map(v => ({ X: v.x, Y: v.y }))),
+        ...shape.holes.map(h => solid(h.getPoints(16).map(v => ({ X: v.x, Y: v.y }))).reverse()),
+    ]);
+    return groups.reduce((all, group) => boolean(all, group), [] as Paths);
+}
+
+export function importSVG(source: string, score: boolean, targetSize: number): Paths {
+    const parsed = readSVG(source);
     let paths: Paths = [];
     for (const path of parsed.paths) {
         if (score) {
@@ -60,10 +72,7 @@ export function importSVG(source: string, score: boolean, targetSize: number): P
             const style = path.userData?.style;
             if (style?.fill === 'none')
                 throw Error('Cut artwork must contain filled silhouettes. Expand strokes to outlines, or import as scoring.');
-            for (const shape of SVGLoader.createShapes(path)) {
-                const group = [solid(shape.getPoints(16).map(v => ({ X: v.x, Y: v.y }))), ...shape.holes.map(h => solid(h.getPoints(16).map(v => ({ X: v.x, Y: v.y }))).reverse())];
-                paths = boolean(paths, group);
-            }
+            paths = boolean(paths, filledPaths(path));
         }
     }
     if (!paths.length || paths.flat().length > 20000)
@@ -71,4 +80,25 @@ export function importSVG(source: string, score: boolean, targetSize: number): P
     if (paths.flat().some(v => !Number.isFinite(v.X) || !Number.isFinite(v.Y)))
         throw Error('SVG contains invalid coordinates.');
     return fit(paths, targetSize);
+}
+
+
+/** Keep the drawing order and shared coordinates of independently filled SVG elements. */
+export function importSvgRegions(source: string) {
+    const regions = readSVG(source).paths.flatMap(path => {
+        if (path.userData?.style?.fill === 'none') return [];
+        const paths = filledPaths(path);
+        return paths.length ? [paths] : [];
+    });
+    const combined = regions.flat();
+    if (!combined.length || combined.flat().length > 20000 ||
+        combined.flat().some(p => !Number.isFinite(p.X) || !Number.isFinite(p.Y)))
+        throw Error('SVG is empty or exceeds 20,000 sampled vertices.');
+    const frame = bounds(combined);
+    // Rebase SVG files with arbitrary document coords so project dimensions can
+    // be validated using the same bounds as traced images.
+    const normalizedFrame = { x: 0, y: 0, w: 1000 * frame.w / Math.max(frame.w, frame.h), h: 1000 * frame.h / Math.max(frame.w, frame.h) };
+    const scale = 1000 / Math.max(frame.w, frame.h);
+    return { frame: normalizedFrame, regions: regions.map(paths => paths.map(ring =>
+        ring.map(({ X, Y }) => ({ X: (X - frame.x) * scale, Y: (Y - frame.y) * scale })))) };
 }

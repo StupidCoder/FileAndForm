@@ -62,38 +62,20 @@
         </div>
       </article>
 
-      <article class="tool-card" data-tool>
+      <article class="tool-card">
         <div class="tool-art">
           <img src="assets/art/inlayfit.webp" width="1260" height="840" loading="lazy"
             data-i18n-alt="inlayfitArt" alt="A dark walnut cat and crescent inlaid flush into a pale maple board.">
         </div>
         <div class="tool-label">
-          <h2><button type="button" class="tool-action" aria-haspopup="dialog" aria-controls="tool-details" disabled>InlayFit</button></h2>
+          <h2><a class="tool-action" href="/inlayfit/">InlayFit</a></h2>
           <p data-i18n="inlayfitSummary">Fitted inlays in wood, veneer, or acrylic.</p>
         </div>
-        <template>
-          <p data-i18n="inlayfitIntro">Turn artwork into fitted inserts and matching openings or pockets. Use a photo of your stock to place each piece over the grain you want.</p>
-          <ul>
-            <li data-i18n="inlayfitMaterials">Assign materials and preview the finished picture.</li>
-            <li data-i18n="inlayfitClearance">Cut a numbered fit test to choose the right clearance.</li>
-            <li data-i18n="inlayfitOutput">Export the matching geometry for cutting or milling.</li>
-          </ul>
-          <p class="tool-status" data-i18n="inlayfitStatus">InlayFit is a planned File &amp; Form tool.</p>
-        </template>
       </article>
     </div>
   </main>
 
   <footer id="site-footer"></footer>
 
-  <dialog class="suite-dialog tool-dialog" id="tool-details" aria-labelledby="tool-title">
-    <div class="dialog-heading">
-      <h2 id="tool-title"></h2>
-      <form method="dialog">
-        <button type="submit" class="suite-button" data-i18n="close" autofocus>Close</button>
-      </form>
-    </div>
-    <div class="tool-description"></div>
-  </dialog>
 </body>
 </html>

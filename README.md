@@ -4,9 +4,10 @@ File & Form is a browser-based workbench for turning artwork and 3D models into
 pieces you can make with a laser cutter, UV printer, or CNC mill.
 
 [CutCharm](https://fileandform.app/cutcharm/), formerly Playground’s Ornament Studio,
-[ChromaCarve](https://fileandform.app/chromacarve/), and
-[SliceStack](https://fileandform.app/slicestack/) are available now.
-The landing page also introduces InlayFit.
+[ChromaCarve](https://fileandform.app/chromacarve/),
+[SliceStack](https://fileandform.app/slicestack/), and
+[InlayFit](https://fileandform.app/inlayfit/) are available from the landing page.
+InlayFit is an interactive prototype.
 
 ## Develop locally
 
@@ -17,10 +18,10 @@ npm run dev -- --port 4184
 
 Open [the local preview](http://localhost:4184/). Run `npm test` for the
 geometry and tracing tests and `npm run build` for the production bundle.
-See the [CutCharm README](site/cutcharm/README.md) and
-[ChromaCarve README](site/chromacarve/README.md) and
-[SliceStack README](site/slicestack/README.md) for browser verification, and
-[artwork prompts](docs/artwork.md) for all four illustrations.
+The editor READMEs cover browser verification for
+[CutCharm](site/cutcharm/README.md), [ChromaCarve](site/chromacarve/README.md),
+[SliceStack](site/slicestack/README.md), and [InlayFit](site/inlayfit/README.md).
+The [artwork prompts](docs/artwork.md) cover all four illustrations.
 
 ## Hosting
 
@@ -36,7 +37,7 @@ The same deployment is available at [fileandform.pages.dev](https://fileandform.
 | **ChromaCarve** | Colored reliefs for 3D UV printing or CNC carving. The name reflects the two parts of the result, its color and its sculpted surface. |
 | **CutCharm** | Laser-cut ornaments with openwork, scoring, and optional stacked material layers. This brings the existing Ornament Studio into the suite. |
 | **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. This is the standalone ChromaCarve project’s former slicing workspace. |
-| **InlayFit** | Artwork made from fitted pieces of wood, veneer, or acrylic. The tool would generate laser-cut inserts and matching openings, or inserts and CNC pockets for a flush surface. |
+| **InlayFit** | Artwork made from fitted pieces of wood, veneer, or acrylic. Export laser inserts and matching openings, or laser inserts and boundaries for CNC pockets. |
 
 ## Landing page
 
@@ -56,49 +57,22 @@ across the images.
 
 ## InlayFit
 
-### Artwork, materials, and fabrication
-
-Start with artwork, a traced bitmap, or a view of a GLB, STL, or OBJ model. Edit the
-regions and assign each one a stock material. A walnut cat set into maple is
-one example. The preview should show the seam between the insert and the
-background, and let the user rotate the walnut grain to follow the cat’s body.
-
-Export matching geometry for the inserts and their receiving openings or
-pockets. Keep the intended finished artwork dimensions in the design and apply
-cut compensation when generating the fabrication paths.
-
-### Kerf and fit calibration
-
-**Fit Test** exports a small coupon with numbered inserts and matching openings
-at slightly different offsets. The user cuts it with the intended stock and
-laser settings, tries the pairs, and selects the fit they want. Save the selected
-offset with the material, thickness, and cutting settings so it can be reused.
-
-Kerf is the material removed by the cut. Clearance is the space the user wants
-between the finished parts. An optional caliper measurement on a test coupon
-would estimate kerf separately, so a single measurement can support different
-fits, such as a snug press fit or a looser fit with room for glue.
-
-### Use a photo of the actual stock
-
-Start with ChromaCarve’s procedural wood textures for the preview. Users could
-also photograph a piece of stock, mark its four corners, and enter its physical
-width and height. InlayFit would straighten the photo and scale it to
-millimetres for placement.
-
-The preview and cut layout would use the same stock coordinates. This lets a
-user position an insert over a particular streak or figure in the grain and
-carry that exact placement through to the cutting file. Stock orientation and
-the machine origin would need to be clear when the user sets up the cut.
+InlayFit starts with an editable maple, walnut, and cherry sample.
+Build a design from procedural shapes or import SVG, a traced bitmap, a pose
+from a 3D model, or a glyph. Assign materials, rotate the grain, and place the
+inserts on procedural or photographed stock. Fit Test exports numbered
+coupons and saves the clearance you select alongside the stock and machine
+settings. Cut layout exports matching laser or CNC geometry and a JSON
+settings summary. See the [InlayFit README](site/inlayfit/README.md) for the
+workflow and prototype limits.
 
 ## TrueType glyph import
 
-Open a local TrueType font (TTF) and pick a letter, numeral, or symbol from a
-glyph preview. A shared importer would convert the selected glyph into
-editable outlines, preserving enclosed openings such as the middle of an O.
+InlayFit opens a local TrueType font (TTF) and previews a selected letter,
+numeral, or symbol. The imported outline preserves enclosed openings such as
+the middle of an O. The other tools can reuse the importer in later work.
 
-- **CutCharm** and **InlayFit** would import the glyph as a 2D shape for an
-  ornament or a fitted inlay.
+- **CutCharm** can reuse the 2D outline for ornament shapes.
 - **ChromaCarve** and **SliceStack** would extrude the same outlines to a
   user-specified depth, creating a 3D model for relief generation or slicing.
 
@@ -153,9 +127,9 @@ inside the same dialog.
 | **CutCharm** | A vector outline and optional scoring layers traced from the rendered pose. |
 | **ChromaCarve** | A bitmap of the rendered pose, with controls such as framing and resolution. |
 | **SliceStack** | The posed mesh for slicing. |
-| **InlayFit** | Editable regions for fitted pieces, traced from the rendered pose. |
+| **InlayFit** | Editable silhouettes and tone regions traced from the rendered pose. |
 
-CutCharm, ChromaCarve, and SliceStack use [the shared import dialog](site/shared/ImportDialog.tsx)
+All four tools use [the shared import dialog](site/shared/ImportDialog.tsx)
 and [3D model preview](site/shared/ModelPreview.tsx). CutCharm traces the
 rendered pose into vectors. ChromaCarve keeps the model, pose, and framing
 for its color and depth renderer. SliceStack makes cross-sections from the
@@ -165,8 +139,8 @@ selected pose at the specified stock thickness.
 
 Share image loading and the side-by-side source and output previews. CutCharm
 and InlayFit use the same vectorization controls and tracing engine. CutCharm
-turns the result into cut and score geometry. InlayFit can use it to create
-regions to assign materials to. ChromaCarve uses the shared image loading
+turns the result into cut and score geometry. InlayFit uses it to create
+editable regions for material assignment. ChromaCarve uses the shared image loading
 and dialog for background bitmaps with color adjustment controls.
 
 ### Sample models and procedural shapes
@@ -177,8 +151,8 @@ and dialog for background bitmaps with color adjustment controls.
   local file.
 - CutCharm uses the [shared shape picker](site/shared/ShapePicker.tsx) and
   [shape icons](site/shared/shape-icons.tsx). Tools supply their choices and
-  the actions those choices trigger. Share the procedural property controls
-  and geometry generators with InlayFit. The same parameters and seed produce the same
+  the actions those choices trigger. InlayFit shares the procedural property
+  controls and geometry generators. The same parameters and seed produce the same
   outline in both tools. CutCharm can use it in an ornament, and InlayFit can
   use it as an insert or receiving shape.
 

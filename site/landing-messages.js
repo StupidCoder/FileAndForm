@@ -18,10 +18,5 @@ export const landingMessages = {
 
     inlayfitArt: 'Eine dunkle Katze und eine Mondsichel aus Walnussholz, bündig in helles Ahornholz eingesetzt.',
     inlayfitSummary: 'Passgenaue Einlagen aus Holz, Furnier oder Acryl.',
-    inlayfitIntro: 'Verwandle Vorlagen in passgenaue Einlagen und die passenden Öffnungen oder Frästaschen. Nutze ein Foto des Materials, um jedes Teil auf der gewünschten Maserung zu platzieren.',
-    inlayfitMaterials: 'Weise Materialien zu und sieh dir das fertige Motiv in der Vorschau an.',
-    inlayfitClearance: 'Schneide eine nummerierte Passprobe, um das passende Spiel zu finden.',
-    inlayfitOutput: 'Exportiere die zusammengehörigen Teile zum Schneiden oder Fräsen.',
-    inlayfitStatus: 'InlayFit ist als Werkzeug für File & Form geplant.',
   },
 };
