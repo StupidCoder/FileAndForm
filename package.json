@@ -1,0 +1,29 @@
+{
+  "name": "file-and-form",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build && node scripts/package-cutcharm-source.mjs",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "cutcharm:test:browser": "node scripts/test-cutcharm-browser.mjs"
+  },
+  "dependencies": {
+    "esm-potrace-wasm": "0.5.1",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.180.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.3",
+    "vitest": "3.2.7"
+  }
+}

@@ -1,35 +1,31 @@
 # File & Form
 
-File & Form is a proposal for a browser-based workbench that turns artwork and 3D
-models into things people can make with a laser cutter, UV printer, or CNC mill.
-It would bring ChromaCarve, its model slicing tool, and Playground’s Ornament
-Studio into one app alongside InlayFit, a new tool for fitted inlays.
+File & Form is a browser-based workbench for turning artwork and 3D models into
+pieces you can make with a laser cutter, UV printer, or CNC mill.
 
-The landing page introduces the four tools. The editors are planned for later
-phases. Playground is intended to remain a place to try new web app ideas
-before they need a project of their own.
+[CutCharm](https://fileandform.app/cutcharm/), formerly Playground’s Ornament Studio,
+is the first editor. The landing page also introduces ChromaCarve, SliceStack,
+and InlayFit.
 
-## Preview the landing page
-
-Serve the static site from the repository root.
+## Develop locally
 
 ```sh
-python3 -m http.server 4183 --bind 127.0.0.1 --directory site
+npm ci
+npm run dev -- --port 4184
 ```
 
-Open [the local preview](http://127.0.0.1:4183/). The `site/` directory is the
-publishable output and requires no build. The [artwork prompts](docs/artwork.md)
-document all four illustrations.
+Open [the local preview](http://localhost:4184/). Run `npm test` for the
+geometry and tracing tests and `npm run build` for the production bundle
+and CutCharm source archive. See the [CutCharm README](site/cutcharm/README.md)
+for browser verification and [artwork prompts](docs/artwork.md) for all four
+illustrations.
 
 ## Hosting
 
-[File & Form](https://fileandform.app/) is configured on Cloudflare Pages.
-The `fileandform` project automatically deploys pushes to `main` from
-`StupidCoder/FileAndForm`. It serves `site/` directly from the repository root
-with the framework preset set to **None** and an empty build command.
-
-Cloudflare Pages also serves the project at
-[**fileandform.pages.dev**](https://fileandform.pages.dev/).
+[File & Form](https://fileandform.app/) is hosted on Cloudflare Pages.
+The `fileandform` project deploys pushes to `main` from
+`StupidCoder/FileAndForm` using `npm run build` and the `dist` directory.
+The same deployment is available at [fileandform.pages.dev](https://fileandform.pages.dev/).
 
 ## Four tools
 
@@ -124,7 +120,7 @@ printed pieces fit together.
 
 Use the landing page’s color and type tokens, header, buttons, and dialog styles
 in each editor. The reusable files live in [site/shared](site/shared). Load
-`preferences.js` before the shared stylesheet and mount the header with
+`/shared/preferences.js` from [public/shared](public/shared) before the shared stylesheet and mount the header with
 `mountHeader` from `header.js`.
 
 The shared header has icon buttons for fullscreen and settings. The settings
@@ -152,8 +148,9 @@ inside the same dialog.
 | **SliceStack** | The posed mesh for slicing. |
 | **InlayFit** | Editable regions for fitted pieces, traced from the rendered pose. |
 
-Start with Ornament Studio’s existing GLB dialog during the CutCharm migration
-and make vectorization the first tool-specific panel.
+CutCharm uses [the shared import dialog](site/shared/ImportDialog.tsx) and
+[GLB pose preview](site/shared/GLBPreview.tsx). Vectorization controls are in
+[CutCharm’s import panel](site/cutcharm/src/TraceImport.tsx).
 
 ### Bitmap import dialog
 
@@ -182,10 +179,10 @@ bitmap output controls.
 - Tools that generate cut files can share stock profiles and calibration data,
   such as kerf for a given material and machine setup.
 
-## Migration questions
+## CutCharm migration
 
-Decide the licensing and code boundaries before moving the editors or extracting
-shared packages. Ornament Studio is currently GPL-2.0-only and already has a
-source archive that builds independently. Evaluate how to bring it into
-File & Form alongside ChromaCarve and SliceStack and how to keep existing project
-files and links usable during the transition.
+Open an existing Ornament Studio project file with **Open** in CutCharm. The
+old Playground URL offers a download if that browser has an automatic save.
+The [CutCharm license](site/cutcharm/LICENSE.md) covers the editor and the
+shared components distributed with it. Its production page links to the
+corresponding source archive.

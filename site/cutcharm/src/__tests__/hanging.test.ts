@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { boolean, centerOfGravity, circle, compile, rect } from '../geometry';
+import { initial, shapeLayer, parseProject, woodLayer } from '../model';
+import { perimeter } from '../perimeter';
+
+describe('hanging loop', () => {
+    it('defaults to a 2 mm hole and a 2 mm wall', () => {
+        expect(initial()).toMatchObject({ hole: 2, rim: 2 });
+    });
+
+    it('subtracts offset holes when calculating the center of gravity', () => {
+        const material = boolean([rect(0, 0, 20, 10)], [rect(12, 2, 6, 6)], 'difference');
+        const center = centerOfGravity(material);
+        expect(center.X).toBeCloseTo((200 * 10 - 36 * 15) / 164, 8);
+        expect(center.Y).toBeCloseTo(5, 8);
+    });
+
+    it('automatically balances asymmetric material and follows changes to bridges', () => {
+        const p = initial([
+            { ...shapeLayer('circle'), size: 140, design: 'outlined', pattern: 'rays', count: 6 },
+            { ...shapeLayer('circle'), size: 53, x: 27 },
+        ]);
+        const first = compile(p);
+        p.woods[0].bridges = [{ id: 'left', a: { X: -68, Y: 2 }, b: { X: -24, Y: 14 }, width: 8 }];
+        const second = compile(p);
+        expect(second.detachedBridgeIds).toEqual([]);
+        for (const result of [first, second]) {
+            const { pivot, center, angle } = result.hanging!;
+            expect(result.parts).toHaveLength(1);
+            expect(pivot.X).toBeGreaterThan(5);
+            expect(pivot.X).toBeCloseTo(center.X, 2);
+            expect(pivot.Y).toBeLessThan(center.Y);
+            expect(Math.abs(angle)).toBeLessThan(.001);
+            expect(center).toEqual(centerOfGravity(result.material));
+            expect(boolean(result.material, [circle(p.hole * .4, pivot.X, pivot.Y)], 'intersection')).toHaveLength(0);
+        }
+        expect(second.hanging!.pivot.X).toBeLessThan(first.hanging!.pivot.X - 1);
+    });
+
+    it('slides continuously along a flat imported edge', () => {
+        const p = initial([{ ...shapeLayer('svg'), size: 100, paths: [rect(-50, -30, 100, 60)] }]);
+        const { hanging } = compile(p);
+        expect(hanging!.pivot.X).toBeCloseTo(0, 2);
+        const track = perimeter(hanging!.track);
+        const top = -30 - p.hole / 2;
+        for (const X of [-15, -14.5, 20]) {
+            const hangerPosition = track.nearest({ X, Y: top });
+            const result = compile({ ...p, hangerMode: 'manual', hangerPosition });
+            expect(result.hanging!.pivot.X).toBeCloseTo(X, 5);
+            expect(result.hanging!.pivot.Y).toBeCloseTo(top, 5);
+            expect(result.parts).toHaveLength(1);
+        }
+    });
+
+    it('balances by stock thickness and keeps the hanging hole clear through the stack', () => {
+        const p = initial([{ ...shapeLayer('circle'), size: 120 }]);
+        const base = p.woods[0];
+        const front = woodLayer('Face', [{ ...shapeLayer('circle'), size: 60, x: 18, y: -46 }]);
+        const light = compile({ ...p, woods: [base, { ...front, thickness: 1 }], hangerMode: 'manual', hangerPosition: 0 });
+        const heavy = compile({ ...p, woods: [base, { ...front, thickness: 9 }], hangerMode: 'manual', hangerPosition: 0 });
+        expect(heavy.parts).toHaveLength(1);
+        expect(heavy.hanging!.center.X).toBeGreaterThan(light.hanging!.center.X + 3);
+        const { X, Y } = heavy.hanging!.pivot;
+        for (const wood of heavy.woods) expect(boolean(wood.material, [circle(p.hole * .4, X, Y)], 'intersection')).toEqual([]);
+    });
+
+    it('accounts for a large loop on a thin frame when balancing', () => {
+        const p = { ...initial([
+            { ...shapeLayer('circle'), size: 42, design: 'outlined', pattern: 'rays', border: .5 },
+            { ...shapeLayer('rectangle'), size: 12, aspect: .6, x: 8 },
+        ]), hole: 15, rim: 10 };
+        const { parts, hanging } = compile(p);
+        expect(parts).toHaveLength(1);
+        const { pivot, center, angle } = hanging!;
+        expect(pivot.X).toBeCloseTo(center.X, 2);
+        expect(Math.abs(angle)).toBeLessThan(.001);
+    });
+
+    it('places the mass directly below a manually positioned loop at rest', () => {
+        const p = { ...initial([{ ...shapeLayer('circle'), size: 140, aspect: .5 }]), hangerMode: 'manual' as const, hangerPosition: .25 };
+        const { pivot, center, angle } = compile(p).hanging!;
+        const dx = center.X - pivot.X;
+        const dy = pivot.Y - center.Y;
+        expect(pivot.X).toBeCloseTo(70 + p.hole / 2, 2);
+        expect(angle).toBeCloseTo(Math.PI / 2, 3);
+        expect(dx * Math.cos(angle) - dy * Math.sin(angle)).toBeCloseTo(0, 6);
+        expect(dx * Math.sin(angle) + dy * Math.cos(angle)).toBeLessThan(0);
+        expect(compile({ ...p, hanger: false }).hanging).toBeNull();
+    });
+
+    it('chooses an elevated attachment when a deep notch prevents an upright hang', () => {
+        const paths = [[
+            { X: -60, Y: -70 }, { X: -40, Y: -70 }, { X: -40, Y: 55 }, { X: 40, Y: 55 },
+            { X: 40, Y: -70 }, { X: 60, Y: -70 }, { X: 60, Y: 70 }, { X: -60, Y: 70 },
+        ]];
+        const p = initial([{ ...shapeLayer('svg'), size: 140, paths, design: 'outlined' }]);
+        const { parts, hanging } = compile(p);
+        expect(parts).toHaveLength(1);
+        expect(hanging!.pivot.Y).toBeLessThan(hanging!.center.Y);
+        expect(Math.abs(hanging!.angle)).toBeGreaterThan(.1);
+        expect(Math.abs(hanging!.angle)).toBeLessThan(Math.PI / 4);
+    });
+
+    it('validates saved manual positions', () => {
+        const edited = { ...initial(), hangerMode: 'manual', hangerPosition: .35 };
+        expect(parseProject(JSON.stringify(edited))).toEqual(edited);
+        expect(() => parseProject(JSON.stringify({ ...edited, hangerPosition: 2 }))).toThrow('numeric');
+        expect(() => parseProject(JSON.stringify({ ...edited, hangerMode: 'unknown' }))).toThrow('settings');
+    });
+});

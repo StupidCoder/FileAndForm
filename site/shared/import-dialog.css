@@ -1,0 +1,56 @@
+.bitmap-dialog.suite-dialog {
+    width: min(1100px, calc(100vw - 28px)); max-width: none;
+    max-height: calc(100dvh - 28px); padding: 0; overflow: auto;
+    color: var(--ink); background: var(--panel, var(--label)); border: 1px solid var(--edge, var(--frame)); border-radius: 9px;
+}
+.bitmap-dialog::backdrop { background: #172e27ad; }
+.bitmap-header, .bitmap-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 18px;
+}
+.bitmap-header { border-bottom: 1px solid var(--edge, var(--frame)); background: var(--surface, var(--label)); }
+.bitmap-header > div { min-width: 0; }
+.bitmap-header h2 { font-size: 21px; }
+.bitmap-header .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 3px 0 0; }
+.bitmap-body { display: grid; grid-template-columns: minmax(0, 1fr) 232px; }
+.bitmap-previews {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+    gap: 12px; background: var(--paper); padding: 16px;
+}
+.bitmap-previews figure { margin: 0; min-width: 0; }
+.bitmap-previews figcaption { font-weight: 600; margin-bottom: 7px; }
+.bitmap-sheet {
+    height: clamp(220px, 47dvh, 500px); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
+    overflow: hidden;
+    padding: 10px; border: 1px solid var(--edge, var(--frame)); border-radius: 5px; background: var(--surface, var(--label));
+}
+.bitmap-sheet img, .bitmap-sheet svg {
+    display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain;
+}
+.model-caption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 6px; }
+.model-caption .hint { margin: 0; font-weight: 400; }
+.model-sheet canvas { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; cursor: grab; }
+.model-sheet canvas:active { cursor: grabbing; }
+.model-sheet canvas:focus-visible { outline: 2px solid var(--accent, var(--focus)); }
+.model-pose { margin-top: 9px; }
+.model-pose select { min-width: 0; max-width: 70%; }
+.model-time { display: grid; grid-template-columns: 1fr auto; gap: 5px; padding: 5px 0; }
+.model-time output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.model-time input { grid-column: 1 / -1; width: 100%; margin: 0; }
+.vector-sheet { background: var(--canvas, var(--paper)); }
+.vector-sheet[aria-busy=true] { opacity: .65; }
+.bitmap-options { border-left: 1px solid var(--edge, var(--frame)); padding: 8px 14px 14px; }
+.bitmap-options .field :is(input, select) { width: 110px; }
+.bitmap-footer { border-top: 1px solid var(--edge, var(--frame)); background: var(--surface, var(--label)); }
+.bitmap-footer p { margin: 0; color: var(--muted); }
+.bitmap-footer > div { display: flex; gap: 6px; white-space: nowrap; }
+
+@media (max-width: 680px) {
+    .bitmap-dialog.suite-dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+    .bitmap-header, .bitmap-footer { padding: 10px; }
+    .bitmap-body { grid-template-columns: minmax(0, 1fr); }
+    .bitmap-previews { padding: 9px; gap: 7px; }
+    .bitmap-sheet { height: clamp(130px, 29dvh, 225px); padding: 5px; }
+    .bitmap-options { border-left: 0; border-top: 1px solid var(--edge, var(--frame)); padding: 5px 11px 10px; }
+    .bitmap-footer { position: sticky; bottom: 0; flex-wrap: wrap; }
+    .bitmap-footer > div { margin-left: auto; }
+}

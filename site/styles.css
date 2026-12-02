@@ -79,13 +79,13 @@ h2 {
   margin-top: .3rem;
 }
 
-.details-button::after {
+.details-button::after, .tool-link::after {
   content: "";
   position: absolute;
   inset: 0;
 }
 
-.tool-card:hover .details-button {
+.tool-card:hover :is(.details-button, .tool-link) {
   background: var(--control-hover);
   border-color: var(--control-hover);
   color: var(--control-hover-ink);
@@ -154,7 +154,9 @@ h2 {
     gap: .5rem;
   }
 
-  .details-button {
+  .details-button, .tool-link {
     padding-inline: .55rem;
   }
 }
+
+.tool-link { text-decoration: none; }

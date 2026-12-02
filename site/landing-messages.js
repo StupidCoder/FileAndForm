@@ -19,12 +19,7 @@ export const landingMessages = {
 
     cutcharmArt: 'Ein rundes Ornament aus Birkensperrholz mit Aufhängeöse und floralen Durchbrüchen.',
     cutcharmSummary: 'Lasergeschnittene Ornamente mit Durchbrüchen und Gravuren.',
-    cutcharmAbout: 'Über CutCharm',
-    cutcharmIntro: 'Gestalte ein Ornament aus Formen, nachgezeichneten Vorlagen oder einem 3D-Modell in der gewünschten Pose. Kombiniere Durchbrüche, Gravuren und mehrere Holzlagen.',
-    cutcharmPatterns: 'Fülle Umrisse mit Mustern und verbinde lose Teile mit Stegen.',
-    cutcharmLoop: 'Platziere eine Aufhängeöse und prüfe in der Vorschau, wie das Ornament hängt.',
-    cutcharmOutput: 'Exportiere Schnitt- und Gravurlinien für jede Holzlage.',
-    cutcharmStatus: 'CutCharm bringt Ornament Studio aus dem Playground zu File & Form.',
+    cutcharmOpen: 'CutCharm öffnen',
 
     slicestackArt: 'Ein Hase mit gestufter Kontur aus Sperrholzschichten, daneben drei einzelne Querschnitte.',
     slicestackSummary: 'Schneide flache Profile und setze sie zu einem 3D-Modell zusammen.',

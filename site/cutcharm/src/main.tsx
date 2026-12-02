@@ -1,0 +1,868 @@
+import { t } from './i18n';
+import { useLanguage } from '../../shared/locale';
+import { useState, useEffect, useRef, useCallback, useMemo, type PointerEvent as ReactPointerEvent } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+    initial, shapeLayer, scoreLayer, woodLayer, layerFillPattern, parseProject, uid, hasResizableAxes, shapeAspect,
+    MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, WOOD_LIMIT, DEFAULT_WASTE_RELIEF, MIN_WASTE_GRID_SPACING, MAX_WASTE_GRID_SPACING,
+    type Project, type Layer, type ShapeLayer, type WoodLayer, type Bridge, type Point, type WasteRelief,
+} from './model';
+import { pathData, svgExport, layerOutline, bounds, patternOrigin, transform } from './geometry';
+import { importSVG, textPaths } from './import';
+import { Preview } from './Preview';
+import { perimeter } from './perimeter';
+import { useGeometry, bridgeSuggestions } from './useGeometry';
+import { LayerStack, ShapeTools, LayerProperties, WoodProperties, Num, type LayerDrop } from './EditorControls';
+import { TraceImport, type TraceSource } from './TraceImport';
+import { mountHeader } from '../../shared/header.js';
+import './style.css';
+
+const brandMark = new URL('./ornament-mark.webp', import.meta.url).href;
+const recoveryKey = 'playground-ornament-v2';
+const defaultFrame = { x: -75, y: -75, w: 150, h: 150 };
+const defaultCamera = { zoom: 1, offset: { X: 0, Y: 0 } };
+const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+const arrows: Record<string, Point> = {
+    ArrowLeft: { X: -1, Y: 0 }, ArrowRight: { X: 1, Y: 0 },
+    ArrowUp: { X: 0, Y: -1 }, ArrowDown: { X: 0, Y: 1 },
+};
+type View = 'material' | 'cut' | '3d';
+type Drag = { project: Project; pointer: number; moved: boolean } & (
+    { kind: 'loop'; start: Point; track: ReturnType<typeof perimeter> } |
+    { kind: 'bridge'; start: Point; woodId: string; bridge: Bridge; endpoint: 'a' | 'b' } |
+    { kind: 'pattern'; start: Point; layer: ShapeLayer } |
+    { kind: 'layer'; start: Point; layer: Layer; mode: 'move' | 'rotate' | 'scale'; alignment?: { offset: Point; target: Point } }
+);
+
+function load() {
+    try {
+        const value = localStorage.getItem(recoveryKey);
+        if (value) return parseProject(value);
+    } catch { /* A corrupt local copy should not block the editor. */ }
+    return initial();
+}
+
+function download(text: string, filename: string, type: string) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function center(paths: Point[][]): Point {
+    const b = bounds(paths);
+    return { X: b.x + b.w / 2, Y: b.y + b.h / 2 };
+}
+
+function changeWood(project: Project, id: string, changes: Partial<WoodLayer>): Project {
+    return { ...project, woods: project.woods.map(wood => wood.id === id ? { ...wood, ...changes } : wood) };
+}
+
+function changeLayer(project: Project, layer: Layer): Project {
+    const wood = project.woods.find(wood => wood.layers.some(item => item.id === layer.id));
+    return wood ? changeWood(project, wood.id, { layers: wood.layers.map(item => item.id === layer.id ? layer : item) }) : project;
+}
+
+function App() {
+    useLanguage();
+    const [p, setP] = useState(load);
+    const [woodId, setWoodId] = useState(() => p.woods.at(-1)!.id);
+    const [selected, setSelected] = useState<string | null>(() => p.woods.at(-1)!.layers.at(-1)?.id ?? null);
+    const [selectedBridge, setSelectedBridge] = useState<string | null>(null);
+    const [editingBridge, setEditingBridge] = useState(false);
+    const [view, setView] = useState<View>('material');
+    const [sway, setSway] = useState(true);
+    const [message, setMessage] = useState<string | { key: string; count: number }>('');
+    const notice = typeof message === 'string' ? t(message) : t(message.key, { count: message.count });
+    const [proposals, setProposals] = useState<Bridge[]>([]);
+    const [bridgeStart, setBridgeStart] = useState<Point | null>(null);
+    const [drawingBridge, setDrawingBridge] = useState(false);
+    const [frame, setFrame] = useState(defaultFrame);
+    const [camera, setCamera] = useState(defaultCamera);
+    const [panMode, setPanMode] = useState(false);
+    const [spaceHeld, setSpaceHeld] = useState(false);
+    const [panning, setPanning] = useState(false);
+    const [guides, setGuides] = useState<Partial<Point>>({});
+    const [searchingBridges, setSearchingBridges] = useState(false);
+    const [traceSource, setTraceSource] = useState<TraceSource>();
+    const undo = useRef<Project[]>([]), redo = useRef<Project[]>([]);
+    const svg = useRef<SVGSVGElement>(null);
+    const drag = useRef<Drag | null>(null);
+    const panDrag = useRef<{ pointer: number; start: Point; offset: Point; units: number } | null>(null);
+    const fitPending = useRef(true);
+    const file = useRef<HTMLInputElement>(null), projectFile = useRef<HTMLInputElement>(null);
+    const bitmapInput = useRef<HTMLInputElement>(null);
+    const modelInput = useRef<HTMLInputElement>(null);
+    const importScoring = useRef(false);
+    const current = useRef(p);
+    current.current = p;
+
+    const activeWood = p.woods.find(wood => wood.layers.some(layer => layer.id === selected)) ??
+        p.woods.find(wood => wood.id === woodId) ?? p.woods.at(-1)!;
+    const activeWoodRef = useRef(activeWood.id);
+    activeWoodRef.current = activeWood.id;
+    const chosen = activeWood.layers.find(layer => layer.id === selected);
+    const chosenBridge = activeWood.bridges.find(bridge => bridge.id === selectedBridge);
+    const layerCount = p.woods.reduce((sum, wood) => sum + wood.layers.length, 0);
+    const bridgeCount = p.woods.reduce((sum, wood) => sum + wood.bridges.length, 0);
+    const baseSpan = Math.max(frame.w, frame.h, 24) * 1.22;
+    const { result: r, pending, error } = useGeometry(p);
+    const activeCut = r?.woods.find(wood => wood.id === activeWood.id);
+    const wasteRelief = p.wasteRelief ?? DEFAULT_WASTE_RELIEF;
+    const hanging = p.hanger ? r?.hanging : null;
+    const track = useMemo(() => hanging && perimeter(hanging.track), [hanging]);
+    const loopPosition = p.hangerPosition ?? hanging?.position ?? 0;
+    const showLoop = track && view === 'material' && p.hangerMode === 'manual' && !drawingBridge;
+    const loopPoint = showLoop && p.hangerPosition !== undefined ? track.at(loopPosition) : hanging?.pivot;
+    const tilt = (hanging?.angle ?? 0) * 180 / Math.PI;
+    const angle = Math.abs(tilt).toFixed(1);
+    const resting = Math.abs(tilt) < .1 ? t("Hangs upright") : t(tilt > 0 ? "Hangs {angle}° counterclockwise" : "Hangs {angle}° clockwise", { angle });
+    const visibleLayers = useMemo(() => p.woods.filter(wood => wood.visible).flatMap(wood => wood.layers.filter(layer => layer.visible)), [p.woods]);
+    const outlines = useMemo(() => new Map(visibleLayers.map(layer => [layer.id, layerOutline(layer)])), [visibleLayers]);
+    const selectedOutline = chosen && outlines.get(chosen.id);
+    const resizeInLocalAxes = hasResizableAxes(chosen);
+    const selectionTransform = resizeInLocalAxes ? `translate(${chosen.x} ${chosen.y}) rotate(${chosen.rotation})` : undefined;
+    const selectedBounds = selectedOutline?.length ? resizeInLocalAxes
+        ? { x: -chosen.size / 2, y: -chosen.size * chosen.aspect / 2, w: chosen.size, h: chosen.size * chosen.aspect }
+        : bounds(selectedOutline) : undefined;
+    const patterned = selectedOutline && chosen?.type === 'shape' && layerFillPattern(chosen) ? chosen : null;
+    const patternCenter = patterned && transform([[patternOrigin(patterned)]], patterned)[0][0];
+
+    function remember(previous: Project) {
+        undo.current.push(previous);
+        if (undo.current.length > 80) undo.current.shift();
+        redo.current = [];
+    }
+
+    function previewEdit(next: Project) {
+        setP(next);
+        setProposals([]);
+    }
+
+    function update(next: Project) {
+        remember(p);
+        previewEdit(next);
+    }
+
+    const patch = (changes: Partial<Project>) => update({ ...p, ...changes });
+    const patchWood = (changes: Partial<WoodLayer>) => update(changeWood(p, activeWood.id, changes));
+    const edit = (layer: Layer) => update(changeLayer(p, layer));
+
+    function selectLayer(id: string | null) {
+        const wood = p.woods.find(wood => wood.id === id || wood.layers.some(layer => layer.id === id));
+        if (wood) {
+            setWoodId(wood.id);
+            if (wood.id !== activeWood.id) {
+                setProposals([]);
+                setDrawingBridge(false);
+                setBridgeStart(null);
+                const cut = view === 'cut' && r?.woods.find(item => item.id === wood.id);
+                if (cut) { setFrame(cut.bounds); setCamera(defaultCamera); }
+            }
+        }
+        setSelected(wood?.id === id ? null : id);
+        setSelectedBridge(null);
+        setEditingBridge(false);
+    }
+
+    function selectBridge(id: string) {
+        setSelected(null);
+        setSelectedBridge(id);
+        setEditingBridge(false);
+    }
+
+    function deleteBridge(id: string) {
+        patchWood({ bridges: activeWood.bridges.filter(bridge => bridge.id !== id) });
+        selectLayer(null);
+    }
+
+    function applyHistory(back: boolean) {
+        const source = back ? undo.current : redo.current;
+        const destination = back ? redo.current : undo.current;
+        const next = source.pop();
+        if (!next) return;
+        destination.push(p);
+        previewEdit(next);
+        setMessage('');
+    }
+
+    function act(action: () => void) {
+        try {
+            action();
+            setMessage('');
+        } catch (error) {
+            setMessage((error as Error).message);
+        }
+    }
+
+    useEffect(() => {
+        const save = () => {
+            try { localStorage.setItem(recoveryKey, JSON.stringify(current.current)); }
+            catch { setMessage('Local recovery could not save. Use Save project to keep your work.'); }
+        };
+        const timer = setTimeout(save, 300);
+        window.addEventListener('pagehide', save);
+        return () => {
+            clearTimeout(timer);
+            window.removeEventListener('pagehide', save);
+        };
+    }, [p]);
+
+    useEffect(() => {
+        if (pending || drag.current || editingBridge || !r?.detachedBridgeIds.length) return;
+        const detached = new Set(r.detachedBridgeIds);
+        // The geometry edit already has an undo entry. Keep bridge cleanup in that same edit.
+        setP(project => project === p ? { ...project, woods: project.woods.map(wood => wood.bridges.some(bridge => detached.has(bridge.id))
+            ? { ...wood, bridges: wood.bridges.filter(bridge => !detached.has(bridge.id)) } : wood) } : project);
+        if (selectedBridge && detached.has(selectedBridge)) setSelectedBridge(null);
+        setMessage(detached.size === 1 ? 'Removed a detached bridge.' : { key: "Removed {count} detached bridges.", count: detached.size });
+    });
+
+    function fit() {
+        const visible = [...outlines.values()].flat();
+        setFrame(view === 'cut' && activeCut ? activeCut.bounds : visible.length ? bounds([...visible, ...(r?.material ?? [])]) : defaultFrame);
+        setCamera(defaultCamera);
+    }
+
+    useEffect(() => {
+        if (fitPending.current && !pending && r) {
+            fit();
+            fitPending.current = false;
+        }
+    }, [r, pending, outlines]);
+
+    const zoomBy = useCallback((factor: number, anchor: Point = { X: 0, Y: 0 }) => {
+        setCamera(previous => {
+            const zoom = clamp(previous.zoom * factor, .25, 12);
+            const delta = baseSpan * (1 / previous.zoom - 1 / zoom);
+            return { zoom, offset: { X: previous.offset.X + anchor.X * delta, Y: previous.offset.Y + anchor.Y * delta } };
+        });
+    }, [baseSpan]);
+
+    useEffect(() => {
+        const node = svg.current;
+        if (!node || view === '3d') return;
+        const wheel = (event: WheelEvent) => {
+            event.preventDefault();
+            if (drag.current || panDrag.current) return;
+            const box = node.getBoundingClientRect();
+            const side = Math.min(box.width, box.height);
+            if (!side) return;
+            const anchor = { X: (event.clientX - box.left - box.width / 2) / side, Y: (event.clientY - box.top - box.height / 2) / side };
+            const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? side : 1);
+            zoomBy(Math.exp(clamp(-pixels * .002, -1, 1)), anchor);
+        };
+        node.addEventListener('wheel', wheel, { passive: false });
+        return () => node.removeEventListener('wheel', wheel);
+    }, [view, zoomBy]);
+
+    useEffect(() => {
+        const onKey = (event: KeyboardEvent) => {
+            const isField = event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]');
+            if (event.defaultPrevented || isField || traceSource) return;
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+                event.preventDefault();
+                applyHistory(!event.shiftKey);
+                return;
+            }
+            if (event.code === 'Space' && view !== '3d' && !(event.target instanceof Element && event.target.closest('button,a,summary'))) {
+                event.preventDefault();
+                setSpaceHeld(true);
+                return;
+            }
+            if (view === 'material' && chosenBridge && (event.key === 'Delete' || event.key === 'Backspace')) {
+                event.preventDefault();
+                deleteBridge(chosenBridge.id);
+                return;
+            }
+            const delta = arrows[event.key];
+            if (!delta || !activeWood.visible || !chosen?.visible || view !== 'material' || drag.current || drawingBridge || event.altKey || event.ctrlKey || event.metaKey) return;
+            event.preventDefault();
+            const step = event.shiftKey ? 5 : .5;
+            edit({ ...chosen, x: clamp(chosen.x + delta.X * step, -400, 400), y: clamp(chosen.y + delta.Y * step, -400, 400) });
+        };
+        const onKeyUp = (event: KeyboardEvent) => { if (event.code === 'Space') setSpaceHeld(false); };
+        const onBlur = () => setSpaceHeld(false);
+        window.addEventListener('keydown', onKey);
+        window.addEventListener('keyup', onKeyUp);
+        window.addEventListener('blur', onBlur);
+        return () => {
+            window.removeEventListener('keydown', onKey);
+            window.removeEventListener('keyup', onKeyUp);
+            window.removeEventListener('blur', onBlur);
+        };
+    });
+
+    function selectView(next: View) {
+        setView(next);
+        setDrawingBridge(false);
+        setBridgeStart(null);
+    }
+
+    const fallbackToDesign = useCallback(() => {
+        setView('material');
+        setMessage('3D needs WebGL. You can continue editing in Design.');
+    }, []);
+
+    function newProject(next: Project) {
+        fitPending.current = true;
+        update(next);
+        const wood = next.woods.at(-1)!;
+        setWoodId(wood.id);
+        setSelected(wood.layers.at(-1)?.id ?? null);
+        setSelectedBridge(null);
+        setEditingBridge(false);
+        setDrawingBridge(false);
+        setBridgeStart(null);
+        selectView('material');
+        setMessage('');
+    }
+
+    function appendLayers(layers: Layer[], selectedId: string) {
+        if (layerCount + layers.length > 40) throw Error('This project has reached the 40-shape limit.');
+        patchWood({ layers: [...activeWood.layers, ...layers] });
+        setWoodId(activeWood.id);
+        selectLayer(selectedId);
+        selectView('material');
+        if (!layerCount) fitPending.current = true;
+    }
+
+    function append(layer: Layer) {
+        appendLayers([layer], layer.id);
+    }
+
+    function addWood() {
+        if (p.woods.length >= WOOD_LIMIT) return;
+        let number = p.woods.length + 1;
+        while (p.woods.some(wood => wood.name === t("Wood {count}", { count: number }))) number++;
+        const wood = { ...woodLayer(t("Wood {count}", { count: number })), color: p.woods.length % 2 ? '#925e3d' : '#e4c28c' };
+        patch({ woods: [...p.woods, wood] });
+        selectLayer(null);
+        setWoodId(wood.id);
+        setDrawingBridge(false);
+        setBridgeStart(null);
+    }
+
+    function placeLayer(id: string, target: LayerDrop) {
+        const destination = p.woods.find(wood => wood.id === target.woodId);
+        if (!destination || id === target.layerId || id === destination.id) return;
+        const movingWood = p.woods.find(wood => wood.id === id);
+        if (movingWood) {
+            const woods = p.woods.filter(wood => wood !== movingWood);
+            woods.splice(woods.indexOf(destination) + (target.after ? 0 : 1), 0, movingWood);
+            if (woods.some((wood, index) => wood !== p.woods[index])) patch({ woods });
+            selectLayer(id);
+            return;
+        }
+        const source = p.woods.find(wood => wood.layers.some(layer => layer.id === id));
+        const moved = source?.layers.find(layer => layer.id === id);
+        if (!moved) return;
+        const layers = destination.layers.filter(layer => layer.id !== id);
+        const index = target.layerId ? layers.findIndex(layer => layer.id === target.layerId) : layers.length;
+        if (index < 0) return;
+        layers.splice(index + (target.layerId && !target.after ? 1 : 0), 0, moved);
+        if (source === destination && layers.every((layer, i) => layer === source.layers[i])) return;
+        patch({ woods: p.woods.map(wood => wood === destination ? { ...wood, layers } : wood === source ?
+            { ...wood, layers: wood.layers.filter(layer => layer.id !== id) } : wood) });
+        selectLayer(id);
+        setWoodId(destination.id);
+        setDrawingBridge(false);
+        setBridgeStart(null);
+    }
+
+    function stepLayer(direction: number) {
+        if (chosen) {
+            const target = activeWood.layers[activeWood.layers.indexOf(chosen) + direction];
+            if (target) placeLayer(chosen.id, { woodId: activeWood.id, layerId: target.id, after: direction < 0 });
+        } else {
+            const target = p.woods[p.woods.indexOf(activeWood) + direction];
+            if (target) placeLayer(activeWood.id, { woodId: target.id, after: direction < 0 });
+        }
+    }
+
+    function setVisibility(id: string, visible: boolean) {
+        if (p.woods.some(wood => wood.id === id)) update(changeWood(p, id, { visible }));
+        else {
+            const layer = p.woods.flatMap(wood => wood.layers).find(layer => layer.id === id);
+            if (layer) edit({ ...layer, visible });
+        }
+    }
+
+    function deleteSelection() {
+        if (chosen) patchWood({ layers: activeWood.layers.filter(layer => layer !== chosen) });
+        else if (p.woods.length > 1) {
+            const woods = p.woods.filter(wood => wood !== activeWood);
+            patch({ woods });
+            setWoodId(woods.at(-1)!.id);
+        }
+        selectLayer(null);
+        setDrawingBridge(false);
+        setBridgeStart(null);
+    }
+
+    async function importFile(input: HTMLInputElement) {
+        const source = input.files?.[0];
+        input.value = '';
+        if (!source) return;
+        const scoring = importScoring.current;
+        try {
+            const svgText = await source.text();
+            if (p !== current.current) throw Error('The project changed during import. Choose the SVG again.');
+            act(() => {
+                const paths = importSVG(svgText, scoring, 90);
+                const name = source.name.replace(/\.svg$/i, '').slice(0, 80);
+                append(scoring ? { ...scoreLayer('svg', paths), name } : { ...shapeLayer('svg'), paths, size: 90, name });
+            });
+        } catch (error) {
+            setMessage((error as Error).message);
+        }
+    }
+
+    async function openProject(input: HTMLInputElement) {
+        const source = input.files?.[0];
+        input.value = '';
+        if (!source) return;
+        try {
+            const next = parseProject(await source.text());
+            if (p !== current.current) throw Error('The project changed while the file was opening. Choose the file again.');
+            newProject(next);
+            setMessage('Project opened.');
+        } catch (error) {
+            setMessage((error as Error).message);
+        }
+    }
+
+    function canvasPoint(e: ReactPointerEvent) {
+        const inverse = svg.current!.getScreenCTM()!.inverse();
+        const cursor = new DOMPoint(e.clientX, e.clientY).matrixTransform(inverse);
+        return { X: cursor.x, Y: cursor.y };
+    }
+
+    function pointerDown(e: ReactPointerEvent<SVGSVGElement>) {
+        if (view === '3d' || drag.current || panDrag.current || (e.button !== 0 && e.button !== 1)) return;
+        if (e.button === 1 || spaceHeld || panMode || view === 'cut') {
+            e.preventDefault();
+            e.currentTarget.focus();
+            panDrag.current = { pointer: e.pointerId, start: { X: e.clientX, Y: e.clientY }, offset: camera.offset,
+                units: 1 / Math.abs(e.currentTarget.getScreenCTM()!.a) };
+            setPanning(true);
+            e.currentTarget.setPointerCapture(e.pointerId);
+            return;
+        }
+        const point = canvasPoint(e);
+        if (drawingBridge) {
+            if (pending || !activeCut) return;
+            if (!bridgeStart) setBridgeStart(point);
+            else {
+                patchWood({ bridges: [...activeWood.bridges, { id: uid(), a: bridgeStart, b: point, width: p.bridgeWidth }] });
+                setBridgeStart(null);
+                setDrawingBridge(false);
+            }
+            return;
+        }
+        e.currentTarget.focus();
+        const target = e.target instanceof Element ? e.target : null;
+        const bridgeId = target?.closest('[data-canvas-bridge]')?.getAttribute('data-canvas-bridge');
+        if (bridgeId) {
+            selectBridge(bridgeId);
+            return;
+        }
+        const hit = target?.closest('[data-canvas-layer]')?.getAttribute('data-canvas-layer');
+        const layer = visibleLayers.find(item => item.id === hit);
+        selectLayer(layer?.id ?? null);
+        if (!layer) return;
+
+        const below = visibleLayers.slice(0, visibleLayers.indexOf(layer)).reverse().find(item => item.type === 'shape');
+        const origin = center(outlines.get(layer.id) ?? []);
+        const alignment = below ? { offset: { X: origin.X - layer.x, Y: origin.Y - layer.y }, target: center(outlines.get(below.id) ?? []) } : undefined;
+        drag.current = { kind: 'layer', project: p, pointer: e.pointerId, moved: false, start: point, layer, mode: 'move', alignment };
+        e.currentTarget.setPointerCapture(e.pointerId);
+    }
+
+    function startLoop(e: ReactPointerEvent<SVGCircleElement>) {
+        if (!track || !loopPoint || pending || e.button !== 0 || drag.current || panMode || spaceHeld) return;
+        e.stopPropagation();
+        const cursor = canvasPoint(e);
+        drag.current = { kind: 'loop', project: p, pointer: e.pointerId, moved: false, track, start: { X: cursor.X - loopPoint.X, Y: cursor.Y - loopPoint.Y } };
+        svg.current!.setPointerCapture(e.pointerId);
+    }
+
+    function startTransform(e: ReactPointerEvent<SVGCircleElement>, mode: 'rotate' | 'scale') {
+        if (!chosen || drag.current || e.button !== 0 || panMode || spaceHeld) return;
+        e.stopPropagation();
+        svg.current!.focus();
+        svg.current!.setPointerCapture(e.pointerId);
+        drag.current = { kind: 'layer', layer: chosen, project: p, pointer: e.pointerId, moved: false, start: canvasPoint(e), mode };
+    }
+
+    function startPatternDrag(e: ReactPointerEvent<SVGCircleElement>) {
+        if (!patterned || drag.current || e.button !== 0 || panMode || spaceHeld) return;
+        e.stopPropagation();
+        svg.current!.focus();
+        svg.current!.setPointerCapture(e.pointerId);
+        drag.current = { kind: 'pattern', layer: patterned, project: p, pointer: e.pointerId, moved: false, start: canvasPoint(e) };
+    }
+
+    function startBridgeDrag(e: ReactPointerEvent<SVGCircleElement>, bridge: Bridge, endpoint: 'a' | 'b') {
+        if (drag.current || panDrag.current || e.button !== 0 || panMode || spaceHeld) return;
+        e.stopPropagation();
+        svg.current!.focus();
+        svg.current!.setPointerCapture(e.pointerId);
+        drag.current = { kind: 'bridge', woodId: activeWood.id, bridge, endpoint, project: p, pointer: e.pointerId, moved: false, start: canvasPoint(e) };
+    }
+
+    function pointerMove(e: ReactPointerEvent<SVGSVGElement>) {
+        const pan = panDrag.current;
+        if (pan?.pointer === e.pointerId) {
+            const offset = { X: pan.offset.X - (e.clientX - pan.start.X) * pan.units,
+                Y: pan.offset.Y - (e.clientY - pan.start.Y) * pan.units };
+            setCamera(previous => ({ ...previous, offset }));
+            return;
+        }
+        const gesture = drag.current;
+        if (!gesture || gesture.pointer !== e.pointerId) return;
+        const point = canvasPoint(e);
+        const dx = point.X - gesture.start.X, dy = point.Y - gesture.start.Y;
+        gesture.moved = true;
+        if (gesture.kind === 'loop') {
+            previewEdit({ ...gesture.project, hangerPosition: gesture.track.nearest({ X: dx, Y: dy }) });
+            return;
+        }
+        if (gesture.kind === 'bridge') {
+            const { bridge, endpoint, project, woodId } = gesture;
+            const origin = bridge[endpoint];
+            const moved = { ...bridge, [endpoint]: { X: clamp(origin.X + dx, -500, 500), Y: clamp(origin.Y + dy, -500, 500) } };
+            const wood = project.woods.find(item => item.id === woodId)!;
+            previewEdit(changeWood(project, woodId, { bridges: wood.bridges.map(item => item.id === bridge.id ? moved : item) }));
+            return;
+        }
+        const replaceDragged = (next: Layer) => previewEdit(changeLayer(gesture.project, next));
+        if (gesture.kind === 'pattern') {
+            const layer = gesture.layer;
+            const offset = transform([[{ X: dx, Y: dy }]], { x: 0, y: 0, rotation: -layer.rotation })[0][0];
+            const origin = patternOrigin(layer);
+            replaceDragged({ ...layer, patternX: clamp(origin.X + offset.X, -400, 400), patternY: clamp(origin.Y + offset.Y, -400, 400) });
+            return;
+        }
+        if (gesture.mode !== 'move') {
+            const layer = gesture.layer;
+            const u = { X: gesture.start.X - layer.x, Y: gesture.start.Y - layer.y };
+            const v = { X: point.X - layer.x, Y: point.Y - layer.y };
+            if (gesture.mode === 'rotate') {
+                const turn = (Math.atan2(v.Y, v.X) - Math.atan2(u.Y, u.X)) * 180 / Math.PI;
+                replaceDragged({ ...layer, rotation: clamp(layer.rotation + turn, -360, 360) });
+            } else if (hasResizableAxes(layer) && layer.uniformScaling === false) {
+                const delta = transform([[{ X: dx, Y: dy }]], { x: 0, y: 0, rotation: -layer.rotation })[0][0];
+                const size = clamp(layer.size + 2 * delta.X, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE);
+                const height = layer.size * layer.aspect + 2 * delta.Y;
+                replaceDragged({ ...layer, size, aspect: shapeAspect(size, height) });
+            } else {
+                const factor = Math.hypot(v.X, v.Y) / Math.max(.1, Math.hypot(u.X, u.Y));
+                replaceDragged(layer.type === 'shape' ? { ...layer, size: clamp(layer.size * factor, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE) } :
+                    { ...layer, scale: clamp(layer.scale * factor, .05, 4) });
+            }
+            return;
+        }
+        let x = gesture.layer.x + dx, y = gesture.layer.y + dy;
+        const lines: Partial<Point> = {};
+        if (gesture.alignment && !e.altKey) {
+            const { target, offset } = gesture.alignment;
+            const tolerance = 8 / Math.abs(e.currentTarget.getScreenCTM()!.a);
+            if (Math.abs(x + offset.X - target.X) <= tolerance) {
+                x = target.X - offset.X;
+                lines.X = target.X;
+            }
+            if (Math.abs(y + offset.Y - target.Y) <= tolerance) {
+                y = target.Y - offset.Y;
+                lines.Y = target.Y;
+            }
+        }
+        setGuides(lines);
+        replaceDragged({ ...gesture.layer, x: clamp(x, -400, 400), y: clamp(y, -400, 400) });
+    }
+
+    function finishDrag(pointer: number, commit: boolean) {
+        if (panDrag.current?.pointer === pointer) {
+            panDrag.current = null;
+            setPanning(false);
+            return;
+        }
+        const gesture = drag.current;
+        if (gesture?.pointer !== pointer) return;
+        drag.current = null;
+        if (gesture.moved) {
+            if (commit) remember(gesture.project);
+            else previewEdit(gesture.project);
+        }
+        setGuides({});
+    }
+
+    async function findBridges() {
+        const source = p;
+        const id = activeWood.id;
+        setSearchingBridges(true);
+        try {
+            const bridges = await bridgeSuggestions(source, id);
+            if (source !== current.current || activeWoodRef.current !== id) return;
+            setProposals(bridges);
+            selectView('material');
+            setMessage(bridges.length ? 'Review and accept the blue bridges.' : 'Draw a bridge to connect the remaining pieces.');
+        } catch (error) {
+            if (source === current.current && activeWoodRef.current === id) setMessage((error as Error).message);
+        } finally {
+            setSearchingBridges(false);
+        }
+    }
+
+    const span = baseSpan / camera.zoom;
+    const left = frame.x + frame.w / 2 + camera.offset.X - span / 2;
+    const top = frame.y + frame.h / 2 + camera.offset.Y - span / 2;
+    const connected = r?.parts.length === 1;
+    const pieceCount = r?.parts.length ?? 0;
+    const renderedWoods = view === 'cut' ? activeCut ? [activeCut] : [] : r?.woods ?? [];
+    const displayBounds = view === 'cut' ? activeCut?.bounds : pieceCount ? r?.bounds : undefined;
+    let stageHint = chosen ? 'Drag to move · Arrow keys nudge 0.5 mm' : 'Select a layer to edit';
+    if (showLoop) stageHint = 'Drag the loop along the outline';
+    if (chosenBridge) stageHint = 'Drag the bridge ends · Delete to remove';
+    if (view === 'cut' || panMode || spaceHeld || panning) stageHint = 'Drag to pan · Scroll to zoom';
+    if (view === '3d') stageHint = connected && hanging && !pending ? resting : 'Drag to orbit · Scroll to zoom';
+    if (drawingBridge) stageHint = bridgeStart ? 'Choose the second bridge endpoint' : 'Choose the first bridge endpoint';
+
+    function exportWood() {
+        if (pending || !r || !activeCut) return;
+        const name = activeWood.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'wood';
+        const filename = p.woods.length === 1 ? 'ornament.svg' : `ornament-${p.woods.indexOf(activeWood) + 1}-${name}.svg`;
+        act(() => download(svgExport(p, r, activeWood.id), filename, 'image/svg+xml'));
+    }
+
+    function updateWasteRelief(changes: Partial<WasteRelief>) {
+        patch({ wasteRelief: { ...wasteRelief, ...changes } });
+    }
+
+    return <div className="studio">
+        <header className="studio-header">
+            <div className="brand"><img className="brand-mark" src={brandMark} alt={t("")} width={36} height={36}/><h1>CutCharm</h1></div>
+            <div className="actions">
+                <button onClick={() => newProject(initial([]))}>{t("New")}</button>
+                <button onClick={() => projectFile.current?.click()}>{t("Open")}</button>
+                <button onClick={() => applyHistory(true)} disabled={!undo.current.length}>{t("Undo")}</button>
+                <button onClick={() => applyHistory(false)} disabled={!redo.current.length}>{t("Redo")}</button>
+                <button onClick={() => download(JSON.stringify(p, null, 2), 'ornament.ornament.json', 'application/json')}>{t("Save project")}</button>
+                <button className="primary" title={p.woods.length > 1 ? t("Export {name}", { name: activeWood.name }) : undefined}
+                    disabled={pending || !connected || !activeCut} onClick={exportWood}>{t("Export SVG")}</button>
+            </div>
+        </header>
+        <input hidden type="file" accept=".svg,image/svg+xml" ref={file} onChange={e => void importFile(e.currentTarget)}/>
+        <input hidden type="file" accept=".json" ref={projectFile} onChange={e => void openProject(e.currentTarget)}/>
+        <input hidden type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" ref={bitmapInput} onChange={e => {
+            const bitmap = e.currentTarget.files?.[0];
+            if (bitmap) setTraceSource({ kind: 'bitmap', file: bitmap });
+            e.currentTarget.value = '';
+        }}/>
+        <input hidden type="file" accept=".glb,model/gltf-binary" ref={modelInput} onChange={e => {
+            const model = e.currentTarget.files?.[0];
+            if (model) setTraceSource({ kind: 'glb', file: model });
+            e.currentTarget.value = '';
+        }}/>
+        {traceSource && <TraceImport source={traceSource} slots={40 - layerCount} onClose={() => setTraceSource(undefined)} onImport={layers => act(() => {
+            appendLayers(layers, layers[0].id);
+            fitPending.current = true;
+            setTraceSource(undefined);
+        })}/>}
+        <div className="workspace">
+            <aside className="left" aria-label={t("Layers and fabrication")}>
+                <LayerStack woods={p.woods} activeWood={activeWood} selected={chosen?.id ?? null} onSelect={id => { selectLayer(id); if (view !== 'cut') selectView('material'); }}
+                    onVisibility={setVisibility} onDrop={placeLayer} onStep={stepLayer} onAddWood={addWood}
+                    onDuplicate={() => chosen && act(() => append({ ...chosen, id: uid(), name: t("{name} copy", { name: chosen.name }).slice(0, 80) }))}
+                    onDelete={deleteSelection}/>
+                <details className="project-controls">
+                    <summary>{t("Hanging loop")}</summary>
+                    <label className="check"><input type="checkbox" checked={p.hanger} onChange={e => patch({ hanger: e.currentTarget.checked })}/>{t("Add hanging loop")}</label>
+                    {p.hanger && <>
+                        <label className="field"><span>{t("Loop placement")}</span><select value={p.hangerMode} onChange={e => {
+                            if (e.currentTarget.value === 'auto') patch({ hangerMode: 'auto' });
+                            else patch({ hangerMode: 'manual', hangerPosition: loopPosition });
+                        }}><option value="auto">{t("Automatic")}</option><option value="manual">{t("Manual")}</option></select></label>
+                        {p.hangerMode === 'manual' && <label className="hanger-position"><span>{t("Position around outline")}</span>
+                            <input type="range" min="0" max="100" step=".1" value={Math.round(loopPosition * 1000) / 10} onChange={e => patch({ hangerPosition: e.currentTarget.valueAsNumber / 100 })}/>
+                        </label>}
+                        <Num label={t("Hole diameter (mm)")} value={p.hole} min={1} max={15} step={.5} onChange={hole => patch({ hole })}/>
+                        <Num label={t("Loop wall (mm)")} value={p.rim} min={1} max={10} step={.5} onChange={rim => patch({ rim })}/>
+                        {hanging && !pending && <p className="hint">{connected ? resting : t("Connect loose pieces to confirm the hanging angle.")}</p>}
+                    </>}
+                </details>
+                <details className="project-controls">
+                    <summary>{t("Connections")} <span className={`connection-status ${connected ? 'good' : ''}`}>{connected ? t("Connected") : pieceCount ? t("{count} pieces", { count: pieceCount }) : ''}</span></summary>
+                    {p.woods.length > 1 && <p className="hint">{t("Bridges for {wood}", { wood: activeWood.name || t("selected wood") })}</p>}
+                    <Num label={t("Bridge width (mm)")} value={p.bridgeWidth} min={.5} max={10} step={.1} onChange={bridgeWidth => patch({ bridgeWidth })}/>
+                    <div className="pair">
+                        <button disabled={pending || searchingBridges || (activeCut?.parts.length ?? 0) < 2 || bridgeCount >= 100} onClick={() => void findBridges()}>{t("Suggest bridges")}</button>
+                        <button disabled={!drawingBridge && (pending || !activeCut || bridgeCount >= 100)} onClick={() => { setDrawingBridge(!drawingBridge); setBridgeStart(null); setView('material'); setPanMode(false); }}>{drawingBridge ? t("Cancel bridge") : t("Draw bridge")}</button>
+                    </div>
+                    {!!proposals.length && <div className="pair">
+                        <button onClick={() => { patchWood({ bridges: [...activeWood.bridges, ...proposals.slice(0, 100 - bridgeCount)] }); setMessage(''); }}>{t("Accept {count}", { count: Math.min(proposals.length, 100 - bridgeCount) })}</button>
+                        <button onClick={() => { setProposals([]); setMessage(''); }}>{t("Discard")}</button>
+                    </div>}
+                    {!!activeWood.bridges.length && <div className="bridge-list">
+                        {activeWood.bridges.map((bridge, i) => <button key={bridge.id} aria-pressed={bridge.id === selectedBridge}
+                            onClick={() => { selectBridge(bridge.id); selectView('material'); }}>{t("Bridge {number}", { number: i + 1 })}</button>)}
+                    </div>}
+                    {activeCut?.fragile && <p className="hint">{t("Some details are narrower than the bridge width.")}</p>}
+                </details>
+                <details className="project-controls">
+                    <summary>{t("Export colors")}</summary>
+                    <label className="field"><span>{t("Cut color")}</span><input type="color" value={p.cutColor} onChange={e => patch({ cutColor: e.currentTarget.value })}/></label>
+                    <label className="field"><span>{t("Score color")}</span><input type="color" value={p.scoreColor} onChange={e => patch({ scoreColor: e.currentTarget.value })}/></label>
+                </details>
+            </aside>
+            <div className="stage" role="region" aria-label={t("Drawing workspace")}>
+                <ShapeTools
+                    onAdd={shape => act(() => {
+                        const layer = shapeLayer(shape);
+                        append({ ...layer, name: t(layer.name) });
+                    })}
+                    onBitmap={() => bitmapInput.current?.click()}
+                    onModel={() => modelInput.current?.click()}
+                    onText={() => act(() => append(scoreLayer('text', textPaths('Text'))))}
+                    onImport={scoring => { importScoring.current = scoring; file.current?.click(); }}/>
+                <div className="viewbar">
+                    <div className="tabs" aria-label={t("Views")}>
+                        <button aria-pressed={view === 'material'} onClick={() => selectView('material')}>{t("Design")}</button>
+                        <button aria-pressed={view === 'cut'} onClick={() => selectView('cut')}>{t("Cut layout")}</button>
+                        <button aria-pressed={view === '3d'} onClick={() => selectView('3d')}>{t("3D preview")}</button>
+                    </div>
+                    {view === 'cut' && p.woods.length > 1 && <label className="cut-wood"><span>{t("Cut wood")}</span><select value={activeWood.id} onChange={e => selectLayer(e.currentTarget.value)}>
+                        {[...p.woods].reverse().map(wood => <option key={wood.id} value={wood.id}>{wood.name}</option>)}
+                    </select></label>}
+                    {view === '3d' ? <label className="check"><input type="checkbox" checked={sway} onChange={e => setSway(e.currentTarget.checked)}/>{t("Sway")}</label> :
+                        <div className="zoom">
+                            {view === 'material' && <button className="pan-tool" aria-pressed={panMode} title={t("Pan canvas (hold Space or drag with middle button)")} onClick={() => setPanMode(!panMode)}>{t("Pan")}</button>}
+                            <button aria-label={t("Zoom out")} onClick={() => zoomBy(1 / 1.2)}>−</button>
+                            <button onClick={fit}>{t("Fit")}</button>
+                            <button aria-label={t("Zoom in")} onClick={() => zoomBy(1.2)}>+</button>
+                        </div>}
+                </div>
+                <div className="canvas">
+                    {view === '3d' && pieceCount && r ? <Preview result={r} sway={sway} onUnavailable={fallbackToDesign}/> :
+                    <svg ref={svg} tabIndex={view !== '3d' ? 0 : undefined} role="img" aria-label={t("Ornament design preview")}
+                        className={panning ? 'panning' : panMode || spaceHeld || view === 'cut' ? 'can-pan' : undefined}
+                        viewBox={`${left} ${top} ${span} ${span}`} onPointerDown={pointerDown} onPointerMove={pointerMove}
+                        onPointerUp={e => finishDrag(e.pointerId, true)} onPointerCancel={e => finishDrag(e.pointerId, false)} onLostPointerCapture={e => finishDrag(e.pointerId, false)}>
+                        <defs><pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse"><circle r=".33" fill="var(--frame-hover)" opacity=".42"/></pattern></defs>
+                        <rect x={left} y={top} width={span} height={span} fill="url(#grid)"/>
+                        {renderedWoods.map(wood => <g key={wood.id} data-wood-preview={wood.id}>
+                            <path className="material-path" d={pathData(wood.material)} fill={view === 'cut' ? 'none' : wood.color}
+                                stroke={view === 'cut' ? p.cutColor : '#77512e'} strokeWidth={view === 'cut' ? .22 : .12}/>
+                            {view === 'cut' && wasteRelief.enabled && !!wood.wasteCuts.length &&
+                                <path className="waste-cuts" d={pathData(wood.wasteCuts, false)} fill="none"
+                                    stroke={wasteRelief.color} strokeWidth=".22" pointerEvents="none"/>}
+                            <path className="score-fill" d={pathData(wood.scoreFills.flat())} fill={view === 'cut' ? p.scoreColor : '#795031'}
+                                fillOpacity={view === 'cut' ? 1 : .57} fillRule="evenodd"/>
+                            <path className="score-path" d={pathData(wood.scores, false)} fill="none" stroke={view === 'cut' ? p.scoreColor : '#644226'} strokeWidth=".28"/>
+                        </g>)}
+                        {view === 'material' && r?.parts.slice(1).map((part, i) => <path key={i} d={pathData(part)} fill="#df6848" opacity=".48" pointerEvents="none"/>)}
+                        {proposals.map(bridge => <path key={bridge.id} d={pathData([[bridge.a, bridge.b]], false)} stroke="#3a91c1" opacity=".8" strokeWidth={bridge.width}/>)}
+                        {view === 'material' && visibleLayers.map(layer => <path key={layer.id}
+                            data-canvas-layer={layer.id} d={pathData(outlines.get(layer.id) ?? [], layer.type === 'shape')}
+                            fill={layer.type === 'shape' ? 'transparent' : 'none'} stroke="transparent" strokeWidth={span / 75}/>)}
+                        {view === 'material' && activeWood.visible && !drawingBridge && activeWood.bridges.map((bridge, i) => {
+                            const line = pathData([[bridge.a, bridge.b]], false);
+                            return <g className="canvas-bridge" key={bridge.id} data-canvas-bridge={bridge.id}>
+                                <path className={bridge.id === selectedBridge ? 'bridge-line selected' : 'bridge-line'} d={line} vectorEffect="non-scaling-stroke"/>
+                                <path className="bridge-hit" d={line} vectorEffect="non-scaling-stroke"><title>{t("Select bridge {number}", { number: i + 1 })}</title></path>
+                            </g>;
+                        })}
+                        {view === 'material' && selectedBounds && !drawingBridge && <g className="selection" pointerEvents="none">
+                            <path d={pathData(selectedOutline!, chosen?.type === 'shape')} vectorEffect="non-scaling-stroke"/>
+                            <g transform={selectionTransform}>
+                                <rect x={selectedBounds.x} y={selectedBounds.y} width={selectedBounds.w} height={selectedBounds.h} vectorEffect="non-scaling-stroke"/>
+                                <circle className="scale-handle" cx={selectedBounds.x + selectedBounds.w} cy={selectedBounds.y + selectedBounds.h}
+                                    r={span * .012} vectorEffect="non-scaling-stroke" onPointerDown={e => startTransform(e, 'scale')}><title>{t("Resize layer")}</title></circle>
+                                <circle className="rotate-handle" cx={selectedBounds.x + selectedBounds.w / 2} cy={selectedBounds.y - span * .03}
+                                    r={span * .012} vectorEffect="non-scaling-stroke" onPointerDown={e => startTransform(e, 'rotate')}><title>{t("Rotate layer")}</title></circle>
+                            </g>
+                        </g>}
+                        {view === 'material' && patternCenter && !drawingBridge && <g className="pattern-origin" transform={`translate(${patternCenter.X} ${patternCenter.Y})`}>
+                            <circle className="pattern-center-mark" r={span * .015} vectorEffect="non-scaling-stroke"/>
+                            <path d={`M${-span * .01},0H${span * .01}M0,${-span * .01}V${span * .01}`} vectorEffect="non-scaling-stroke"/>
+                            <circle className="pattern-center-handle" r={span * .03} fill="transparent" onPointerDown={startPatternDrag}><title>{t("Move pattern center")}</title></circle>
+                        </g>}
+                        {guides.X !== undefined && <line className="snap-guide" x1={guides.X} x2={guides.X} y1={top} y2={top + span} vectorEffect="non-scaling-stroke"/>}
+                        {guides.Y !== undefined && <line className="snap-guide" y1={guides.Y} y2={guides.Y} x1={left} x2={left + span} vectorEffect="non-scaling-stroke"/>}
+                        {showLoop && hanging && loopPoint && <g>
+                            <path d={pathData([hanging.track])} className="loop-track" vectorEffect="non-scaling-stroke"/>
+                            <circle cx={loopPoint.X} cy={loopPoint.Y} r={span * .012} className="loop-marker" vectorEffect="non-scaling-stroke"/>
+                            <circle cx={loopPoint.X} cy={loopPoint.Y} r={span * .035} fill="transparent" className="loop-handle" onPointerDown={startLoop}><title>{t("Drag hanging loop")}</title></circle>
+                        </g>}
+                        {view === 'material' && activeWood.visible && chosenBridge && !drawingBridge && (['a', 'b'] as const).map(endpoint => {
+                            const { X, Y } = chosenBridge[endpoint];
+                            return <g key={endpoint}>
+                                <circle cx={X} cy={Y} r={span * .009} className="bridge-endpoint" vectorEffect="non-scaling-stroke"/>
+                                <circle cx={X} cy={Y} r={span * .009} className="bridge-endpoint-handle" data-endpoint={endpoint}
+                                    vectorEffect="non-scaling-stroke" onPointerDown={e => startBridgeDrag(e, chosenBridge, endpoint)}>
+                                    <title>{endpoint === 'a' ? t("Drag bridge start") : t("Drag bridge end")}</title>
+                                </circle>
+                            </g>;
+                        })}
+                        {bridgeStart && <circle cx={bridgeStart.X} cy={bridgeStart.Y} r="1.5" fill="#237d75"/>}
+                    </svg>}
+                    {!layerCount && <div className="empty-canvas">{t("Add a shape to start")}</div>}
+                    {!!layerCount && view === 'cut' && !pending && !activeCut && <div className="empty-canvas">{t("No cut paths in {wood}", { wood: activeWood.name || t("this wood layer") })}</div>}
+                </div>
+                <div className="stage-footer">
+                    <span>{displayBounds ? `${displayBounds.w.toFixed(1)} × ${displayBounds.h.toFixed(1)} mm` : t("Millimetres")}</span>
+                    <span>{t(stageHint)}</span>
+                    <span className="studio-license">
+                        <a rel="license" href="/cutcharm/LICENSE.txt">GPL-2.0</a>
+                        {import.meta.env.PROD && <a href="/cutcharm/cutcharm-source.tar" download>{t("Source")}</a>}
+                    </span>
+                </div>
+                <div className="notice" role="status" hidden={!pending && !error && !message}>{pending ? t("Updating geometry…") : (error && t(error)) || notice}</div>
+            </div>
+            <aside className="right" aria-label={t("Properties")}>
+                {view === 'cut' && <section>
+                    <h2>{t("Waste relief cuts")}</h2>
+                    <div className="property-section">
+                        <label className="check"><input type="checkbox" checked={wasteRelief.enabled}
+                            onChange={e => updateWasteRelief({ enabled: e.currentTarget.checked })}/>{t("Add waste grid")}</label>
+                        {wasteRelief.enabled && <>
+                            <Num label={t("Grid spacing (mm)")} value={wasteRelief.spacing} min={MIN_WASTE_GRID_SPACING}
+                                max={MAX_WASTE_GRID_SPACING} step={.5} onChange={spacing => updateWasteRelief({ spacing })}/>
+                            <label className="field"><span>{t("Waste cut color")}</span><input type="color" value={wasteRelief.color}
+                                onChange={e => updateWasteRelief({ color: e.currentTarget.value })}/></label>
+                            {!pending && activeCut && !activeCut.wasteCuts.length
+                                ? <p className="hint">{t("No enclosed cutouts on this sheet are larger than the grid spacing.")}</p>
+                                : <p className="hint">{t("In your laser software, cut this color before the other cut lines.")}</p>}
+                        </>}
+                    </div>
+                </section>}
+                {chosenBridge ? <BridgeControls key={chosenBridge.id} bridge={chosenBridge} index={activeWood.bridges.indexOf(chosenBridge)}
+                    onChange={next => patchWood({ bridges: activeWood.bridges.map(item => item.id === next.id ? next : item) })}
+                    onDelete={() => deleteBridge(chosenBridge.id)} onEdit={setEditingBridge}/> :
+                    chosen ? <LayerProperties key={chosen.id} layer={chosen} woods={p.woods} woodId={activeWood.id}
+                        onMove={woodId => placeLayer(chosen.id, { woodId, after: false })} onChange={edit} onText={(text, font) => {
+                        if (chosen?.type === 'score') act(() => edit({ ...chosen, text, font, paths: textPaths(text, font === 'single') }));
+                    }}/> : <WoodProperties key={activeWood.id} wood={activeWood} onChange={patchWood}/>}
+            </aside>
+        </div>
+    </div>;
+}
+
+function BridgeControls({ bridge, index, onChange, onDelete, onEdit }: {
+    bridge: Bridge; index: number; onChange: (bridge: Bridge) => void; onDelete: () => void; onEdit: (editing: boolean) => void;
+}) {
+    return <section className="bridge-properties" onFocus={e => { if (e.target instanceof HTMLInputElement) onEdit(true); }}
+        onBlur={e => { if (!(e.relatedTarget instanceof HTMLInputElement && e.currentTarget.contains(e.relatedTarget))) onEdit(false); }}>
+        <h2>{t("Bridge {number}", { number: index + 1 })}</h2>
+        {(['a', 'b'] as const).flatMap(endpoint => (['X', 'Y'] as const).map(axis =>
+            <Num key={endpoint + axis} label={t(endpoint === "a" ? "Start {axis}" : "End {axis}", { axis })} value={bridge[endpoint][axis]}
+                min={-500} max={500} onChange={value => onChange({ ...bridge, [endpoint]: { ...bridge[endpoint], [axis]: value } })}/>))}
+        <Num label={t("Width (mm)")} value={bridge.width} min={.5} max={10} step={.1} onChange={width => onChange({ ...bridge, width })}/>
+        <button onClick={onDelete}>{t("Delete bridge")}</button>
+    </section>;
+}
+
+mountHeader(document.getElementById('site-header')!);
+createRoot(document.getElementById('root')!).render(<App/>);

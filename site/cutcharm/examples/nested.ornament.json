@@ -1,0 +1,109 @@
+{
+  "version": 2,
+  "bridgeWidth": 2,
+  "hanger": true,
+  "hangerMode": "auto",
+  "hole": 4,
+  "rim": 2.5,
+  "thickness": 3,
+  "wood": "#d6ad70",
+  "cutColor": "#ff0000",
+  "scoreColor": "#0000ff",
+  "layers": [
+    {
+      "id": "ring-0",
+      "name": "Outer ring",
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "rotation": 0,
+      "type": "shape",
+      "shape": "circle",
+      "size": 120,
+      "aspect": 0.65,
+      "points": 6,
+      "depth": 0.55,
+      "design": "outlined",
+      "border": 3,
+      "pattern": "none",
+      "count": 8,
+      "width": 2,
+      "turns": 0.75,
+      "scoreStyle": "outline",
+      "scoreSpacing": 0.5,
+      "scoreAngle": 45
+    },
+    {
+      "id": "ring-1",
+      "name": "Middle ring",
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "rotation": 0,
+      "type": "shape",
+      "shape": "circle",
+      "size": 90,
+      "aspect": 0.65,
+      "points": 6,
+      "depth": 0.55,
+      "design": "outlined",
+      "border": 3,
+      "pattern": "none",
+      "count": 8,
+      "width": 2,
+      "turns": 0.75,
+      "scoreStyle": "outline",
+      "scoreSpacing": 0.5,
+      "scoreAngle": 45
+    },
+    {
+      "id": "ring-2",
+      "name": "Inner ring",
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "rotation": 0,
+      "type": "shape",
+      "shape": "circle",
+      "size": 60,
+      "aspect": 0.65,
+      "points": 6,
+      "depth": 0.55,
+      "design": "outlined",
+      "border": 3,
+      "pattern": "none",
+      "count": 8,
+      "width": 2,
+      "turns": 0.75,
+      "scoreStyle": "outline",
+      "scoreSpacing": 0.5,
+      "scoreAngle": 45
+    }
+  ],
+  "bridges": [
+    {
+      "id": "bridge--1",
+      "a": {
+        "X": -28.5,
+        "Y": 0
+      },
+      "b": {
+        "X": -58.5,
+        "Y": 0
+      },
+      "width": 2.4
+    },
+    {
+      "id": "bridge-1",
+      "a": {
+        "X": 28.5,
+        "Y": 0
+      },
+      "b": {
+        "X": 58.5,
+        "Y": 0
+      },
+      "width": 2.4
+    }
+  ]
+}

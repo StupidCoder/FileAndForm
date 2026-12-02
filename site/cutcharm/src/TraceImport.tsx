@@ -1,0 +1,179 @@
+import { t } from './i18n';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { fit, pathData } from './geometry';
+import { scoreLayer, shapeLayer, uid, type Layer } from './model';
+import { TRACE_RESOLUTION, type BitmapPixels, type BitmapSettings, type BitmapTrace } from './bitmap';
+import { ImportDialog } from '../../shared/ImportDialog';
+import { readPixels, validateImage } from '../../shared/bitmap-import';
+import { Num } from './EditorControls';
+
+const defaults: BitmapSettings = {
+    background: 'auto', tolerance: 32, threshold: 170, size: 100,
+    detail: .65, details: 'tones', bands: 4, contrast: 46,
+};
+const backgroundNames = {
+    alpha: 'Transparency', border: 'Border colors', dark: 'Dark subject', light: 'Light subject',
+};
+const ink = ['#452d20', '#795031', '#a2734b', '#bd956d', '#d0b18b'];
+const GLBPreview = lazy(() => import('../../shared/GLBPreview'));
+export type TraceSource = { kind: 'bitmap' | 'glb'; file: File };
+type LoadedImage = { url: string; pixels: BitmapPixels };
+type TraceJob = { image: BitmapPixels; settings: BitmapSettings };
+type TraceResult = { result?: BitmapTrace; error?: string };
+
+function useTrace(image: BitmapPixels | undefined, settings: BitmapSettings) {
+    const job = useMemo(() => image && { image, settings }, [image, settings]);
+    const [active, setActive] = useState<TraceJob>();
+    const [attempt, setAttempt] = useState<TraceResult & { job: TraceJob }>();
+    useEffect(() => {
+        if (!job || active || attempt?.job === job) return;
+        const timer = setTimeout(() => setActive(job), 50);
+        return () => clearTimeout(timer);
+    }, [job, active, attempt]);
+
+    useEffect(() => {
+        if (!active) return;
+        const worker = new Worker(new URL('./bitmap-worker.ts', import.meta.url), { type: 'module' });
+        const finish = (result: TraceResult) => {
+            clearTimeout(deadline);
+            worker.terminate();
+            setAttempt({ job: active, ...result });
+            setActive(undefined);
+        };
+        worker.onmessage = (event: MessageEvent<TraceResult>) => finish(event.data);
+        worker.onerror = () => finish({ error: 'The trace could not be calculated. Try another file.' });
+        const deadline = setTimeout(() => finish({ error: 'The trace took too long. Increase Minimum detail or Edge contrast.' }), 8000);
+        const data = active.image.data.slice();
+        worker.postMessage({ image: { ...active.image, data }, settings: active.settings }, [data.buffer]);
+        return () => { clearTimeout(deadline); worker.terminate(); };
+    }, [active]);
+
+    return { trace: attempt?.result, error: attempt?.error, busy: !!job && attempt?.job !== job };
+}
+
+export function TraceImport({ source: { file, kind }, slots, onClose, onImport }: {
+    source: TraceSource;
+    slots: number;
+    onClose: () => void;
+    onImport: (layers: Layer[]) => void;
+}) {
+    const model = kind === 'glb';
+    const [loaded, setLoaded] = useState<LoadedImage>();
+    const [projection, setProjection] = useState<BitmapPixels>();
+    const [projectionPending, setProjectionPending] = useState(false);
+    const [readError, setReadError] = useState('');
+    const [settings, setSettings] = useState<BitmapSettings>(() => model ? { ...defaults, background: 'alpha' } : defaults);
+    const [includeSilhouette, setIncludeSilhouette] = useState(true);
+    const [selectedTones, setSelectedTones] = useState<number[] | null>(null);
+    const change = (changes: Partial<BitmapSettings>) => setSettings(current => ({ ...current, ...changes }));
+    const onProjectionPending = useCallback(() => setProjectionPending(true), []);
+    const onPixels = useCallback((pixels: BitmapPixels) => {
+        setReadError('');
+        setProjection(pixels);
+        setProjectionPending(false);
+    }, []);
+
+    useEffect(() => {
+        if (model) return;
+        let canceled = false;
+        const url = URL.createObjectURL(file);
+        void validateImage(file).then(() => readPixels(url, TRACE_RESOLUTION)).then(pixels => {
+            if (!canceled) setLoaded({ url, pixels });
+        }).catch(error => {
+            if (!canceled) setReadError((error as Error).message);
+        });
+        return () => {
+            canceled = true;
+            URL.revokeObjectURL(url);
+        };
+    }, [file, model]);
+
+    const image = model ? projection : loaded?.pixels;
+    const { trace, error, busy: tracing } = useTrace(image, settings);
+    const toneSelection = selectedTones ?? (trace?.tones.length ? [trace.tones[0].index] : []);
+    const tones = settings.details === 'tones' ? trace?.tones.filter(tone => toneSelection.includes(tone.index)) ?? [] : [];
+    const edges = settings.details === 'edges' ? trace?.edges ?? [] : [];
+    const count = Number(includeSilhouette) + tones.length + Number(edges.length > 0);
+    const busy = projectionPending || tracing;
+    const traceError = model && error?.startsWith('No subject found.') ? 'No silhouette at this angle. Rotate the model or choose another pose.' : error;
+    const problem = readError || (!busy && traceError) || '';
+    const frame = trace?.frame;
+    const name = file.name.replace(/\.[^.]+$/, '').slice(0, 62) || t(model ? "Model" : "Bitmap");
+    function addLayers() {
+        if (!trace || !count || count > slots || busy || problem) return;
+        const base = { ...shapeLayer('svg'), size: settings.size, svgViewBox: trace.frame };
+        const layers: Layer[] = [];
+        if (includeSilhouette) layers.push({ ...base, name: t("{name} silhouette", { name }), paths: trace.silhouette });
+        for (const tone of tones) layers.push({ ...base, id: uid(), name: t("{name} tone {number}", { name, number: tone.index + 1 }), paths: tone.paths, design: 'scoring', scoreStyle: 'solid' });
+        if (edges.length) layers.push({ ...scoreLayer('svg', fit(edges, settings.size, trace.frame)), name: t("{name} edges", { name }) });
+        onImport(layers);
+    }
+
+    return <ImportDialog title={t(model ? "Import GLB" : "Import bitmap")} fileName={file.name}
+        closeLabel={t(model ? "Close GLB import" : "Close bitmap import")} onClose={onClose}
+        source={model ? <Suspense fallback={<figure><figcaption>{t("Model")}</figcaption><div className="bitmap-sheet"/></figure>}>
+                <GLBPreview file={file} t={t} onPixels={onPixels} onPending={onProjectionPending} onError={setReadError}/>
+            </Suspense> : <figure><figcaption>{t("Original")}</figcaption><div className="bitmap-sheet">
+                {loaded && <img src={loaded.url} alt={t("Original bitmap")}/>}
+            </div></figure>}
+        output={<figure><figcaption>{t("Vector preview")}</figcaption><div className="bitmap-sheet vector-sheet" aria-busy={busy}>
+                {trace && frame && <svg aria-label={t("Traced paths")} role="img" viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`}>
+                    <path className="bitmap-silhouette" d={pathData(trace.silhouette)} fill={includeSilhouette ? '#d6ad70' : 'none'}
+                        stroke="#846d4c" strokeWidth=".65" vectorEffect="non-scaling-stroke" fillRule="evenodd"/>
+                    {tones.map(tone => <path className="bitmap-tone" key={tone.index} d={pathData(tone.paths)}
+                        fill={ink[tone.index]} fillRule="evenodd"/>)}
+                    {!!edges.length && <path className="bitmap-edges" d={pathData(edges, false)} fill="none" stroke="#634228"
+                        strokeWidth=".65" vectorEffect="non-scaling-stroke"/>}
+                </svg>}
+            </div></figure>}
+        settings={<>
+            {!model && <><label className="field"><span>{t("Subject")}</span><select value={settings.background} onChange={e => {
+                const background = e.currentTarget.value as BitmapSettings['background'];
+                change({ background, threshold: background === 'light' ? 130 : 170 });
+            }}><option value="auto">{t("Automatic")}</option>
+                {Object.entries(backgroundNames).map(([mode, label]) => <option key={mode} value={mode}>{t(label)}</option>)}
+            </select></label>
+            {settings.background === 'auto' && trace && <p className="hint">{t("Detected {background}.", { background: t(backgroundNames[trace.background]).toLocaleLowerCase() })}</p>}
+            {(settings.background === 'border' || (settings.background === 'auto' && trace?.background === 'border')) &&
+                <Num label={t("Border tolerance")} min={4} max={96} value={settings.tolerance} onChange={tolerance => change({ tolerance })}/>}
+            {(settings.background === 'dark' || settings.background === 'light') &&
+                <Num label={t("Brightness cutoff")} min={1} max={254} value={settings.threshold} onChange={threshold => change({ threshold })}/>}
+            </>}
+            <Num label={t("Size (mm)")} min={8} max={400} value={settings.size} onChange={size => change({ size })}/>
+            <Num label={t("Minimum detail (mm)")} min={.2} max={5} step={.05} value={settings.detail} onChange={detail => change({ detail })}/>
+            <div className="property-section">
+                <label className="check"><input type="checkbox" checked={includeSilhouette}
+                    onChange={e => setIncludeSilhouette(e.currentTarget.checked)}/>{t("Add cut silhouette")}</label>
+                <label className="field"><span>{t("Details")}</span><select value={settings.details} onChange={e => change({ details: e.currentTarget.value as BitmapSettings['details'] })}>
+                    <option value="none">{t("None")}</option><option value="tones">{t("Tone bands")}</option><option value="edges">{t("Edges")}</option>
+                </select></label>
+                {settings.details === 'tones' && <>
+                    <Num label={t("Bands")} min={2} max={5} value={settings.bands} onChange={bands => { change({ bands: Math.round(bands) }); setSelectedTones(null); }}/>
+                    <div className="bitmap-bands">
+                        {trace?.tones.map(tone => <label className="check" key={tone.index}>
+                            <input type="checkbox" checked={toneSelection.includes(tone.index)} onChange={e =>
+                                setSelectedTones(e.currentTarget.checked ? [...toneSelection, tone.index] : toneSelection.filter(id => id !== tone.index))}/>
+                            <span className="bitmap-swatch" style={{ backgroundColor: ink[tone.index] }} aria-hidden="true"/>
+                            {t("Tone {number}", { number: tone.index + 1 })} <small>{Math.ceil(tone.index * 256 / settings.bands)}–{Math.ceil((tone.index + 1) * 256 / settings.bands) - 1}</small>
+                        </label>)}
+                    </div>
+                </>}
+                {settings.details === 'edges' && <Num label={t("Edge contrast")} min={8} max={240} value={settings.contrast}
+                    onChange={contrast => change({ contrast })}/>}
+            </div>
+        </>}
+        footer={<>
+            <p role="status">{problem ? t(problem) : (!image && model ? t("Loading model…") : busy || !image ? t(model ? "Tracing model…" : "Tracing bitmap…") :
+            count > slots ? t("This project has room for {count} more layers.", { count: slots }) :
+            includeSilhouette && trace && trace.pieces > 1 ? t("The silhouette has {count} pieces. Connect them in Design before exporting.", { count: trace.pieces }) :
+            settings.details === 'tones' ? t("Each selected tone adds a separate scoring layer.") :
+            settings.details === 'edges' && !edges.length ? t("No edges found at this contrast.") : '')}</p>
+            <div>
+            <button onClick={onClose}>{t("Cancel")}</button>
+            <button className="primary" onClick={addLayers} disabled={!trace || !count || count > slots || busy || !!problem}>
+                {count === 1 ? t("Add layer") : t("Add {count} layers", { count })}
+            </button>
+            </div>
+        </>}
+    />;
+}

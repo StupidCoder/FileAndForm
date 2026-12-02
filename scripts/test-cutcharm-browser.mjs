@@ -1,0 +1,1131 @@
+import { chromium, expect } from '@playwright/test';
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { glbFixture, packGLB } from './glb-fixtures.js';
+
+const origin = process.argv[2] || 'http://127.0.0.1:4184';
+const route = '/cutcharm/';
+const recoveryKey = 'playground-ornament-v2';
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+await mkdir('test-results', { recursive: true });
+
+const ringSvg = '<svg xmlns="http://www.w3.org/2000/svg"><g transform="translate(20 40)"><path fill-rule="evenodd" d="M0 0H100V100H0Z M25 25H75V75H25Z"/></g></svg>';
+const scoreSvg = '<svg xmlns="http://www.w3.org/2000/svg"><path fill="none" d="M0 0L100 0"/></svg>';
+
+function animatedGLB() {
+  const { json, bin } = glbFixture({ skin: true });
+  Object.assign(json.accessors[json.meshes[0].primitives[0].attributes.POSITION], { min: [-1, 0, 0], max: [1, 2, 0] });
+  const data = new Float32Array([0, 1, 0, 0, 0, 1, 0, .5, 0, Math.sqrt(.75)]);
+  const bytes = Buffer.concat([bin, Buffer.from(data.buffer)]);
+  const view = json.bufferViews.length, input = json.accessors.length;
+  json.bufferViews.push({ buffer: 0, byteOffset: bin.byteLength, byteLength: 8 },
+    { buffer: 0, byteOffset: bin.byteLength + 8, byteLength: 32 });
+  json.accessors.push({ bufferView: view, componentType: 5126, type: 'SCALAR', count: 2, min: [0], max: [1] },
+    { bufferView: view + 1, componentType: 5126, type: 'VEC4', count: 2 });
+  json.buffers[0].byteLength = bytes.length;
+  json.animations = [{ name: 'Turn', samplers: [{ input, output: input + 1 }],
+    channels: [{ sampler: 0, target: { node: 2, path: 'rotation' } }] }];
+  return Buffer.from(packGLB(json, bytes));
+}
+
+async function fileAction(page, button, name, source, mimeType = 'image/svg+xml') {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+  await chooser.setFiles({ name, mimeType, buffer: Buffer.from(source) });
+}
+
+async function downloadText(page, button, filename) {
+  const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+  assert.equal(download.suggestedFilename(), filename);
+  return readFile(await download.path(), 'utf8');
+}
+
+async function screenPoint(svg, x, y) {
+  return svg.evaluate((element, [x, y]) => {
+    const point = new DOMPoint(x, y).matrixTransform(element.getScreenCTM());
+    return { x: point.x, y: point.y };
+  }, [x, y]);
+}
+
+async function checkWoodPixels(page, screenshot) {
+  const { wood, background, width, height } = await page.evaluate(async (png) => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + png;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const { data } = ctx.getImageData(0, 0, image.width, image.height);
+    let wood = 0;
+    let background = 0;
+    let minX = canvas.width, minY = canvas.height, maxX = 0, maxY = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > data[i + 2] + 20) {
+        wood++;
+        const x = (i / 4) % canvas.width;
+        const y = Math.floor(i / 4 / canvas.width);
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+      }
+      if (Math.abs(data[i] - data[i + 1]) < 10) background++;
+    }
+    return { wood: wood / (data.length / 4), background: background / (data.length / 4), width: maxX - minX, height: maxY - minY };
+  }, screenshot.toString('base64'));
+  assert(wood > .05 && background > .25, `Expected rendered wood and visible background (wood ${wood}, background ${background})`);
+  return { width, height };
+}
+
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce', locale: 'en-US' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('response', response => {
+    if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const field = name => page.getByLabel(name, { exact: true });
+  const select = name => page.getByRole('combobox', { name, exact: true });
+  const notice = page.locator('.notice');
+  const preview = page.getByRole('img', { name: 'Ornament design preview' });
+  const material = preview.locator('.material-path');
+  const score = preview.locator('.score-path');
+  const scoreFill = preview.locator('.score-fill');
+  const canvas = page.locator('.three-preview canvas');
+  const stack = page.locator('.layer-name strong');
+  const exportSvg = button('Export SVG');
+  const woodAt = (x, y) => material.evaluate((path, [x, y]) => path.isPointInFill(new DOMPoint(x, y)), [x, y]);
+  const ready = () => expect(notice).not.toHaveText('Updating geometry…');
+  const add = async (shape, name, size) => {
+    await button(`Add ${shape}`).click();
+    if (name) await field('Name').fill(name);
+    if (size) await field(shape === 'Circle' || shape === 'Rectangle' ? 'Width (mm)' : 'Size (mm)').fill(String(size));
+    await ready();
+  };
+  const openControls = async title => {
+    const summary = page.locator('.project-controls > summary').filter({ hasText: title });
+    if (!await summary.evaluate(element => element.parentElement.open)) await summary.click();
+  };
+  const dragTo = async (from, to, checkGuide = false) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 6 });
+    if (checkGuide) await expect(preview.locator('.snap-guide')).toHaveCount(1);
+    await page.mouse.up();
+    await ready();
+  };
+
+  await page.goto(origin);
+  const card = page.locator(`a[href="${route}"]`);
+  await expect(card).toContainText('CutCharm');
+  await expect.poll(() => card.locator('xpath=ancestor::article').locator('img').evaluate(image => image.naturalWidth)).toBe(1260);
+  await card.click();
+  await expect(page).toHaveURL(new URL(route, origin).href);
+  await expect(page.getByRole('heading', { name: 'CutCharm', exact: true })).toBeVisible();
+  await expect.poll(() => page.locator('.brand-mark').evaluate(image => image.naturalWidth)).toBe(144);
+  await expect(exportSvg).toBeEnabled();
+
+  console.log('Checking Snowflake, Crescent moon, Bell, and Scalloped medallion');
+  for (const [shape, setting, value] of [
+    ['Snowflake', 'Branch pairs', '2'],
+    ['Crescent moon', 'Thickness (%)', '33'],
+    ['Bell', 'Rim flare (%)', '50'],
+    ['Scalloped medallion', 'Scallops', '9'],
+  ]) {
+    await button('New').click();
+    await add(shape, shape, 100);
+    await expect(exportSvg).toBeEnabled();
+    const silhouette = await material.getAttribute('d');
+    await field(setting).fill(value);
+    await expect(material).not.toHaveAttribute('d', silhouette);
+    await expect(exportSvg).toBeEnabled();
+    if (shape === 'Snowflake') {
+      await select('Tip shape').selectOption('forked');
+      await button('Randomize snowflake seed').click();
+      await expect(field('Snowflake seed')).not.toHaveValue('0');
+    } else if (shape === 'Crescent moon') {
+      await field('Blunt tips').check();
+    } else if (shape === 'Bell') {
+      await field('Add clapper').uncheck();
+    }
+    await expect(exportSvg).toBeEnabled();
+  }
+
+  console.log('Checking seeded Ghost, Flower, and Butterfly shapes');
+  for (const [shape, control] of [['Ghost', 'Face cutouts'], ['Flower', 'Petal rings'], ['Butterfly', 'Antennae']]) {
+    await button('New').click();
+    await add(shape, shape, 100);
+    await expect(exportSvg).toBeEnabled();
+    const key = shape.toLowerCase();
+    const original = await material.getAttribute('d');
+    await page.screenshot({ path: `test-results/ornament-shape-${key}.png` });
+    await button(`Randomize ${key} seed`).click();
+    await expect(field(`${shape} seed`)).not.toHaveValue('0');
+    await expect(material).not.toHaveAttribute('d', original);
+    await expect(exportSvg).toBeEnabled();
+    await field(`${shape} seed`).fill('0');
+    await field(`${shape} seed`).press('Enter');
+    await expect(material).toHaveAttribute('d', original);
+    if (shape === 'Flower') await field(control).fill('3');
+    else await field(control).uncheck();
+    await expect(material).not.toHaveAttribute('d', original);
+    await expect(exportSvg).toBeEnabled();
+  }
+
+  console.log('Checking Star-and-cross lattice, Leaf veins, Truchet curves, and Guilloché');
+  for (const [shape, pattern, setting, value] of [
+    ['Scalloped medallion', 'star-and-cross', 'Tile size (mm)', '20'],
+    ['Leaf', 'leaf-veins', 'Minimum feature (mm)', '0.9'],
+    ['Circle', 'truchet', 'Tile size (mm)', '14'],
+    ['Circle', 'guilloche', 'Overlap (%)', '0'],
+  ]) {
+    await button('New').click();
+    await add(shape, undefined, 110);
+    await select('Mode').selectOption('outlined');
+    await expect(exportSvg).toBeEnabled();
+    const frame = await material.getAttribute('d');
+    await select('Fill pattern').selectOption(pattern);
+    await expect(material).not.toHaveAttribute('d', frame);
+    await expect(exportSvg).toBeEnabled();
+    const fill = await material.getAttribute('d');
+    await field(setting).fill(value);
+    await expect(material).not.toHaveAttribute('d', fill);
+    await expect(exportSvg).toBeEnabled();
+    if (pattern === 'truchet') {
+      await button('Randomize seed').click();
+      await expect(field('Random seed')).not.toHaveValue('0');
+      await expect(exportSvg).toBeEnabled();
+    }
+  }
+
+  console.log('Checking Leaf, Christmas tree, Egg, and Voronoi');
+  for (const shape of ['Leaf', 'Christmas tree', 'Egg']) {
+    await button('New').click();
+    await openControls('Hanging loop');
+    await field('Add hanging loop').uncheck();
+    await add(shape, shape, 120);
+    await expect(exportSvg).toBeEnabled();
+    const key = shape.toLowerCase().replaceAll(' ', '-');
+    await page.screenshot({ path: `test-results/ornament-shape-${key}.png` });
+  }
+  await select('Mode').selectOption('outlined');
+  await select('Fill pattern').selectOption('voronoi');
+  await expect(field('Cell density')).toHaveValue('24');
+  await expect(field('Random seed')).toHaveValue('0');
+  await expect(exportSvg).toBeEnabled();
+  const voronoi = await material.getAttribute('d');
+  await button('Randomize seed').click();
+  await expect(field('Random seed')).not.toHaveValue('0');
+  await expect(material).not.toHaveAttribute('d', voronoi);
+  await expect(exportSvg).toBeEnabled();
+  await field('Random seed').fill('0');
+  await field('Random seed').press('Enter');
+  await expect(material).toHaveAttribute('d', voronoi);
+  await page.screenshot({ path: 'test-results/ornament-voronoi-egg.png' });
+
+  console.log('Checking branching scrollwork and the new hanging loop defaults');
+  await button('New').click();
+  await openControls('Hanging loop');
+  await expect(field('Hole diameter (mm)')).toHaveValue('2');
+  await expect(field('Loop wall (mm)')).toHaveValue('2');
+  await add('Star', 'Scrollwork star', 120);
+  await select('Mode').selectOption('outlined');
+  await expect(exportSvg).toBeEnabled();
+  const bareRim = await material.getAttribute('d');
+  await select('Fill pattern').selectOption('branching-scrollwork');
+  await expect(field('Minimum feature (mm)')).toHaveValue('0.5');
+  await expect(field('Maximum curls')).toHaveValue('24');
+  await expect(material).not.toHaveAttribute('d', bareRim);
+  await expect(exportSvg).toBeEnabled();
+  const scrollwork = await material.getAttribute('d');
+  await button('Fit').click();
+  await page.screenshot({ path: 'test-results/ornament-scrollwork.png' });
+  await field('Minimum feature (mm)').fill('2');
+  await expect(material).not.toHaveAttribute('d', scrollwork);
+  await expect(exportSvg).toBeEnabled();
+  const coarse = await material.getAttribute('d');
+  await button('Randomize seed').click();
+  await expect(material).not.toHaveAttribute('d', coarse);
+  await expect(exportSvg).toBeEnabled();
+  await button('Cut layout').click();
+  const scrollSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  assert(scrollSvg.includes(`d="${await material.getAttribute('d')}"`));
+  assert(!scrollSvg.includes('id="waste-relief"'));
+
+  console.log('Checking waste relief preview, spacing, export, and recovery');
+  const wasteGrid = field('Add waste grid');
+  const wasteCuts = preview.locator('.waste-cuts');
+  const contours = await material.getAttribute('d');
+  await expect(wasteGrid).not.toBeChecked();
+  await wasteGrid.check();
+  await expect(field('Grid spacing (mm)')).toHaveValue('15');
+  await expect(wasteCuts).toHaveAttribute('d', /^M/);
+  const defaultGrid = await wasteCuts.getAttribute('d');
+  await field('Grid spacing (mm)').fill('10');
+  await field('Grid spacing (mm)').press('Enter');
+  await expect(wasteCuts).not.toHaveAttribute('d', defaultGrid);
+  await expect(material).toHaveAttribute('d', contours);
+  await expect(wasteCuts).toHaveAttribute('stroke', '#008000');
+  await button('Fit').click();
+  await page.screenshot({ path: 'test-results/ornament-waste-relief.png' });
+  const reliefSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  const reliefPath = await wasteCuts.getAttribute('d');
+  assert(reliefSvg.includes(`<g id="waste-relief" fill="none" stroke="#008000" stroke-width="0.01"><path d="${reliefPath}"/>`));
+  assert(reliefSvg.indexOf('id="waste-relief"') < reliefSvg.indexOf('id="cut"'));
+  await page.reload();
+  await button('Cut layout').click();
+  await expect(wasteGrid).toBeChecked();
+  await expect(field('Grid spacing (mm)')).toHaveValue('10');
+  await expect(wasteCuts).toHaveAttribute('d', reliefPath);
+  await button('Design').click();
+  await expect(wasteCuts).toHaveCount(0);
+  await select('Mode').selectOption('solid');
+  await add('Circle', 'Scored scrollwork', 72);
+  await select('Mode').selectOption('scoring');
+  await select('Score pattern').selectOption('branching-scrollwork');
+  await expect(scoreFill).toHaveAttribute('d', /^M/);
+  await expect(exportSvg).toBeEnabled();
+
+  console.log('Checking leaf styles and seed controls');
+  await button('New').click();
+  await add('Leaf', undefined, 120);
+  const leafStyle = select('Leaf style');
+  const leafSeed = field('Leaf seed');
+  const leafOutline = preview.locator('[data-canvas-layer]');
+  await expect(leafStyle).toHaveValue('smooth');
+  await expect(leafStyle.locator('option')).toHaveText(['Smooth', 'Heart shaped', 'Ivy', 'Maple']);
+  const leafPaths = new Set();
+  for (const style of ['smooth', 'heart-shaped', 'ivy', 'maple']) {
+    await leafStyle.selectOption(style);
+    await expect(exportSvg).toBeEnabled();
+    leafPaths.add(await leafOutline.getAttribute('d'));
+  }
+  assert.equal(leafPaths.size, 4);
+  const defaultMaple = await leafOutline.getAttribute('d');
+  await button('Fit').click();
+  await page.screenshot({ path: 'test-results/ornament-maple.png' });
+  await button('Randomize leaf seed').click();
+  await expect(leafSeed).not.toHaveValue('0');
+  await expect(leafOutline).not.toHaveAttribute('d', defaultMaple);
+  await leafSeed.fill('0');
+  await leafSeed.press('Enter');
+  await expect(leafOutline).toHaveAttribute('d', defaultMaple);
+
+  console.log('Checking Christmas tree styles and seed controls');
+  await button('New').click();
+  await add('Christmas tree', undefined, 120);
+  const treeStyle = select('Tree style');
+  const treeSeed = field('Tree seed');
+  const trunk = field('Add trunk');
+  const treeOutline = preview.locator('[data-canvas-layer]');
+  const classicTree = await treeOutline.getAttribute('d');
+  await expect(treeStyle).toHaveValue('classic');
+  await expect(treeSeed).toHaveCount(0);
+  await expect(trunk).toHaveCount(0);
+  await treeStyle.selectOption('detailed');
+  const detailedTree = await treeOutline.getAttribute('d');
+  assert.notEqual(detailedTree, classicTree);
+  await expect(exportSvg).toBeEnabled();
+  await expect(treeSeed).toHaveValue('0');
+  await button('Fit').click();
+  await page.screenshot({ path: 'test-results/ornament-tree-detailed.png' });
+  await expect(trunk).not.toBeChecked();
+  await trunk.check();
+  await expect(treeOutline).not.toHaveAttribute('d', detailedTree);
+  const treeWithTrunk = await treeOutline.getAttribute('d');
+  await expect(exportSvg).toBeEnabled();
+  await button('Fit').click();
+  await page.screenshot({ path: 'test-results/ornament-tree-detailed-with-trunk.png' });
+  await trunk.uncheck();
+  await expect(treeOutline).toHaveAttribute('d', detailedTree);
+  await trunk.check();
+  await button('Randomize tree seed').click();
+  await expect(treeSeed).not.toHaveValue('0');
+  await expect(treeOutline).not.toHaveAttribute('d', treeWithTrunk);
+  const pickedSeed = await treeSeed.inputValue();
+  const pickedTree = await treeOutline.getAttribute('d');
+  await treeStyle.selectOption('classic');
+  await expect(treeOutline).toHaveAttribute('d', classicTree);
+  await treeStyle.selectOption('detailed');
+  await expect(treeSeed).toHaveValue(pickedSeed);
+  await expect(treeOutline).toHaveAttribute('d', pickedTree);
+  await page.reload();
+  await expect(treeStyle).toHaveValue('detailed');
+  await expect(trunk).toBeChecked();
+  await expect(treeSeed).toHaveValue(pickedSeed);
+  await expect(treeOutline).toHaveAttribute('d', pickedTree);
+  await treeSeed.fill('0');
+  await treeSeed.press('Enter');
+  await expect(treeOutline).toHaveAttribute('d', treeWithTrunk);
+  await select('Mode').selectOption('outlined');
+  await select('Fill pattern').selectOption('voronoi');
+  await button('Randomize seed').click();
+  await expect(field('Random seed')).not.toHaveValue('0');
+  await expect(treeSeed).toHaveValue('0');
+  await expect(treeOutline).toHaveAttribute('d', treeWithTrunk);
+
+  console.log('Checking the gear tooth wall angle');
+  await button('New').click();
+  await add('Gear');
+  const toothWallAngle = field('Tooth wall angle (°)');
+  const gearOutline = preview.locator('[data-canvas-layer]');
+  const originalGear = await gearOutline.getAttribute('d');
+  await toothWallAngle.fill('15');
+  await toothWallAngle.press('Enter');
+  await expect(toothWallAngle).toHaveValue('15');
+  await expect(gearOutline).not.toHaveAttribute('d', originalGear);
+  await ready();
+  await expect(exportSvg).toBeEnabled();
+
+  console.log('Checking Cut mode and layer priority');
+  await button('New').click();
+  await openControls('Hanging loop');
+  await field('Add hanging loop').uncheck();
+  await add('Circle', 'Stock', 100);
+  await add('Circle', 'Opening', 40);
+  await select('Mode').selectOption('cut');
+  await expect.poll(() => woodAt(0, 0)).toBe(false);
+  assert(await woodAt(35, 0), 'Cut mode preserves surrounding wood');
+  await expect(page.locator('.layer-name').first()).toContainText('Cut');
+  await expect(exportSvg).toBeEnabled();
+  await button('Undo').click();
+  await expect(select('Mode')).toHaveValue('solid');
+  await expect.poll(() => woodAt(0, 0)).toBe(true);
+
+  console.log('Checking shape tools, priority, drag-and-drop, snapping, and keyboard movement');
+  await button('New').click();
+  await expect(button('Export SVG')).toBeDisabled();
+  await openControls('Hanging loop');
+  await field('Add hanging loop').uncheck();
+  await add('Circle', 'Disk', 110);
+  await add('Star', 'Spiral star', 78);
+  await expect(field('Points')).toBeVisible();
+  await select('Mode').selectOption('outlined');
+  await expect(field('Outline width (mm)')).toBeVisible();
+  await ready();
+  assert.equal(await woodAt(0, 0), false, 'An outlined shape clears the wood below it');
+  await select('Fill pattern').selectOption('spiral');
+  await expect(field('Spiral arms')).toBeVisible();
+  await field('Turns').fill('0.6');
+  await ready();
+  assert.equal(await woodAt(0, 0), true, 'The spiral adds material back inside the star');
+  await add('Circle', 'Outer ring', 130);
+  await select('Mode').selectOption('outlined');
+  await ready();
+  await button('Fit').click();
+  await expect(stack).toHaveText(['Outer ring', 'Spiral star', 'Disk']);
+  assert.equal(await woodAt(0, 0), false);
+  assert.equal(await woodAt(49, 0), false, 'The larger ring clears both layers beneath it');
+  assert.equal(await woodAt(64, 0), true);
+  await expect(exportSvg).toBeEnabled();
+  await page.screenshot({ path: 'test-results/ornament-editor.png' });
+
+  const grip = await button('Reorder Outer ring').boundingBox();
+  const bottom = await page.locator('.layer').last().boundingBox();
+  await dragTo({ x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 }, { x: bottom.x + bottom.width / 2, y: bottom.y + bottom.height * .75 });
+  await expect(stack).toHaveText(['Spiral star', 'Disk', 'Outer ring']);
+  assert.equal(await woodAt(49, 0), true, 'Dropping the ring behind the disk restores disk material');
+  await button('Undo').click();
+  await expect(stack).toHaveText(['Outer ring', 'Spiral star', 'Disk']);
+  await button('Redo').click();
+  await expect(stack).toHaveText(['Spiral star', 'Disk', 'Outer ring']);
+
+  await page.locator('.layer-name').filter({ hasText: 'Spiral star' }).click();
+  await field('X (mm)').fill('8');
+  await field('Y (mm)').fill('7');
+  await ready();
+  await dragTo(await screenPoint(preview, 14, 7), await screenPoint(preview, 6.2, 15), true);
+  await expect(field('X (mm)')).toHaveValue('0');
+  assert(Math.abs(Number(await field('Y (mm)').inputValue()) - 15) < .5);
+  const y = Number(await field('Y (mm)').inputValue());
+  await dragTo(await screenPoint(preview, 6, y), await screenPoint(preview, 18, .2), true);
+  await expect(field('Y (mm)')).toHaveValue('0');
+  const x = Number(await field('X (mm)').inputValue());
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowDown');
+  assert(Math.abs(Number(await field('X (mm)').inputValue()) - x - .5) < .002);
+  await expect(field('Y (mm)')).toHaveValue('5');
+  await field('Y (mm)').press('ArrowDown');
+  await expect(field('X (mm)')).not.toHaveValue('0');
+
+  console.log('Checking Heart, Maze variants, and the draggable pattern center');
+  await button('New').click();
+  await field('Add hanging loop').uncheck();
+  await add('Heart', 'Maze heart', 120);
+  const heartOutline = await material.getAttribute('d');
+  assert(heartOutline.split('L').length > 60, 'Heart should have a sampled curved outline');
+  await select('Mode').selectOption('outlined');
+  await select('Fill pattern').selectOption('maze');
+  await expect(field('Maze density')).toHaveValue('5');
+  await ready();
+  await expect(select('Maze style')).toHaveValue('circular');
+  await expect(exportSvg).toBeEnabled();
+  const circular = await material.getAttribute('d');
+  await select('Maze style').selectOption('rectangular');
+  await ready();
+  const rectangular = await material.getAttribute('d');
+  assert.notEqual(circular, rectangular);
+  await expect(exportSvg).toBeEnabled();
+  await page.screenshot({ path: 'test-results/ornament-heart-maze-right-angle.png' });
+  await field('Maze density').fill('7');
+  await field('Maze density').press('Enter');
+  await expect(material).not.toHaveAttribute('d', rectangular);
+  await select('Maze style').selectOption('circular');
+  await field('Rotation (°)').fill('90');
+  await ready();
+  const beforeOffset = await material.getAttribute('d');
+  const centerHandle = preview.locator('.pattern-center-handle');
+  await expect(centerHandle).toBeVisible();
+  await dragTo(await screenPoint(preview, 0, 0), await screenPoint(preview, -6, 8));
+  await expect.poll(async () => Math.abs(Number(await field('Pattern center X (mm)').inputValue()) - 8)).toBeLessThan(.5);
+  await expect.poll(async () => Math.abs(Number(await field('Pattern center Y (mm)').inputValue()) - 6)).toBeLessThan(.5);
+  await expect(field('X (mm)')).toHaveValue('0');
+  await expect(field('Y (mm)')).toHaveValue('0');
+  assert.notEqual(await material.getAttribute('d'), beforeOffset);
+  await field('Rotation (°)').fill('0');
+  await ready();
+  const beforeRotation = await material.getAttribute('d');
+  const unchangedOutline = await preview.locator('[data-canvas-layer]').getAttribute('d');
+  await field('Pattern rotation (°)').fill('27');
+  await field('Pattern rotation (°)').press('Enter');
+  await expect(material).not.toHaveAttribute('d', beforeRotation);
+  await expect(field('Rotation (°)')).toHaveValue('0');
+  await expect(preview.locator('[data-canvas-layer]')).toHaveAttribute('d', unchangedOutline);
+  await expect(exportSvg).toBeEnabled();
+  await page.screenshot({ path: 'test-results/ornament-heart-maze-circular.png' });
+  await button('Cut layout').click();
+  const mazeSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  assert(mazeSvg.includes(`d="${await material.getAttribute('d')}"`));
+  await button('Design').click();
+
+  console.log('Checking twisted squares, twisted stars, and packed stars');
+  await button('New').click();
+  await field('Add hanging loop').uncheck();
+  await add('Star', 'Twisted square star', 120);
+  await field('Points').fill('5');
+  await field('Inner radius ratio').fill('0.46');
+  await select('Mode').selectOption('outlined');
+  await select('Fill pattern').selectOption({ label: 'Twisted shapes' });
+  await expect(select('Base shape')).toHaveValue('square');
+  await expect(field('Copies')).toHaveValue('13');
+  await expect(field('Twist per copy (°)')).toHaveValue('14');
+  await expect(exportSvg).toBeEnabled();
+  await page.screenshot({ path: 'test-results/ornament-twisted-squares.png' });
+  const twistedSquares = await material.getAttribute('d');
+  await field('Twist per copy (°)').fill('22');
+  await expect(material).not.toHaveAttribute('d', twistedSquares);
+  await expect(exportSvg).toBeEnabled();
+  await select('Base shape').selectOption('star');
+  await field('Points').fill('12');
+  await field('Inner radius ratio').fill('0.72');
+  await expect(field('Star points')).toHaveValue('12');
+  await expect(field('Star inner radius ratio')).toHaveValue('0.72');
+  await ready();
+  await expect(exportSvg).toBeEnabled();
+  await page.screenshot({ path: 'test-results/ornament-twisted-stars.png' });
+  await field('Points').fill('6');
+  await field('Inner radius ratio').fill('0.45');
+  await select('Fill pattern').selectOption({ label: 'Packed shapes' });
+  await expect(select('Base shape')).toHaveValue('star');
+  await expect(field('Minimum size (mm)')).toHaveValue('3');
+  await expect(field('Maximum size (mm)')).toHaveValue('32');
+  await ready();
+  await expect(exportSvg).toBeEnabled();
+  await page.screenshot({ path: 'test-results/ornament-packed-stars.png' });
+  const packed = await material.getAttribute('d');
+  await expect(field('Random seed')).toHaveValue('0');
+  await button('Randomize seed').click();
+  await expect(field('Random seed')).not.toHaveValue('0');
+  await expect(material).not.toHaveAttribute('d', packed);
+  await expect(exportSvg).toBeEnabled();
+  await field('Random seed').fill('0');
+  await field('Random seed').press('Enter');
+  await expect(material).toHaveAttribute('d', packed);
+  await field('Maximum size (mm)').fill('23');
+  await field('Minimum size (mm)').fill('7');
+  await expect(material).not.toHaveAttribute('d', packed);
+  await ready();
+  let previousMotifs = await material.getAttribute('d');
+  for (const shape of ['circle', 'square', 'heart']) {
+    await select('Base shape').selectOption(shape);
+    await expect(material).not.toHaveAttribute('d', previousMotifs);
+    await expect(exportSvg).toBeEnabled();
+    previousMotifs = await material.getAttribute('d');
+  }
+  await page.screenshot({ path: 'test-results/ornament-packed-hearts.png' });
+
+  console.log('Checking outline, solid and crosshatch scoring, SVG files, and project recovery');
+  await button('New').click();
+  await field('Add hanging loop').uncheck();
+  await add('Rectangle', 'Stock', 120);
+  await expect(exportSvg).toBeEnabled();
+  const unscored = await material.getAttribute('d');
+  await add('Circle', 'Mark', 50);
+  await select('Mode').selectOption('scoring');
+  await ready();
+  await expect(material).toHaveAttribute('d', unscored);
+  await expect(score).toHaveAttribute('d', /^M/);
+  await select('Score pattern').selectOption('solid');
+  await ready();
+  await expect(field('Line spacing (mm)')).toHaveCount(0);
+  await expect(score).toHaveAttribute('d', '');
+  await expect(scoreFill).toHaveAttribute('d', /^M.*Z$/);
+  await expect(material).toHaveAttribute('d', unscored);
+  await button('Cut layout').click();
+  await expect(scoreFill).toHaveAttribute('fill', '#0000ff');
+  const solidSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  assert(solidSvg.includes(`<g id="score-fill"><path d="${await scoreFill.getAttribute('d')}" fill="#0000ff" fill-rule="evenodd" stroke="none"/>`));
+  await button('3D preview').click();
+  const filledPixels = await canvas.screenshot();
+  await field('Show Mark').uncheck();
+  await ready();
+  assert(!filledPixels.equals(await canvas.screenshot()), 'The filled score must appear on the 3D surface');
+  await field('Show Mark').check();
+  await ready();
+  await button('Design').click();
+  await page.screenshot({ path: 'test-results/ornament-solid-scoring.png' });
+  await select('Score pattern').selectOption('crosshatch');
+  await expect(field('Line spacing (mm)')).toHaveValue('2');
+  await field('Line spacing (mm)').fill('3');
+  await field('Pattern angle (°)').fill('0');
+  await ready();
+  const crossedLines = (await score.getAttribute('d')).split('M').length;
+  assert(crossedLines > 20);
+  await expect(scoreFill).toHaveAttribute('d', '');
+  await expect(material).toHaveAttribute('d', unscored);
+  await page.screenshot({ path: 'test-results/ornament-scoring.png' });
+  console.log('Checking shared scoring patterns');
+  await select('Score pattern').selectOption('rays');
+  await expect(field('Rays')).toBeVisible();
+  await expect(scoreFill).toHaveAttribute('d', /^M/);
+  const raysScore = await scoreFill.getAttribute('d');
+  await field('Pattern rotation (°)').fill('23');
+  await expect(scoreFill).not.toHaveAttribute('d', raysScore);
+  const centeredRaysScore = await scoreFill.getAttribute('d');
+  await expect(preview.locator('.pattern-center-handle')).toBeVisible();
+  await dragTo(await screenPoint(preview, 0, 0), await screenPoint(preview, 5, 7));
+  await expect.poll(async () => Math.abs(Number(await field('Pattern center X (mm)').inputValue()) - 5)).toBeLessThan(.5);
+  await expect(scoreFill).not.toHaveAttribute('d', centeredRaysScore);
+  await select('Score pattern').selectOption('spiral');
+  await expect(field('Turns')).toBeVisible();
+  await ready();
+  const spiralScore = await scoreFill.getAttribute('d');
+  await select('Score pattern').selectOption('grid');
+  await expect(field('Grid divisions')).toBeVisible();
+  await expect(scoreFill).not.toHaveAttribute('d', spiralScore);
+  await select('Score pattern').selectOption('maze');
+  await select('Maze style').selectOption('rectangular');
+  await ready();
+  await expect(scoreFill).toHaveAttribute('d', /^M/);
+  const originalMazeScore = await scoreFill.getAttribute('d');
+  await button('Randomize seed').click();
+  await expect(field('Random seed')).not.toHaveValue('0');
+  await expect(scoreFill).not.toHaveAttribute('d', originalMazeScore);
+  await ready();
+  await expect(material).toHaveAttribute('d', unscored);
+  await page.screenshot({ path: 'test-results/ornament-scoring-maze.png' });
+  await button('Cut layout').click();
+  const mazeScoreSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  assert(mazeScoreSvg.includes(`<g id="score-fill"><path d="${await scoreFill.getAttribute('d')}"`));
+  await button('Design').click();
+  const mazeScore = await scoreFill.getAttribute('d');
+  await select('Score pattern').selectOption({ label: 'Twisted shapes' });
+  await expect(field('Twist per copy (°)')).toBeVisible();
+  await ready();
+  await expect(scoreFill).toHaveAttribute('d', /^M/);
+  await expect(scoreFill).not.toHaveAttribute('d', mazeScore);
+  const twistScore = await scoreFill.getAttribute('d');
+  await select('Score pattern').selectOption({ label: 'Packed shapes' });
+  await select('Base shape').selectOption('square');
+  await expect(field('Minimum size (mm)')).toBeVisible();
+  await ready();
+  await expect(scoreFill).toHaveAttribute('d', /^M/);
+  await expect(scoreFill).not.toHaveAttribute('d', twistScore);
+  await select('Score pattern').selectOption('crosshatch');
+  await ready();
+  await fileAction(page, button('Import scoring'), 'line.svg', scoreSvg);
+  await expect(stack.first()).toHaveText('line');
+  await fileAction(page, button('Import shape'), 'restricted.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>0</script></svg>');
+  await expect(notice).toContainText('Unsupported SVG element: script');
+  await fileAction(page, button('Import shape'), 'ring.svg', ringSvg);
+  await expect(stack.first()).toHaveText('ring');
+  await field('Size (mm)').fill('60');
+  await ready();
+  assert.equal(await woodAt(0, 0), false, 'An imported hole clears lower material');
+  await button('Cut layout').click();
+  const svgText = await downloadText(page, exportSvg, 'ornament.svg');
+  assert.match(svgText, /width="120mm"/);
+  assert.match(svgText, /<g id="cut"[^>]+stroke="#ff0000"/);
+  assert.match(svgText, /<g id="score"[^>]+stroke="#0000ff"/);
+  assert(svgText.includes(`d="${await material.getAttribute('d')}"`));
+  assert(svgText.includes(`d="${await score.getAttribute('d')}"`));
+  const projectText = await downloadText(page, button('Save project'), 'ornament.ornament.json');
+  const save = JSON.parse(projectText);
+  assert.equal(save.version, 3);
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), recoveryKey)).toBe(JSON.stringify(save));
+  await page.reload();
+  await expect(stack).toHaveText(['ring', 'line', 'Mark', 'Stock']);
+  await expect(exportSvg).toBeEnabled();
+  await fileAction(page, button('Open'), 'saved.ornament.json', projectText, 'application/json');
+  await expect(notice).toHaveText('Project opened.');
+  assert.deepEqual(JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json')), save);
+
+  console.log('Checking bridge repairs, 3D orbit, and gravitational orientation');
+  await button('New').click();
+  await add('Circle', 'Frame', 120);
+  await select('Mode').selectOption('outlined');
+  await add('Circle', 'Island', 28);
+  await openControls('Connections');
+  await expect(exportSvg).toBeDisabled();
+  await button('Suggest bridges').click();
+  const accept = page.getByRole('button', { name: /^Accept \d+$/ });
+  await expect(accept).toBeVisible();
+  await button('Discard').click();
+  await expect(accept).toHaveCount(0);
+  await button('Suggest bridges').click();
+  await accept.click();
+  await expect(exportSvg).toBeEnabled();
+
+  const bridgeHits = preview.locator('.bridge-hit');
+  const clickBridge = async () => {
+    const position = await bridgeHits.first().evaluate(path => {
+      const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return { x: point.x, y: point.y };
+    });
+    await page.mouse.click(position.x, position.y);
+    await expect(page.getByRole('heading', { name: 'Bridge 1', exact: true })).toBeVisible();
+  };
+  await clickBridge();
+  await expect(preview.locator('.bridge-line.selected')).toHaveCount(1);
+  await page.keyboard.press('Delete');
+  await expect(bridgeHits).toHaveCount(0);
+  await expect(exportSvg).toBeDisabled();
+  await button('Undo').click();
+  await expect(exportSvg).toBeEnabled();
+  await page.locator('.layer-name').filter({ hasText: 'Island' }).click();
+  await field('X (mm)').fill('35');
+  await expect(notice).toHaveText('Removed a detached bridge.');
+  await expect(bridgeHits).toHaveCount(0);
+  await expect(exportSvg).toBeDisabled();
+  await button('Undo').click();
+  await expect(bridgeHits).toHaveCount(1);
+  await expect(exportSvg).toBeEnabled();
+  await clickBridge();
+  await button('Delete bridge').click();
+  await expect(bridgeHits).toHaveCount(0);
+  await ready();
+  await button('Draw bridge').click();
+  const start = await screenPoint(preview, 0, 0);
+  const end = await screenPoint(preview, 58, 0);
+  await page.mouse.click(start.x, start.y);
+  await page.mouse.click(end.x, end.y);
+  await expect(exportSvg).toBeEnabled();
+  await clickBridge();
+  const bridgeEnds = preview.locator('.bridge-endpoint-handle');
+  await expect(bridgeEnds).toHaveCount(2);
+  const bridgeEnd = endpoint => preview.locator(`.bridge-endpoint-handle[data-endpoint="${endpoint}"]`);
+  const endpointPosition = endpoint => bridgeEnd(endpoint).evaluate(handle => {
+    const point = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+    return { x: point.x, y: point.y };
+  });
+  const originalEndX = await field('End X').inputValue();
+  const originalEndY = await field('End Y').inputValue();
+  await dragTo(await endpointPosition('a'), await screenPoint(preview, 5, -3));
+  await expect.poll(async () => Math.abs(Number(await field('Start X').inputValue()) - 5)).toBeLessThan(.4);
+  await expect.poll(async () => Math.abs(Number(await field('Start Y').inputValue()) + 3)).toBeLessThan(.4);
+  await expect(field('End X')).toHaveValue(originalEndX);
+  await expect(field('End Y')).toHaveValue(originalEndY);
+  const movedStartX = await field('Start X').inputValue();
+  await dragTo(await endpointPosition('b'), await screenPoint(preview, 58, 7));
+  await expect.poll(async () => Math.abs(Number(await field('End Y').inputValue()) - 7)).toBeLessThan(.4);
+  await expect(exportSvg).toBeEnabled();
+  await button('Undo').click();
+  await expect(field('End Y')).toHaveValue(originalEndY);
+  await expect(field('Start X')).toHaveValue(movedStartX);
+  await expect(exportSvg).toBeEnabled();
+
+  const heldStart = await endpointPosition('a');
+  const loose = await screenPoint(preview, 30, -12);
+  await page.mouse.move(heldStart.x, heldStart.y);
+  await page.mouse.down();
+  await page.mouse.move(loose.x, loose.y, { steps: 6 });
+  await expect(exportSvg).toBeDisabled();
+  await ready();
+  await expect(bridgeEnds).toHaveCount(2);
+  await page.mouse.up();
+  await expect(notice).toHaveText('Removed a detached bridge.');
+  await expect(bridgeHits).toHaveCount(0);
+  await button('Undo').click();
+  await expect(exportSvg).toBeEnabled();
+  await expect(notice).toBeHidden();
+  await clickBridge();
+  await expect(field('Start X')).toHaveValue(movedStartX);
+  await page.screenshot({ path: 'test-results/ornament-bridge-edit.png' });
+
+  console.log('Checking anchored wheel zoom and panning in both 2D views');
+  const viewBox = async () => (await preview.getAttribute('viewBox')).split(' ').map(Number);
+  await button('Fit').click();
+  const initialView = await viewBox();
+  const anchor = await screenPoint(preview, 25, 12);
+  await page.mouse.move(anchor.x, anchor.y);
+  await page.mouse.wheel(0, -240);
+  await expect.poll(async () => (await viewBox())[2]).toBeLessThan(initialView[2]);
+  const anchored = await screenPoint(preview, 25, 12);
+  assert(Math.hypot(anchor.x - anchored.x, anchor.y - anchored.y) < 1);
+  await preview.focus();
+  await page.keyboard.down('Space');
+  await dragTo(anchor, { x: anchor.x + 50, y: anchor.y + 25 });
+  await page.keyboard.up('Space');
+  const panned = await screenPoint(preview, 25, 12);
+  assert(Math.abs(panned.x - anchored.x - 50) < 1 && Math.abs(panned.y - anchored.y - 25) < 1);
+  await expect(bridgeHits).toHaveCount(1);
+  await button('Pan').click();
+  await dragTo(anchor, { x: anchor.x - 25, y: anchor.y });
+  assert(Math.abs((await screenPoint(preview, 25, 12)).x - panned.x + 25) < 1);
+  await button('Pan').click();
+  await button('Cut layout').click();
+  const cutStart = await viewBox();
+  const unchangedCut = await material.getAttribute('d');
+  await page.mouse.move(anchor.x, anchor.y);
+  await page.mouse.wheel(0, -120);
+  await expect.poll(async () => (await viewBox())[2]).toBeLessThan(cutStart[2]);
+  const cutZoom = await viewBox();
+  await dragTo(anchor, { x: anchor.x + 36, y: anchor.y - 28 });
+  assert((await viewBox())[0] < cutZoom[0] && (await viewBox())[1] > cutZoom[1]);
+  await expect(material).toHaveAttribute('d', unchangedCut);
+  await expect(bridgeHits).toHaveCount(0);
+  await button('Fit').click();
+  assert.deepEqual(await viewBox(), initialView);
+
+  await button('New').click();
+  await expect(button('Add Ellipse')).toHaveCount(0);
+  const uniformScaling = page.getByRole('checkbox', { name: 'Uniform scaling' });
+  const width = field('Width (mm)'), height = field('Height (mm)');
+  const resizeBy = async (dx, dy) => {
+    const handle = await preview.locator('.scale-handle').boundingBox();
+    const start = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+    const from = await screenPoint(preview, 0, 0), to = await screenPoint(preview, dx, dy);
+    await dragTo(start, { x: start.x + to.x - from.x, y: start.y + to.y - from.y });
+  };
+  const dimensions = async (w, h) => {
+    assert(Math.abs(Number(await width.inputValue()) - w) < .4, `Expected width near ${w} mm`);
+    assert(Math.abs(Number(await height.inputValue()) - h) < .4, `Expected height near ${h} mm`);
+  };
+  await add('Circle', 'Circle to ellipse', 80);
+  await expect(uniformScaling).toBeChecked();
+  await expect(height).toHaveValue('80');
+  await height.fill('100');
+  await expect(width).toHaveValue('100');
+  await uniformScaling.uncheck();
+  await width.fill('120');
+  await expect(height).toHaveValue('100');
+  await button('Fit').click();
+  await resizeBy(10, 0);
+  await dimensions(140, 100);
+  await uniformScaling.check();
+  await resizeBy(-7, -5);
+  await dimensions(126, 90);
+
+  await button('New').click();
+  await add('Rectangle', 'Rotated rectangle', 80);
+  await expect(uniformScaling).toBeChecked();
+  await field('Rotation (°)').fill('90');
+  await uniformScaling.uncheck();
+  await button('Fit').click();
+  await resizeBy(-10, 0);
+  await dimensions(80, 72);
+  await page.reload();
+  await expect(uniformScaling).not.toBeChecked();
+  await dimensions(80, 72);
+
+  await button('New').click();
+  await add('Circle', 'Wide ellipse', 140);
+  await uniformScaling.uncheck();
+  await height.fill('70');
+  await ready();
+  await openControls('Hanging loop');
+  await expect(select('Loop placement')).toHaveValue('auto');
+  await button('Fit').click();
+  await button('3D preview').click();
+  const front = await canvas.screenshot();
+  const upright = await checkWoodPixels(page, front);
+  assert(upright.width > upright.height * 1.5, 'The automatically balanced ellipse must hang horizontally');
+  assert(front.equals(await canvas.screenshot()), 'Reduced motion keeps the 3D preview static');
+  const box = await canvas.boundingBox();
+  await dragTo({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, { x: box.x + box.width / 2 + 40, y: box.y + box.height / 2 - 25 });
+  const orbit = await canvas.screenshot();
+  assert(!front.equals(orbit), 'Dragging must orbit the model');
+  await canvas.hover();
+  await page.mouse.wheel(0, -120);
+  assert(!orbit.equals(await canvas.screenshot()), 'Scrolling must zoom the model');
+  await button('Design').click();
+  await select('Loop placement').selectOption('manual');
+  await ready();
+  const slider = page.getByRole('slider', { name: 'Position around outline' });
+  await slider.press('Home');
+  await slider.press('ArrowRight');
+  await expect(slider).toHaveValue('0.1');
+  await slider.press('Home');
+  await ready();
+  const handle = await preview.locator('.loop-handle').boundingBox();
+  await dragTo({ x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 }, await screenPoint(preview, 72, 0));
+  await expect(slider).toHaveValue('25');
+  await page.screenshot({ path: 'test-results/ornament-loop-placement.png' });
+  await button('3D preview').click();
+  const tilt = await checkWoodPixels(page, await canvas.screenshot());
+  assert(tilt.height > tilt.width * 1.5, 'A side-mounted ellipse must hang vertically');
+  await page.screenshot({ path: 'test-results/ornament-hanging.png' });
+
+  const noWebGL = await browser.newPage({ locale: 'en-US' });
+  await noWebGL.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      return type.startsWith('webgl') ? null : getContext.call(this, type, ...args);
+    };
+  });
+  await noWebGL.goto(new URL(route, origin).href);
+  await expect(noWebGL.getByRole('button', { name: 'Export SVG' })).toBeEnabled();
+  await noWebGL.getByRole('button', { name: '3D preview' }).click();
+  await expect(noWebGL.getByText('3D needs WebGL. You can continue editing in Design.')).toBeVisible();
+  await expect(noWebGL.getByRole('button', { name: 'Design', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const modelFixture = animatedGLB();
+  await fileAction(noWebGL, noWebGL.getByRole('button', { name: 'Import GLB' }), 'fixture.glb', modelFixture, 'model/gltf-binary');
+  await expect(noWebGL.getByRole('dialog', { name: 'Import GLB' }).getByRole('status')).toHaveText('GLB import needs WebGL. You can still import a bitmap.');
+  await noWebGL.close();
+
+  console.log('Checking bitmap import, edge preview, editable tones, undo and SVG export');
+  const pixels = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 96;
+    const ctx = canvas.getContext('2d');
+    for (let y = 0; y < 96; y += 8) for (let x = 0; x < 96; x += 8) {
+      ctx.fillStyle = (x / 8 + y / 8) % 2 ? '#ccc' : '#fff';
+      ctx.fillRect(x, y, 8, 8);
+    }
+    ctx.fillStyle = '#171717';
+    ctx.fillRect(20, 12, 56, 72);
+    ctx.fillStyle = '#eeeeee';
+    ctx.fillRect(25, 17, 46, 62);
+    ctx.fillStyle = '#737373';
+    ctx.fillRect(34, 30, 28, 33);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await button('New').click();
+  await openControls('Hanging loop');
+  await field('Add hanging loop').uncheck();
+  await fileAction(page, button('Import bitmap'), 'checker.png', Buffer.from(pixels, 'base64'), 'image/png');
+  const bitmap = page.getByRole('dialog', { name: 'Import bitmap' });
+  await expect(bitmap.getByText('Detected border colors.')).toBeVisible();
+  await expect(bitmap.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
+  await bitmap.getByLabel('Size (mm)', { exact: true }).fill('96');
+  await bitmap.getByRole('combobox', { name: 'Details' }).selectOption('edges');
+  await expect(bitmap.locator('.bitmap-edges')).toHaveAttribute('d', /^M/);
+  await expect(bitmap.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
+  await bitmap.getByRole('combobox', { name: 'Details' }).selectOption('tones');
+  await bitmap.getByRole('checkbox', { name: /^Tone 2/ }).check();
+  await bitmap.getByRole('button', { name: 'Add 3 layers' }).click();
+  await expect(bitmap).toHaveCount(0);
+  await expect(stack).toHaveText(['checker tone 2', 'checker tone 1', 'checker silhouette']);
+  await expect(exportSvg).toBeEnabled();
+  await expect(scoreFill).toHaveAttribute('d', /^M/);
+  await page.locator('.layer-name').filter({ hasText: 'checker tone 2' }).click();
+  await expect(select('Mode')).toHaveValue('scoring');
+  await expect(select('Score pattern')).toHaveValue('solid');
+  const bitmapSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  assert(bitmapSvg.includes('height="96mm"') && bitmapSvg.includes('id="score-fill"'));
+  const bitmapProject = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
+  assert(bitmapProject.woods[0].layers.every(layer => layer.svgViewBox?.h === 72));
+  assert.deepEqual(bitmapProject.woods[0].layers.map(layer => layer.size), [96, 96, 96]);
+  await button('Undo').click();
+  await expect(stack).toHaveCount(0);
+  await button('Redo').click();
+  await expect(stack).toHaveCount(3);
+
+  await fileAction(page, button('Import bitmap'), 'invalid.png', '<svg/>', 'image/png');
+  await expect(bitmap.getByRole('status')).toHaveText('Choose a PNG, JPEG or WebP image.');
+  await expect(bitmap.getByRole('button', { name: /^Add / })).toBeDisabled();
+  await bitmap.getByRole('button', { name: 'Cancel' }).click();
+
+  console.log('Checking animated GLB import, pose scrubbing, orbit, and editable layers');
+  await button('New').click();
+  await field('Add hanging loop').uncheck();
+  await fileAction(page, button('Import GLB'), 'fixture.glb', modelFixture, 'model/gltf-binary');
+  const glb = page.getByRole('dialog', { name: 'Import GLB' });
+  const animation = glb.getByRole('combobox', { name: 'Animation' });
+  const modelPath = glb.locator('.bitmap-silhouette');
+  const addModel = glb.getByRole('button', { name: 'Add 2 layers' });
+  await expect(addModel).toBeEnabled();
+  await expect(animation).toHaveValue('-1');
+  const rest = await modelPath.getAttribute('d');
+  await animation.selectOption({ label: 'Turn' });
+  const poseTime = glb.getByRole('slider', { name: 'Pose time' });
+  await poseTime.press('End');
+  await expect(poseTime).toHaveValue('1');
+  await expect(modelPath).not.toHaveAttribute('d', rest);
+  await expect(addModel).toBeEnabled();
+  const pose = await modelPath.getAttribute('d');
+  const modelBox = await glb.locator('canvas').boundingBox();
+  await dragTo({ x: modelBox.x + modelBox.width / 2, y: modelBox.y + modelBox.height / 2 },
+    { x: modelBox.x + modelBox.width / 2 + 32, y: modelBox.y + modelBox.height / 2 - 15 });
+  await expect(modelPath).not.toHaveAttribute('d', pose);
+  await expect(addModel).toBeEnabled();
+  await addModel.click();
+  await expect(stack).toHaveText(['fixture tone 1', 'fixture silhouette']);
+  await expect(exportSvg).toBeEnabled();
+  const modelSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  assert(modelSvg.includes('id="cut"') && modelSvg.includes('id="score-fill"'));
+  await button('Undo').click();
+  await expect(stack).toHaveCount(0);
+
+  await fileAction(page, button('Import GLB'), 'invalid.glb', 'invalid', 'model/gltf-binary');
+  await expect(glb.getByRole('status')).toHaveText('Choose a valid GLB 2.0 model.');
+  await glb.getByRole('button', { name: 'Cancel' }).click();
+
+  console.log('Checking the two-level Layers list, stacked 3D preview, and per-wood SVGs');
+  await button('New').click();
+  await openControls('Hanging loop');
+  await field('Add hanging loop').uncheck();
+  await field('Name').fill('Maple');
+  await field('Stock thickness (mm)').fill('4');
+  await add('Circle', 'Backing disc', 110);
+  await add('Star', 'Front star', 68);
+  await button('Add wood').click();
+  await field('Name').fill('Walnut');
+  await field('Stock thickness (mm)').fill('6');
+  await field('Wood tone').fill('#7d4931');
+  const woodNames = page.locator('.wood-name strong');
+  const woodRow = name => page.locator('[data-wood-row]').filter({ hasText: name });
+  const gripFor = name => button(`Reorder ${name}`).boundingBox();
+  await expect(woodNames).toHaveText(['Walnut', 'Maple']);
+  const starGrip = await gripFor('Front star');
+  const walnutRow = await woodRow('Walnut').boundingBox();
+  await dragTo({ x: starGrip.x + starGrip.width / 2, y: starGrip.y + starGrip.height / 2 },
+    { x: walnutRow.x + walnutRow.width / 2, y: walnutRow.y + walnutRow.height / 2 });
+  await expect(page.getByRole('list', { name: 'Shapes in Walnut' })).toContainText('Front star');
+  await expect(page.getByRole('list', { name: 'Shapes in Maple' })).toHaveText(/Backing disc/);
+  await expect(material.last()).toHaveAttribute('fill', '#7d4931');
+  await expect(exportSvg).toBeEnabled();
+  await page.screenshot({ path: 'test-results/ornament-woods-design.png' });
+
+  const walnutGrip = await gripFor('Walnut');
+  const mapleRow = await woodRow('Maple').boundingBox();
+  await dragTo({ x: walnutGrip.x + walnutGrip.width / 2, y: walnutGrip.y + walnutGrip.height / 2 },
+    { x: mapleRow.x + mapleRow.width / 2, y: mapleRow.y + mapleRow.height * .75 });
+  await expect(woodNames).toHaveText(['Maple', 'Walnut']);
+  await expect(material.last()).toHaveAttribute('fill', '#d6ad70');
+  await button('Undo').click();
+  await expect(woodNames).toHaveText(['Walnut', 'Maple']);
+  await expect(material.last()).toHaveAttribute('fill', '#7d4931');
+  await ready();
+
+  await button('3D preview').click();
+  const stacked = await canvas.screenshot();
+  await checkWoodPixels(page, stacked);
+  await page.screenshot({ path: 'test-results/ornament-woods-3d.png' });
+  await field('Show Walnut').uncheck();
+  await ready();
+  assert(!stacked.equals(await canvas.screenshot()), 'The front wood must render as a separate slab');
+  await field('Show Walnut').check();
+  await ready();
+
+  await button('Cut layout').click();
+  await select('Cut wood').selectOption({ label: 'Walnut' });
+  await expect(material).toHaveCount(1);
+  const walnutSvg = await downloadText(page, exportSvg, 'ornament-2-walnut.svg');
+  assert(walnutSvg.includes(`d="${await material.getAttribute('d')}"`));
+  await select('Cut wood').selectOption({ label: 'Maple' });
+  const mapleSvg = await downloadText(page, exportSvg, 'ornament-1-maple.svg');
+  assert(mapleSvg.includes('width="110mm"') && mapleSvg.includes(`d="${await material.getAttribute('d')}"`));
+  assert.notEqual(walnutSvg, mapleSvg);
+  const stackedProject = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
+  assert.deepEqual(stackedProject.woods.map(wood => [wood.name, wood.thickness, wood.layers[0].name]),
+    [['Maple', 4, 'Backing disc'], ['Walnut', 6, 'Front star']]);
+
+  console.log('Checking mobile layout and touch controls');
+  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'en-US' });
+  await mobile.goto(new URL(route, origin).href);
+  await expect(mobile.getByRole('heading', { name: 'CutCharm' })).toBeVisible();
+  await expect(mobile.getByRole('button', { name: 'Export SVG' })).toBeEnabled();
+  await mobile.screenshot({ path: 'test-results/ornament-mobile.png' });
+  for (const width of [320, 390, 768, 820]) {
+    await mobile.setViewportSize({ width, height: 844 });
+    assert(await mobile.locator('.studio, .workspace, .viewbar, .actions, .shape-tools').evaluateAll(elements =>
+      elements.every(element => element.scrollWidth <= element.clientWidth)), `Controls must fit at ${width}px`);
+  }
+  await mobile.setViewportSize({ width: 390, height: 844 });
+  await mobile.getByRole('button', { name: 'New', exact: true }).tap();
+  await mobile.getByRole('button', { name: 'Add Christmas tree', exact: true }).tap();
+  await mobile.getByRole('combobox', { name: 'Tree style' }).selectOption('detailed');
+  await mobile.getByRole('checkbox', { name: 'Add trunk' }).check();
+  await mobile.getByRole('button', { name: 'Randomize tree seed' }).tap();
+  await expect(mobile.getByLabel('Tree seed', { exact: true })).not.toHaveValue('0');
+  await mobile.getByRole('button', { name: 'Fit', exact: true }).tap();
+  await mobile.screenshot({ path: 'test-results/ornament-tree-mobile.png', fullPage: true });
+
+  await mobile.getByRole('button', { name: 'Add Leaf', exact: true }).tap();
+  await mobile.getByRole('combobox', { name: 'Leaf style' }).selectOption('ivy');
+  await mobile.getByRole('button', { name: 'Randomize leaf seed' }).tap();
+  await expect(mobile.getByLabel('Leaf seed', { exact: true })).not.toHaveValue('0');
+
+  await mobile.getByRole('button', { name: 'Add Star' }).tap();
+  await expect(mobile.locator('.layer-name strong').first()).toHaveText('Star');
+  await mobile.getByRole('combobox', { name: 'Mode', exact: true }).selectOption('scoring');
+  await expect(mobile.getByRole('combobox', { name: 'Score pattern' })).toBeVisible();
+  await fileAction(mobile, mobile.getByRole('button', { name: 'Import bitmap', exact: true }),
+    'checker.png', Buffer.from(pixels, 'base64'), 'image/png');
+  const mobileBitmap = mobile.getByRole('dialog', { name: 'Import bitmap' });
+  await expect(mobileBitmap.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
+  assert(await mobileBitmap.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
+  await mobileBitmap.getByRole('button', { name: 'Cancel' }).tap();
+  await fileAction(mobile, mobile.getByRole('button', { name: 'Import GLB' }), 'fixture.glb', modelFixture, 'model/gltf-binary');
+  const mobileGLB = mobile.getByRole('dialog', { name: 'Import GLB' });
+  await mobileGLB.getByRole('combobox', { name: 'Animation' }).selectOption({ label: 'Turn' });
+  await expect(mobileGLB.getByRole('slider', { name: 'Pose time' })).toBeVisible();
+  await expect(mobileGLB.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
+  assert(await mobileGLB.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
+  await mobile.screenshot({ path: 'test-results/ornament-glb-mobile.png' });
+  await mobileGLB.getByRole('button', { name: 'Cancel' }).tap();
+  await mobile.getByRole('button', { name: 'Add wood' }).tap();
+  await mobile.getByRole('button', { name: 'Cut layout' }).tap();
+  await expect(mobile.getByRole('combobox', { name: 'Cut wood' })).toBeVisible();
+  assert(await mobile.locator('.viewbar').evaluate(element => element.scrollWidth <= element.clientWidth));
+  await mobile.getByRole('link', { name: 'File & Form', exact: true }).tap();
+  await expect(mobile.locator(`a[href="${route}"]`)).toBeVisible();
+
+  console.log('Checking shared preferences, German editor labels, dark previews, and fullscreen');
+  const settings = mobile.getByRole('button', { name: 'Settings', exact: true });
+  await settings.tap();
+  await mobile.getByRole('checkbox', { name: 'Dark mode' }).check();
+  await mobile.getByRole('combobox', { name: 'Language' }).selectOption('de');
+  await mobile.getByRole('button', { name: 'Schließen', exact: true }).tap();
+  await mobile.getByRole('link', { name: 'CutCharm öffnen' }).tap();
+  await expect(mobile.locator('html')).toHaveAttribute('lang', 'de');
+  await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(mobile.getByRole('button', { name: 'SVG exportieren' })).toBeVisible();
+  await expect(mobile.getByRole('button', { name: 'Kreis hinzufügen' })).toBeVisible();
+  await mobile.getByRole('button', { name: '3D-Vorschau' }).tap();
+  await expect(mobile.locator('.three-preview canvas')).toBeVisible();
+  await expect(mobile.locator('.three-preview')).toHaveCSS('background-color', 'rgb(25, 45, 37)');
+  await mobile.screenshot({ path: 'test-results/cutcharm-dark-mobile-de.png' });
+  await mobile.reload();
+  await expect(mobile.getByRole('button', { name: 'Einstellungen' })).toBeVisible();
+  await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await mobile.getByRole('button', { name: 'Einstellungen' }).tap();
+  await mobile.getByRole('checkbox', { name: 'Dunkelmodus' }).uncheck();
+  await mobile.getByRole('combobox', { name: 'Sprache' }).selectOption('en');
+  await mobile.getByRole('button', { name: 'Close', exact: true }).tap();
+  await expect(mobile.getByRole('button', { name: 'Export SVG' })).toBeVisible();
+  await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'light');
+
+  await button('Fullscreen').click();
+  await expect(button('Exit fullscreen')).toBeVisible();
+  await button('Exit fullscreen').click();
+  await expect(button('Fullscreen')).toBeVisible();
+
+  assert.deepEqual(errors, []);
+  console.log('PASS: shape editor, leaf and Christmas tree styles, uniform and independent scaling, scoring, bitmap, SVG and GLB import, project files, bridge editing, 2D navigation, 3D and mobile.');
+} finally {
+  await browser.close();
+}
