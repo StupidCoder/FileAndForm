@@ -150,17 +150,14 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
         {view === 'stack' && asset && document && (
           preview && retained && original ? <StackReview asset={asset} document={document} setup={preview.setup}
             original={original} result={retained} selection={selection} select={select} camera={camera}
-            updating={pending} computationError={computation.error} onRetry={computation.retry} onModel={() => go('model')} onCut={() => go('cut')}/>
+            updating={pending} computationError={computation.error} onRetry={computation.retry}/>
             : <section className="slices-empty workbench-message">
               <h2>{t(pending ? 'Preparing stack…' : 'Stack needs attention')}</h2>
               <p role="status">{t(computation.error ?? computation.progress?.phase ??
                 (computation.status === 'cancelled' ? 'Slicing cancelled.' : 'Preparing cross-sections…'))}</p>
               {pending ? <><progress aria-label={t('Slicing progress')} max={1} value={computation.progress?.fraction ?? 0}/>
                 <button className="suite-button" onClick={computation.cancel}>{t('Cancel slicing')}</button></> :
-                <div className="slices-source-actions">
-                  <button className="suite-button" onClick={() => go('model')}>{t('Adjust model setup')}</button>
-                  <button className="suite-button" onClick={computation.retry}>{t('Retry slicing')}</button>
-                </div>}
+                <button className="suite-button" onClick={computation.retry}>{t('Retry slicing')}</button>}
             </section>
         )}
         {view === 'cut' && asset && document && (

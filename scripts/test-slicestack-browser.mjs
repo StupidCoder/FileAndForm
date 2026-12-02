@@ -74,6 +74,8 @@ try {
   await page.screenshot({ path: 'test-results/slicestack-model.png' });
   await tab('Stack').click();
   await expect(page.getByRole('status').filter({ hasText: '6 of 6 layers ready' })).toBeVisible({ timeout: 15000 });
+  await expect(button('Arrange cut layout')).toHaveCount(0);
+  await expect(button('Adjust model setup')).toHaveCount(0);
   await expect(page.locator('.stack-canvas canvas')).toBeVisible();
   await button('Source model').click();
   await expect(page.getByRole('img', { name: 'Source preview' })).toBeVisible();
@@ -93,7 +95,7 @@ try {
   await page.screenshot({ path: 'test-results/slicestack-stack.png' });
 
   console.log('Exporting cutting sheets and verifying the restored working copy');
-  await button('Arrange cut layout').click();
+  await tab('Cut layout').click();
   await expect(button('Download sheet SVG')).toBeEnabled({ timeout: 15000 });
   const svg = await download(page, button('Download sheet SVG'));
   assert(svg.name.endsWith('sheet-01.svg'));
@@ -136,9 +138,9 @@ try {
   await button('Review layer 4').click();
   await expect(page.getByRole('img', { name: 'Layer 4 cross-section' })).toBeVisible();
   await expect(page.locator('.slice-fault rect')).toHaveCount(2);
-  await expect(button('Arrange cut layout')).toBeDisabled();
   await page.screenshot({ path: 'test-results/slicestack-partial.png' });
   await tab('Cut layout').click();
+  await expect(page.getByRole('heading', { name: 'Review your stack first', exact: true })).toBeVisible();
   await expect(button('Download all (ZIP)')).toHaveCount(0);
   await button('Review stack').click();
   await expect(page.getByRole('img', { name: 'Layer 4 cross-section' })).toBeVisible();
@@ -225,7 +227,6 @@ try {
   await page.screenshot({ path: 'test-results/slicestack-roman-contact.png' });
   await button('Separate touching outlines').click();
   await expect(page.getByRole('status').filter({ hasText: '30 of 30 layers ready' })).toBeVisible();
-  await expect(button('Arrange cut layout')).toBeEnabled();
   const contactPieces = page.getByRole('img', { name: 'Layer 28 cross-section' }).locator('.slice-piece');
   const filteredCount = await contactPieces.count();
   await field('Minimum cut feature (mm)').fill('0');
@@ -242,7 +243,7 @@ try {
   await tab('Stack').click();
   await expect(page.getByRole('status').filter({ hasText: '30 of 30 layers ready' })).toBeVisible();
   await expect(field('Minimum cut feature (mm)')).toHaveValue('0.5');
-  await button('Arrange cut layout').click();
+  await tab('Cut layout').click();
   await expect(button('Download all (ZIP)')).toBeEnabled({ timeout: 30000 });
   const roman = await download(page, button('Download all (ZIP)'));
   assert(roman.data.includes('sheet-01.svg') && roman.data.includes('assembly-guide.html'));
@@ -264,7 +265,6 @@ try {
     await local.screenshot({ path: 'test-results/slicestack-proposed-repair.png' });
     await localButton('Apply repair to layer 26').click();
     await expect(local.getByRole('status').filter({ hasText: '50 of 50 layers ready' })).toBeVisible({ timeout: 15000 });
-    await expect(localButton('Arrange cut layout')).toBeEnabled();
     await expect(local.locator('.stack-canvas canvas')).toBeVisible();
     await local.reload();
     await local.getByRole('tab', { name: 'Stack', exact: true }).click({ timeout: 15000 });

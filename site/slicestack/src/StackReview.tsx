@@ -15,11 +15,11 @@ import { t } from './i18n';
 export type Selection = { layer: number; piece?: string };
 
 export function StackReview({
-  asset, document, setup, original, result, selection, select, camera, updating, computationError, onRetry, onModel, onCut,
+  asset, document, setup, original, result, selection, select, camera, updating, computationError, onRetry,
 }: {
   asset: ModelAsset; document: SlicesDocument; setup: SliceSetup; original: SliceResult; result: SliceResult;
   selection?: Selection; select: (value: Selection | undefined) => void; camera: RefObject<StackCamera | undefined>;
-  updating: boolean; computationError?: string; onRetry: () => void; onModel: () => void; onCut: () => void;
+  updating: boolean; computationError?: string; onRetry: () => void;
 }) {
   const [source, setSource] = useState(false);
   const [visibleLayers, setVisibleLayers] = useState<number>();
@@ -27,9 +27,9 @@ export function StackReview({
   const [showMarks, setShowMarks] = useState(false);
   const [markData, setMarkData] = useState<{ source: SliceResult; settings: typeof DEFAULT_MARKINGS; result?: MarkingResult; error?: string }>();
   const markingSettings = document.markingSettings ?? DEFAULT_MARKINGS;
-  const canCut = !updating && !computationError && result.valid && !!result.pieceCount && !!result.assembly && !result.assembly.error;
+  const canShowMarkings = !updating && !computationError && result.valid && !!result.pieceCount && !!result.assembly && !result.assembly.error;
   useEffect(() => {
-    if (!showMarks || !canCut) return;
+    if (!showMarks || !canShowMarkings) return;
     const worker = new Worker(new URL('./markingsWorker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data }) => {
       setMarkData({ source: result, settings: markingSettings, result: data.result, error: data.error });
@@ -41,7 +41,7 @@ export function StackReview({
     };
     worker.postMessage({ result, settings: markingSettings });
     return () => worker.terminate();
-  }, [showMarks, result, markingSettings, canCut]);
+  }, [showMarks, result, markingSettings, canShowMarkings]);
 
   const layer = selection && result.layers[selection.layer];
   const selectedPiece = layer?.pieces.find(part => part.id === selection?.piece);
@@ -109,8 +109,6 @@ export function StackReview({
         <NumberField label={t('Minimum cut feature (mm)')} value={document.setup?.minimumFeatureMm ?? 0}
           min={0} max={MAX_MIN_FEATURE_MM} step={.1} onChange={minimumFeatureMm => setSliceSetup({ minimumFeatureMm })}/>
         <p className="muted">{t('Removes thin material and tiny pieces. Set to 0 to keep all details.')}</p>
-        <button type="button" className="suite-button workbench-primary" disabled={!canCut} onClick={onCut}>{t('Arrange cut layout')}</button>
-        <button type="button" className="suite-button" onClick={onModel}>{t('Adjust model setup')}</button>
         <SliceOptions setup={document.setup ?? setup}/>
       </section>
       {assembly && !assembly.error && <details className="workbench-details">
@@ -126,7 +124,7 @@ export function StackReview({
             onClick={() => setOmittedPieces([...omitted, ...suggestions])}>{t('Skip suggested pieces')}</button>}
           {!!omitted.length && <button type="button" disabled={updating || !!computationError}
             onClick={() => setOmittedPieces([])}>{t('Restore all pieces')}</button>}
-          <label className="toggle"><input type="checkbox" checked={showMarks} disabled={!canCut}
+          <label className="toggle"><input type="checkbox" checked={showMarks} disabled={!canShowMarkings}
             onChange={event => { setShowMarks(event.target.checked); if (!layer) select({ layer: 0 }); }}/>
             {t('Show hidden markings')}</label>
           {showMarks && <>
