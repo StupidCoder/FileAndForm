@@ -1,3 +1,5 @@
+import { MAX_SLICE_LAYERS } from './limits';
+
 export type Point2 = [number, number];
 export type Point3 = [number, number, number];
 
@@ -9,9 +11,9 @@ export interface SliceSetup {
   rotationDeg: Point3;
   /** Sample within each fixed slab; zero is its midpoint. */
   samplingOffsetMm: number;
-  /** Optional for previously saved projects; strict slicing remains the default. */
-  repairMode?: 'strict' | 'automatic';
+  repairMode?: 'strict' | 'automatic' | 'assisted';
   repairGapMm?: number;
+  layerRepairs?: Record<number, number>;
 }
 
 export const DEFAULT_SLICE_SETUP: SliceSetup = {
@@ -24,9 +26,12 @@ export function validSliceSetup(value: unknown): value is SliceSetup {
     && Number.isFinite(s.thicknessMm) && s.thicknessMm >= 0.05 && s.thicknessMm <= 100
     && Array.isArray(s.rotationDeg) && s.rotationDeg.length === 3
     && s.rotationDeg.every((angle) => Number.isFinite(angle) && Math.abs(angle) <= 180)
-    && (s.repairMode === undefined || s.repairMode === 'strict' || s.repairMode === 'automatic')
+    && (s.repairMode === undefined || s.repairMode === 'strict' || s.repairMode === 'automatic' || s.repairMode === 'assisted')
     && (s.repairGapMm === undefined || (Number.isFinite(s.repairGapMm) && s.repairGapMm >= 0 && s.repairGapMm <= 10))
-    && Number.isFinite(s.samplingOffsetMm) && Math.abs(s.samplingOffsetMm) <= s.thicknessMm / 2;
+    && Number.isFinite(s.samplingOffsetMm) && Math.abs(s.samplingOffsetMm) <= s.thicknessMm / 2
+    && (s.layerRepairs === undefined || (s.layerRepairs && typeof s.layerRepairs === 'object' && !Array.isArray(s.layerRepairs)
+      && Object.entries(s.layerRepairs).every(([index, gap]) => /^\d+$/.test(index) && Number(index) < MAX_SLICE_LAYERS
+        && Number.isFinite(gap) && gap >= 0 && gap <= 10)));
 }
 
 export interface SliceInput {
@@ -60,6 +65,7 @@ export interface SliceLayer {
   valid: boolean;
   /** Failed contours are shown as lines, never silently closed or filled. */
   invalidSegments?: [Point2, Point2][];
+  suggestion?: { gapMm: number; pieces: SlicePiece[]; bridges: [Point2, Point2][] };
   repair?: {
     originalSegments: [Point2, Point2][];
     bridges: [Point2, Point2][];

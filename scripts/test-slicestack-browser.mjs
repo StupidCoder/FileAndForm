@@ -1,23 +1,37 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, devices, expect } from '@playwright/test';
-import { BoxGeometry, Mesh } from 'three';
+import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Mesh } from 'three';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 
 const origin = process.argv[2] || 'http://127.0.0.1:4184';
-const geometry = new BoxGeometry(2, 1, 1.5);
-const mesh = new Mesh(geometry);
-const binary = new STLExporter().parse(mesh, { binary: true });
-const model = { name: 'block.stl', mimeType: 'model/stl', buffer: Buffer.from(binary.buffer) };
-geometry.dispose();
-mesh.material.dispose();
+const box = new BoxGeometry(2, 1, 1.5);
+const rawBox = box.toNonIndexed();
+const broken = new BufferGeometry();
+// This isolated open triangle crosses only the fourth sampling plane.
+broken.setAttribute('position', new Float32BufferAttribute([
+  ...rawBox.getAttribute('position').array,
+  .1, .05, .9, .4, .115, .9, .4, .05, .9,
+], 3));
+
+function stl(name, geometry) {
+  const mesh = new Mesh(geometry);
+  const binary = new STLExporter().parse(mesh, { binary: true });
+  geometry.dispose();
+  mesh.material.dispose();
+  return { name, mimeType: 'model/stl', buffer: Buffer.from(binary.buffer) };
+}
+
+const model = stl('block.stl', box);
+const brokenModel = stl('open-section.stl', broken);
+rawBox.dispose();
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 await mkdir('test-results', { recursive: true });
 
-async function useModel(page, open, apply) {
+async function useModel(page, open, apply, file = model) {
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), open.click()]);
-  await chooser.setFiles(model);
+  await chooser.setFiles(file);
   await expect(apply).toBeEnabled({ timeout: 15000 });
 }
 
@@ -44,32 +58,36 @@ try {
   await expect(button('Settings')).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
 
-  await useModel(page, button('Open 3D model'), button('Slice model'));
   const dialog = page.getByRole('dialog', { name: 'Import 3D model', exact: true });
-  await expect(dialog.getByRole('heading', { name: 'Physical setup' })).toBeVisible();
-  await field('Longest side (mm)').fill('60');
-  await field('Measured plywood thickness (mm)').fill('5');
-  await button('Slice model').click();
+  await useModel(page, button('Open 3D model'), button('Use model'));
+  await button('Use model').click();
   await expect(dialog).toHaveCount(0, { timeout: 15000 });
-  await expect(page.getByRole('status').filter({ hasText: 'Cross-sections ready' })).toBeVisible({ timeout: 15000 });
-  await expect(page.getByText('6 / 6', { exact: true })).toBeVisible();
-  await expect(page.locator('.comparison-canvas canvas')).toBeVisible();
-  await page.screenshot({ path: 'test-results/slicestack-compare.png' });
+  await field('Longest side (mm)').fill('60');
+  await field('Stock thickness (mm)').fill('5');
+  await expect(page.locator('.model-viewport canvas')).toBeVisible();
+  await page.screenshot({ path: 'test-results/slicestack-model.png' });
+  await button('Review stack').click();
+  await expect(page.getByRole('status').filter({ hasText: '6 of 6 layers ready' })).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('.stack-canvas canvas')).toBeVisible();
+  await button('Source model').click();
+  await expect(page.getByRole('img', { name: 'Source preview' })).toBeVisible();
+  await button('Plywood').click();
 
-  console.log('Inspecting cross-sections, assembly and hidden markings');
-  await tab('Cross-sections').click();
-  await expect(page.getByRole('img', { name: /Layer 4 cross-section/ })).toBeVisible();
-  const layer = page.getByRole('slider', { name: 'Layer', exact: true });
-  await layer.press('Home');
+  console.log('Inspecting the stack, cross-sections, assembly and hidden markings');
+  await page.getByRole('slider', { name: 'Layers shown' }).press('Home');
   await expect(page.getByRole('img', { name: /Layer 1 cross-section/ })).toBeVisible();
-  await tab('Assembly').click();
-  await expect(page.getByRole('slider', { name: 'Layers shown' })).toBeVisible();
-  await page.getByRole('slider', { name: 'Exploded gap' }).press('End');
-  await tab('Markings').click();
-  await expect(page.getByRole('img', { name: /cutting contours and hidden assembly markings/ })).toBeVisible();
+  await page.getByLabel('Inspect piece').selectOption({ index: 1 });
+  await expect(page.getByRole('heading', { name: 'Piece 1.1', exact: true })).toBeVisible();
+  await button('Above 2.1').click();
+  await expect(page.getByRole('img', { name: /Layer 2 cross-section/ })).toBeVisible();
+  await page.getByRole('slider', { name: 'Exploded gap' }).press('ArrowRight');
+  await page.getByText('Assembly · 0 warnings', { exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Show hidden markings' }).check();
+  await expect(page.locator('.slice-markings')).not.toHaveCount(0);
+  await page.screenshot({ path: 'test-results/slicestack-stack.png' });
 
   console.log('Exporting cutting sheets and verifying the restored working copy');
-  await tab('Sheets').click();
+  await button('Arrange cut layout').click();
   await expect(button('Download sheet SVG')).toBeEnabled({ timeout: 15000 });
   const svg = await download(page, button('Download sheet SVG'));
   assert(svg.name.endsWith('sheet-01.svg'));
@@ -82,20 +100,66 @@ try {
   assert.equal(zip.data.readUInt32LE(0), 0x04034b50);
   for (const entry of ['sheet-01.svg', 'project-summary.json', 'assembly-guide.html']) assert(zip.data.includes(entry));
   await page.screenshot({ path: 'test-results/slicestack-sheets.png' });
+  await page.locator('.sheet-part path').first().click();
+  await button('Show in stack').click();
+  await expect(tab('Stack')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: /Piece \d+\.1/ })).toBeVisible();
+  await tab('Model').click();
   await expect(page.getByText('Project saved in this browser.', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByText('6 / 6', { exact: true })).toBeVisible();
   await expect(field('Longest side (mm)')).toHaveValue('60');
-  await expect(field('Measured plywood thickness (mm)')).toHaveValue('5');
+  await expect(field('Stock thickness (mm)')).toHaveValue('5');
   await button('Edit model import…').click();
-  await expect(dialog.getByRole('spinbutton', { name: 'Longest side (mm)' })).toHaveValue('60');
+  await expect(dialog.getByRole('button', { name: 'Use model', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await button('3D model samples').click();
   await page.getByRole('dialog', { name: '3D model samples', exact: true }).getByRole('button', { name: 'Rose', exact: true }).click();
-  await expect(button('Slice model')).toBeEnabled({ timeout: 15000 });
+  await expect(button('Use model')).toBeEnabled({ timeout: 15000 });
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByText('block.stl', { exact: true })).toBeVisible();
+
+  console.log('Verifying the partial stack and gated export with an open contour');
+  await useModel(page, button('Replace model'), button('Use model'), brokenModel);
+  await button('Use model').click();
+  await expect(dialog).toHaveCount(0, { timeout: 15000 });
+  await expect(field('Stock thickness (mm)')).toHaveValue('5');
+  await field('Longest side (mm)').fill('60');
+  await button('Review stack').click();
+  await expect(page.getByRole('status').filter({ hasText: '5 of 6 layers ready' })).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('.stack-canvas canvas')).toBeVisible();
+  await button('Review layer 4').click();
+  await expect(page.getByRole('img', { name: 'Layer 4 cross-section' })).toBeVisible();
+  await expect(button('Arrange cut layout')).toBeDisabled();
+  await page.screenshot({ path: 'test-results/slicestack-partial.png' });
+  await tab('Cut layout').click();
+  await expect(button('Download all (ZIP)')).toHaveCount(0);
+  await button('Review stack').click();
+  await expect(page.getByRole('img', { name: 'Layer 4 cross-section' })).toBeVisible();
   assert.deepEqual(errors, [], 'Browser errors');
+
+  const localModel = process.env.SLICES_CAPTAIN_TOAD_GLB;
+  if (localModel) {
+    console.log('Applying a proposed repair to a single layer of the supplied local GLB');
+    const local = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
+    await local.goto(new URL('/slicestack/', origin).href);
+    const localButton = name => local.getByRole('button', { name, exact: true });
+    const [chooser] = await Promise.all([local.waitForEvent('filechooser'), localButton('Open 3D model').click()]);
+    await chooser.setFiles(localModel);
+    await localButton('Use model').click({ timeout: 15000 });
+    await localButton('Review stack').click({ timeout: 15000 });
+    await expect(local.getByRole('status').filter({ hasText: '49 of 50 layers ready' })).toBeVisible({ timeout: 15000 });
+    await localButton('Review layer 26').click();
+    await expect(local.locator('.slice-suggestion').first()).toBeVisible();
+    await local.screenshot({ path: 'test-results/slicestack-proposed-repair.png' });
+    await localButton('Apply repair to layer 26').click();
+    await expect(local.getByRole('status').filter({ hasText: '50 of 50 layers ready' })).toBeVisible({ timeout: 15000 });
+    await expect(localButton('Arrange cut layout')).toBeEnabled();
+    await expect(local.locator('.stack-canvas canvas')).toBeVisible();
+    await local.reload();
+    await localButton('Review stack').click({ timeout: 15000 });
+    await expect(local.getByRole('status').filter({ hasText: '50 of 50 layers ready' })).toBeVisible({ timeout: 15000 });
+    await local.close();
+  }
 
   console.log('Checking the shared mobile settings and German labels');
   const mobile = await browser.newPage({ ...devices['iPhone 13'], locale: 'en-US' });
@@ -108,8 +172,15 @@ try {
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(mobile.getByRole('heading', { name: 'File & Form - SliceStack' })).toBeVisible();
   await expect(mobile.getByRole('heading', { name: 'Quellmodell', exact: true })).toBeVisible();
+  const choose = mobile.getByRole('button', { name: '3D-Modell öffnen', exact: true });
+  const apply = mobile.getByRole('button', { name: 'Modell übernehmen', exact: true });
+  await useModel(mobile, choose, apply);
+  await apply.click();
+  await expect(mobile.getByRole('spinbutton', { name: 'Materialdicke (mm)', exact: true })).toBeVisible();
+  await mobile.getByRole('button', { name: 'Stapel prüfen', exact: true }).click();
+  await expect(mobile.locator('.stack-canvas canvas')).toBeVisible({ timeout: 15000 });
   assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-  await mobile.screenshot({ path: 'test-results/slicestack-mobile-de.png' });
+  await mobile.screenshot({ path: 'test-results/slicestack-mobile-de.png', fullPage: true });
   console.log('PASS: standalone SliceStack, shared model import, inspectors, SVG/ZIP export, persistence and mobile preferences.');
 } finally {
   await browser.close();

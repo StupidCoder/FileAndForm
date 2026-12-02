@@ -2,9 +2,8 @@ import { lazy, Suspense, useCallback, useState } from 'react';
 import { Quaternion, Vector3 } from 'three';
 import { ImportDialog } from '../../shared/ImportDialog';
 import type { ModelView } from '../../shared/ModelPreview';
-import { NumberField } from '../../shared/NumberField';
 import { cameraQuaternion } from '../../shared/model-preview';
-import { DEFAULT_SLICE_SETUP, validSliceSetup } from './geometry/types';
+import { DEFAULT_SLICE_SETUP } from './geometry/types';
 import { t } from './i18n';
 import type { SlicesDocument } from './storage';
 import { importSlicesModel, useSlicesStore } from './store';
@@ -14,13 +13,14 @@ const webglMessage = 'Model import needs WebGL. You can still import a bitmap.';
 
 export type SliceInputFile = { file: File; materialFiles?: File[]; editing?: SlicesDocument };
 
-export function SliceImport({ input, onApply, onClose }: {
+export function SliceImport({ input, thickness, onApply, onClose }: {
   input: SliceInputFile;
-  onApply: (sectionsInsteadOf3D: boolean) => void;
+  thickness: number;
+  onApply: () => void;
   onClose: () => void;
 }) {
   const { file, materialFiles, editing } = input;
-  const [setup, setSetup] = useState(editing?.setup ?? DEFAULT_SLICE_SETUP);
+  const setup = editing?.setup ?? { ...DEFAULT_SLICE_SETUP, thicknessMm: thickness };
   const [selection, setSelection] = useState<ModelView>();
   const [projecting, setProjecting] = useState(true);
   const [importing, setImporting] = useState(false);
@@ -43,7 +43,7 @@ export function SliceImport({ input, onApply, onClose }: {
     setProjecting(false);
   }, []);
 
-  const canApply = !importing && validSliceSetup(setup) && (fallback || (!!selection && !projecting && !error));
+  const canApply = !importing && (fallback || (!!selection && !projecting && !error));
   async function apply() {
     if (!canApply) return;
     setImporting(true);
@@ -58,7 +58,7 @@ export function SliceImport({ input, onApply, onClose }: {
     if (error) {
       setError(error);
       setImporting(false);
-    } else onApply(fallback);
+    } else onApply();
   }
 
   return <ImportDialog title={t('Import 3D model')} fileName={file.name} closeLabel={t('Close')}
@@ -67,21 +67,12 @@ export function SliceImport({ input, onApply, onClose }: {
       <ModelPreview file={file} materialFiles={materialFiles} initialView={initialView}
         onPixels={onPixels} onPending={onPending} onError={onError} t={t}/>
     </Suspense>}
-    output={<section className="slice-import-setup" aria-labelledby="slice-import-setup">
-      <h3 id="slice-import-setup">{t('Physical setup')}</h3>
-      <NumberField label={t('Longest side (mm)')} min={0.1} max={10000} value={setup.sizeMm}
-        onChange={sizeMm => setSetup(setup => ({ ...setup, sizeMm }))}/>
-      <NumberField label={t('Measured plywood thickness (mm)')} min={0.05} max={100} step={0.1} value={setup.thicknessMm}
-        onChange={thicknessMm => setSetup(setup => ({ ...setup, thicknessMm,
-          samplingOffsetMm: Math.max(-thicknessMm / 2, Math.min(thicknessMm / 2, setup.samplingOffsetMm)) }))}/>
-      <p className="muted">{t('Use the measured thickness of your stock. You can adjust the orientation and the other slicing settings in the editor.')}</p>
-    </section>}
     footer={<>
       <p aria-live="polite">{t(fallback ? '3D preview needs WebGL. You can still generate cross-sections.' :
         error || (importing ? 'Opening model…' : projecting ? 'Updating preview…' : ''))}</p>
       <div>
         <button type="button" className="suite-button" disabled={importing} onClick={onClose}>{t('Cancel')}</button>
-        <button type="button" className="suite-button" disabled={!canApply} onClick={() => void apply()}>{t('Slice model')}</button>
+        <button type="button" className="suite-button" disabled={!canApply} onClick={() => void apply()}>{t('Use model')}</button>
       </div>
     </>}/>
 }

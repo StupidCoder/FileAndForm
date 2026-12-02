@@ -7,7 +7,7 @@ export function ImportDialog({ title, fileName, closeLabel, onClose, source, out
   closeLabel: string;
   onClose: () => void;
   source: ReactNode;
-  output: ReactNode;
+  output?: ReactNode;
   settings?: ReactNode;
   footer: ReactNode;
 }) {
@@ -25,7 +25,7 @@ export function ImportDialog({ title, fileName, closeLabel, onClose, source, out
       <button type="button" className="suite-button" onClick={onClose} aria-label={closeLabel} autoFocus>✕</button>
     </div>
     <div className="bitmap-body">
-      <div className="bitmap-previews">{source}{output}</div>
+      <div className={output ? "bitmap-previews" : "bitmap-previews bitmap-previews--single"}>{source}{output}</div>
       {settings && <div className="bitmap-options">{settings}</div>}
     </div>
     <div className="bitmap-footer">{footer}</div>

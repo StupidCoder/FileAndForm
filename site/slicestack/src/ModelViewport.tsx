@@ -4,20 +4,23 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { ModelAsset } from '../../shared/posed-model';
 import { createStudioEnvironment } from '../../shared/studio-environment';
+import { physicalModelMatrix } from './geometry/plywood';
+import type { SliceSetup } from './geometry/types';
+import type { WorkbenchPlan } from './workbench-plan';
 
 const DEFAULT_VIEW: [number, number, number, number] = [0, 0, 0, 1];
-const DEFAULT_ROTATION: [number, number, number] = [0, 0, 0];
 
 /** Store-independent source viewer. Assets remain owned by the caller. */
-export function ModelViewport({ asset, viewQuaternion = DEFAULT_VIEW, showColors = true, modelRotationDeg = DEFAULT_ROTATION }: {
+export function ModelViewport({ asset, setup, plan, viewQuaternion = DEFAULT_VIEW, showColors = true }: {
   asset: ModelAsset;
+  setup: SliceSetup;
+  plan?: WorkbenchPlan;
   viewQuaternion?: [number, number, number, number];
   showColors?: boolean;
-  modelRotationDeg?: [number, number, number];
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const current = useRef({ asset, showColors, viewQuaternion, modelRotationDeg });
-  current.current = { asset, showColors, viewQuaternion, modelRotationDeg };
+  const current = useRef({ asset, showColors, viewQuaternion, setup, plan });
+  current.current = { asset, showColors, viewQuaternion, setup, plan };
   const engine = useRef<{ update: () => void; reset: () => void } | null>(null);
   const [error, setError] = useState('');
 
@@ -37,6 +40,10 @@ export function ModelViewport({ asset, viewQuaternion = DEFAULT_VIEW, showColors
     const material = new THREE.MeshStandardMaterial({ color: 0xb9bec9, roughness: 0.65, side: THREE.DoubleSide });
     const placeholder = new THREE.BufferGeometry();
     const mesh: THREE.Mesh = new THREE.Mesh(placeholder, material);
+    mesh.matrixAutoUpdate = false;
+    const planes = new THREE.LineSegments(new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: 0x318e7c, transparent: true, opacity: .68, depthWrite: false }));
+    scene.add(planes);
     scene.add(mesh);
     const ambient = new THREE.AmbientLight(0xffffff, 1.1);
     const key = new THREE.DirectionalLight(0xffffff, 2.3);
@@ -45,17 +52,33 @@ export function ModelViewport({ asset, viewQuaternion = DEFAULT_VIEW, showColors
     scene.add(camera, ambient);
     let studio: THREE.WebGLRenderTarget | undefined;
     let aspect = 1;
-    const render = () => renderer.render(scene, camera);
+    const render = () => {
+      scene.environmentRotation.copy(camera.rotation);
+      renderer.render(scene, camera);
+    };
     const update = () => {
-      const { asset: model, showColors: colors } = current.current;
+      const { asset: model, showColors: colors, setup, plan } = current.current;
       mesh.geometry = model.geometry;
-      mesh.scale.setScalar(1 / Math.max(model.radius, 1e-8));
-      const [x, y, z] = current.current.modelRotationDeg.map(THREE.MathUtils.degToRad);
-      mesh.rotation.set(x, y, z, 'XYZ');
+      mesh.matrix.copy(physicalModelMatrix(model.geometry, setup));
+      mesh.matrix.premultiply(new THREE.Matrix4().makeScale(1 / setup.sizeMm, 1 / setup.sizeMm, 1 / setup.sizeMm));
+      mesh.matrixWorldNeedsUpdate = true;
+      const points: number[] = [];
+      if (plan) {
+        const [left, right, back, front] = plan.footprint;
+        const padding = setup.sizeMm * .04;
+        const x0 = left - padding, x1 = right + padding, z0 = back - padding, z1 = front + padding;
+        const stride = Math.max(1, Math.ceil(plan.count / 120));
+        for (let i = 0; i < plan.count; i += stride) {
+          const y = plan.bottom + (i + .5) * setup.thicknessMm + setup.samplingOffsetMm;
+          points.push(x0,y,z0,x1,y,z0, x1,y,z0,x1,y,z1, x1,y,z1,x0,y,z1, x0,y,z1,x0,y,z0);
+        }
+      }
+      planes.geometry.dispose();
+      planes.geometry = new THREE.BufferGeometry();
+      planes.geometry.setAttribute('position', new THREE.Float32BufferAttribute(points.map(p => p / setup.sizeMm), 3));
       const useStudio = colors && !!model.studioMaterials;
       if (useStudio) studio ??= createStudioEnvironment(renderer);
       scene.environment = useStudio ? studio!.texture : null;
-      scene.environmentRotation.copy(camera.rotation);
       mesh.material = (colors ? model.studioMaterials ?? model.materials : undefined) ?? material;
       ambient.visible = key.visible = !useStudio;
       render();
@@ -65,7 +88,7 @@ export function ModelViewport({ asset, viewQuaternion = DEFAULT_VIEW, showColors
       // Fit a unit bounding sphere even in a tall, narrow viewport.
       const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
       const limitingFov = Math.min(halfFov, Math.atan(Math.tan(halfFov) * aspect));
-      camera.position.set(0, 0, 1.12 / Math.sin(limitingFov)).applyQuaternion(q);
+      camera.position.set(0, 0, .88 / Math.sin(limitingFov)).applyQuaternion(q);
       camera.up.set(0, 1, 0).applyQuaternion(q);
       controls.target.set(0, 0, 0);
       controls.update();
@@ -83,7 +106,7 @@ export function ModelViewport({ asset, viewQuaternion = DEFAULT_VIEW, showColors
       else render();
     });
     resize.observe(element);
-    controls.addEventListener('change', update);
+    controls.addEventListener('change', render);
     const onContextLost = (event: Event) => {
       event.preventDefault();
       setError('The 3D preview was interrupted. Reload the page to restore it.');
@@ -98,6 +121,8 @@ export function ModelViewport({ asset, viewQuaternion = DEFAULT_VIEW, showColors
       studio?.dispose();
       placeholder.dispose();
       material.dispose();
+      planes.geometry.dispose();
+      planes.material.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.dispose();
       renderer.forceContextLoss();
@@ -105,7 +130,7 @@ export function ModelViewport({ asset, viewQuaternion = DEFAULT_VIEW, showColors
     };
   }, []);
 
-  useEffect(() => { engine.current?.update(); }, [asset, showColors, modelRotationDeg]);
+  useEffect(() => { engine.current?.update(); }, [asset, showColors, setup, plan]);
   useEffect(() => { engine.current?.reset(); }, [viewQuaternion]);
 
   return <div className="model-viewport-shell">

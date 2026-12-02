@@ -2,22 +2,26 @@
 
 Open [SliceStack](https://fileandform.app/slicestack/) from the File & Form
 landing page. Import a GLB, STL, OBJ, or a bundled sample. The shared model
-dialog lets you orbit the model, select a GLB pose, attach OBJ material files,
-and optionally subdivide the posed surface. Set the longest side and measure
-the thickness of the stock. For the original mesh, leave smoothing off.
+dialog lets you orbit the model, select a GLB pose, attach OBJ materials,
+and optionally smooth the posed surface.
 
-- **Compare** shows the source and the actual stacked cross-sections at the
-  same scale. The physical setup sets model rotation and sampling-plane offset.
-- **Cross-sections** shows the pieces and holes per layer, including errors.
-  The optional repair mode joins nearby seams and handles supported open
-  patches. Inspect the repaired contours before cutting.
-- **Assembly** analyzes contact between adjacent layers and supports manual
-  omissions and an exploded view.
-- **Markings** previews hidden piece numbers and alignment guides.
-- **Sheets** arranges retained pieces for the specified sheet size, spacing,
-  rotation, and kerf. Download a millimetre SVG, the printable assembly guide,
-  or a ZIP with both and the job settings. SVGs list blue marking paths before
-  red cutting paths. Verify operation order and import scale in the laser software.
+1. **Model** sets the longest side, measured stock thickness, and slicing
+   direction. The preview shows the sampling planes and the estimated layer
+   count. Orbiting the preview leaves the cutting orientation intact.
+2. **Stack** lets you switch between the source and the stock at the same
+   scale. Scrub the layers from the bottom up or spread them apart. Select a
+   slab or piece to inspect its cross-section, assembly contacts, and optional
+   hidden markings. SliceStack tries local contour repair when exact slicing
+   fails. Unresolved slots stay open and have amber markers. Select a marker
+   to inspect the failed contours and apply a wider repair to that layer when
+   a candidate is available. You can also adjust the sampling offset or
+   change the orientation in Model.
+3. **Cut layout** packs verified pieces onto the stock dimensions you specify.
+   Set margin and part spacing, and open the grain and kerf settings when
+   needed. Select a cut piece to locate it in Stack. Export the entire ZIP
+   with SVGs, a printable assembly guide, and job settings, or download a
+   single sheet. SVGs list blue marking paths before red cutting paths.
+   Verify operation order and import scale in the laser software.
 
 The current model, its attached material files, pose, and setup are saved in
 this browser on the File & Form origin. To open a model from the old hosted
@@ -31,8 +35,9 @@ exports and browser-storage unit tests. Run `npm run build` and
 `npm run preview -- --port 4184`, then `npm run slicestack:test:browser`
 with Chrome installed.
 
-The optional mesh repair regression reads a user-supplied local file
-via `SLICES_CAPTAIN_TOAD_GLB`. The fixture is external to this repository.
+Set `SLICES_CAPTAIN_TOAD_GLB` to a local copy of the Captain Toad model to
+include the optional single-layer repair regression in both suites. The
+model is external to this repository.
 
 ## Source and licenses
 

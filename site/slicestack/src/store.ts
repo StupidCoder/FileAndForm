@@ -53,7 +53,8 @@ async function install(document: SlicesDocument, token: number): Promise<void> {
   try { asset = sample(model, pose, document.smoothing); }
   catch (error) { model.dispose(); throw error; }
   const previous = useSlicesStore.getState().model;
-  const next = { ...document, pose, setup: document.setup ?? { ...DEFAULT_SLICE_SETUP, rotationDeg: [0, 0, 0] as [number, number, number] } };
+  const setup = document.setup ?? DEFAULT_SLICE_SETUP;
+  const next = { ...document, pose, setup: { ...setup, repairMode: setup.repairMode ?? 'assisted' as const } };
   useSlicesStore.setState({ model, asset, document: next, initialized: true, busy: false, error: undefined });
   previous?.dispose();
   await persist(next);
@@ -97,7 +98,8 @@ export async function importSlicesModel(file: File, materialFiles: File[] = [], 
       materialFiles: materialFiles.map(file => ({ name: file.name, data: file })),
       pose,
       viewQuaternion: options.viewQuaternion ?? [0, 0, 0, 1],
-      setup: options.setup, smoothing: options.smoothing,
+      setup: options.setup && (sameGeometry ? options.setup : { ...options.setup, layerRepairs: undefined }),
+      smoothing: options.smoothing,
       omittedPieceIds: sameGeometry ? previous.omittedPieceIds : undefined,
     }, token);
   } catch (error) {
@@ -113,7 +115,9 @@ export function setSlicesPose(pose: SlicePose) {
     animationIndex: clip ? pose.animationIndex : -1,
     animationTime: clip && Number.isFinite(pose.animationTime) ? Math.max(0, Math.min(pose.animationTime, clip.duration)) : 0,
   };
-  const next = { ...document, pose: normalized, omittedPieceIds: [] };
+  if (normalized.animationIndex === document.pose.animationIndex && normalized.animationTime === document.pose.animationTime) return;
+  const next = { ...document, pose: normalized, omittedPieceIds: [],
+    setup: document.setup && { ...document.setup, layerRepairs: undefined } };
   try {
     const asset = sample(model, normalized, document.smoothing);
     useSlicesStore.setState({ document: next, asset, error: undefined });
@@ -133,8 +137,10 @@ export function setSliceSetup(patch: Partial<SliceSetup>) {
   if (previous && previous.sizeMm === setup.sizeMm && previous.thicknessMm === setup.thicknessMm
     && previous.samplingOffsetMm === setup.samplingOffsetMm
     && previous.repairMode === setup.repairMode && previous.repairGapMm === setup.repairGapMm
+    && previous.layerRepairs === setup.layerRepairs
     && previous.rotationDeg.every((angle, i) => angle === setup.rotationDeg[i])) return;
-  const next = { ...document, setup, omittedPieceIds: [] };
+  if (patch.layerRepairs === undefined) setup.layerRepairs = undefined;
+  const next = { ...document, setup, omittedPieceIds: patch.layerRepairs ? document.omittedPieceIds : [] };
   useSlicesStore.setState({ document: next });
   void persist(next);
 }

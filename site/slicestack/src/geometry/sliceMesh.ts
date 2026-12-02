@@ -1,22 +1,11 @@
 import { repairContours } from './repairContours';
 import { buildContours, PointWelder } from './contours';
 import { validSliceSetup, type Point2, type Point3, type SliceInput, type SliceIssue, type SliceLayer, type SliceProgress, type SliceResult } from './types';
+import { MAX_SLICE_TRIANGLES } from './limits';
+export { MAX_SLICE_TRIANGLES } from './limits';
 
-import { MAX_SLICE_LAYERS, MAX_SLICE_TRIANGLES } from './limits';
-export { MAX_SLICE_LAYERS, MAX_SLICE_TRIANGLES } from './limits';
-
-/** Center full-thickness slabs around the model; sample offset never moves slabs. */
-export function planLayers(min: number, max: number, thickness: number, offset = 0) {
-  if (![min, max, thickness, offset].every(Number.isFinite) || max <= min || thickness <= 0 || Math.abs(offset) > thickness / 2) {
-    throw new Error('Layer dimensions and sampling offset are invalid.');
-  }
-  // Absorb floating-point roundoff at exact multiples, not a physical fraction of a layer.
-  const count = Math.max(1, Math.ceil((max - min) / thickness - 1e-10));
-  if (count > MAX_SLICE_LAYERS) throw new Error(`This setup needs ${count.toLocaleString()} layers. Increase plywood thickness or reduce the model size (limit ${MAX_SLICE_LAYERS}).`);
-  const stack = count * thickness;
-  const bottom = (min + max - stack) / 2;
-  return { count, stack, bottom, firstSample: bottom + thickness / 2 + offset };
-}
+import { planLayers } from './layer-plan';
+export { planLayers } from './layer-plan';
 
 interface Triangle { a: number; b: number; c: number; min: number; max: number }
 const difference = (a: Point3, b: Point3): Point3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -109,12 +98,15 @@ export function sliceMesh(input: SliceInput, progress: (value: SliceProgress) =>
     else if (edge.count > 2) nonManifold++;
     else if (edge.direction !== 0) inconsistent++;
   }
-  if (open) issues.push({ code: 'open-mesh', severity: setup.repairMode === 'automatic' ? 'warning' : 'error', message: setup.repairMode === 'automatic'
+  const assisted = setup.repairMode === 'assisted';
+  const topologySeverity = assisted ? 'warning' : 'error';
+  if (open) issues.push({ code: 'open-mesh', severity: assisted || setup.repairMode === 'automatic' ? 'warning' : 'error', message: assisted
+    ? 'The source mesh has open edges. Review the generated outlines and any repairs.' : setup.repairMode === 'automatic'
     ? `${open.toLocaleString()} open mesh edges. Repair infers filled 2D sections; the source mesh is unchanged. Inspect the repaired outlines.`
     : `${open.toLocaleString()} open mesh edges. Close the holes or enable section repair before using these sections for fabrication.` });
-  if (nonManifold) issues.push({ code: 'non-manifold', severity: 'error', message: `${nonManifold.toLocaleString()} edges have more than two faces. Repair touching or duplicate surfaces.` });
-  if (inconsistent) issues.push({ code: 'winding', severity: 'error', message: `${inconsistent.toLocaleString()} edges have inconsistent face orientation. Repair the mesh normals.` });
-  if (degenerate) issues.push({ code: 'degenerate-triangles', severity: 'error', message: `${degenerate.toLocaleString()} collapsed triangles were excluded. Repair or simplify the mesh before fabrication.` });
+  if (nonManifold) issues.push({ code: 'non-manifold', severity: topologySeverity, message: `${nonManifold.toLocaleString()} edges have more than two faces. Inspect any touching or duplicate surfaces.` });
+  if (inconsistent) issues.push({ code: 'winding', severity: topologySeverity, message: `${inconsistent.toLocaleString()} edges have inconsistent face orientation. Inspect the resulting outlines and holes.` });
+  if (degenerate) issues.push({ code: 'degenerate-triangles', severity: topologySeverity, message: `${degenerate.toLocaleString()} collapsed triangles were excluded. Inspect the resulting contours.` });
   if (!triangles.length) throw new Error('No usable triangles remain after mesh validation.');
   // Sweep in plane order: visit only triangles that can intersect each layer.
   const ordered = triangles.sort((a, b) => a.min - b.min);
@@ -133,27 +125,34 @@ export function sliceMesh(input: SliceInput, progress: (value: SliceProgress) =>
     }
     totalSegments += segments.length;
     if (totalSegments > 2_000_000) throw new Error('This setup produces too many contour segments. Increase thickness or simplify the model.');
-    let pieces: SliceLayer['pieces'] = [], error: string | undefined, code: string | undefined;
+    const contours = setup.repairMode === 'automatic' ? undefined : buildContours(segments, epsilon, index);
+    let pieces = contours?.pieces ?? [], error = contours?.error, code = contours?.code;
     let repair: SliceLayer['repair'];
-    if (setup.repairMode === 'automatic') {
+    let suggestion: SliceLayer['suggestion'];
+    const gap = setup.layerRepairs?.[index] ?? setup.repairGapMm ??
+      (assisted ? Math.min(0.5, setup.thicknessMm / 6) : 0.5);
+    if (setup.repairMode === 'automatic' || (assisted && error)) {
       try {
-        const { pieces: fixed, ...details } = repairContours(segments, epsilon, index, setup.repairGapMm ?? 0.5);
+        const { pieces: fixed, ...details } = repairContours(segments, epsilon, index, gap);
         pieces = fixed; repair = { ...details, originalSegments: segments };
         if (details.unresolvedPaths) {
           code = 'unresolved-repair';
-          error = `${details.unresolvedPaths} open paths cannot be repaired within the tolerance. Inspect the original contours; adjust tolerance, orientation or the source mesh.`;
-        }
+          error = `${details.unresolvedPaths} open paths still need attention.`;
+          const widerGap = Math.min(2 * gap, setup.thicknessMm / 2, 1);
+          if (assisted && widerGap > gap + epsilon) {
+            const candidate = repairContours(segments, epsilon, index, widerGap);
+            if (!candidate.unresolvedPaths && candidate.pieces.length)
+              suggestion = { gapMm: widerGap, pieces: candidate.pieces, bridges: candidate.bridges };
+          }
+        } else if (!assisted || fixed.length) error = undefined;
       } catch (failure) {
-        code = 'repair-failed'; error = failure instanceof Error ? failure.message : 'Could not repair this layer.';
+        if (!repair) { code = 'repair-failed'; error = failure instanceof Error ? failure.message : 'Could not repair this layer.'; }
       }
-    } else {
-      const contours = buildContours(segments, epsilon, index);
-      pieces = contours.pieces; error = contours.error; code = contours.code;
     }
     if (error) issues.push({ code: code!, severity: 'error', layer: index, message: error });
     layers.push({ index, sampleMm, bottomMm: plan.bottom + index * setup.thicknessMm,
       topMm: plan.bottom + (index + 1) * setup.thicknessMm, pieces, valid: !error,
-      ...(repair ? { repair } : {}), ...(error ? { invalidSegments: segments } : {}) });
+      ...(repair ? { repair } : {}), ...(suggestion ? { suggestion } : {}), ...(error ? { invalidSegments: segments } : {}) });
     progress({ fraction: 0.4 + 0.6 * (index + 1) / plan.count, phase: `Slicing layer ${index + 1} of ${plan.count}` });
   }
   if (setup.repairMode === 'automatic') {

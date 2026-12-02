@@ -2,7 +2,7 @@ import { plywoodGeometry } from './geometry/plywood';
 import type { SliceResult } from './geometry/types';
 self.onmessage = ({ data }: MessageEvent<SliceResult>) => {
   try {
-    const geometry = plywoodGeometry(data);
+    const geometry = plywoodGeometry(data, true);
     const positions = geometry.getAttribute('position').array as Float32Array;
     const normals = geometry.getAttribute('normal').array as Float32Array;
     const pieceIds = geometry.getAttribute('slicePiece').array as Float32Array;

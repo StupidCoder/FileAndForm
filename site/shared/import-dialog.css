@@ -17,6 +17,7 @@
     gap: 12px; background: var(--paper); padding: 16px;
 }
 .bitmap-previews figure { margin: 0; min-width: 0; }
+.bitmap-previews--single { grid-template-columns: minmax(0, 35rem); justify-content: center; }
 .bitmap-previews figcaption { font-weight: 600; margin-bottom: 7px; }
 .bitmap-sheet {
     height: clamp(220px, 47dvh, 500px); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
