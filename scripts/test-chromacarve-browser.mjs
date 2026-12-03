@@ -100,6 +100,8 @@ try {
   await expect(page.getByRole('slider', { name: 'Depth curve (γ)' })).toBeVisible();
   await page.getByText('Depth and relief', { exact: true }).click();
   await page.getByText('Preview settings', { exact: true }).click();
+  await expect(page.getByRole('spinbutton', { name: 'Preview max depth (mm)' })).toBeVisible();
+  await expect(page.getByRole('spinbutton', { name: 'Preview resolution (px / mm)' })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: 'Rotate light source' })).toBeChecked();
   await page.getByText('Preview settings', { exact: true }).click();
   await button('Fit').click();
@@ -107,6 +109,7 @@ try {
   console.log('Verifying both PNG formats and round-tripping project settings');
   await button('Export options').click();
   await expect(tab('Output')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('Map preview', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('img', { name: 'Color map' })).toBeVisible();
   await expect(page.getByRole('img', { name: 'Depth map' })).toBeVisible();
   await expect(page.locator('.viewer3d canvas')).not.toBeVisible();

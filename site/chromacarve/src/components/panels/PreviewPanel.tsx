@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { renderPreviewComposite } from '../../pipeline/composite';
 import { outputResolution, previewProject, useProjectStore } from '../../state/store';
 import { t } from '../../i18n';
-import { NumberField, Panel, Toggle } from '../controls';
+import { NumberField, Toggle } from '../controls';
 import { exportColorPng, exportDepthPng, maxExportTextureSize } from '../../io/exportPng';
 
 /** Write composite color (rgba float, bottom-up) into a top-down ImageData. */
@@ -87,7 +87,7 @@ export function MapCanvases() {
   );
 }
 
-export function PreviewSettings({ lighting = false }: { lighting?: boolean }) {
+export function PreviewSettings() {
   const output = useProjectStore(s => s.project.output);
   const update = useProjectStore(s => s.update);
   return <>
@@ -95,8 +95,8 @@ export function PreviewSettings({ lighting = false }: { lighting?: boolean }) {
       onChange={v => { if (v >= .1) update(p => { p.output.previewMaxDepthMm = v; }); }}/>
     <NumberField label="Preview resolution (px / mm)" value={output.previewPixelsPerMm} min={.1} step={.5}
       onChange={v => { if (v >= .1) update(p => { p.output.previewPixelsPerMm = v; }); }}/>
-    {lighting && <Toggle label="Rotate light source" checked={output.rotateLight ?? true}
-      onChange={v => update(p => { p.output.rotateLight = v; })}/>}
+    <Toggle label="Rotate light source" checked={output.rotateLight ?? true}
+      onChange={v => update(p => { p.output.rotateLight = v; })}/>
     <p className="muted">{t('These settings only affect the preview.')}</p>
   </>;
 }
@@ -145,6 +145,5 @@ export function OutputControls({ webgl, hasArtwork }: { webgl: boolean; hasArtwo
       <p className="muted">{t('Set the physical size and cutting or printing depth in your fabrication software.')}</p>
       {error && <p className="warn" role="alert">{t(error)}</p>}
     </section>
-    <Panel title="Map preview" summary={t('Display depth and resolution')}><PreviewSettings/></Panel>
   </aside>;
 }

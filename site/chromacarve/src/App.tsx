@@ -139,7 +139,7 @@ export default function App({ toolbar }: { toolbar: Element }) {
               {webgl && hasArtwork && <div className="relief-stage-tools">
                 <button className="suite-button" type="button" onClick={() => setFit(current => current + 1)}>{t('Fit')}</button>
                 <div className="preview-options">
-                  <Panel title="Preview settings"><PreviewSettings lighting/></Panel>
+                  <Panel title="Preview settings"><PreviewSettings/></Panel>
                 </div>
               </div>}
             </header>

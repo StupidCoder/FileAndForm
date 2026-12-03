@@ -17,9 +17,9 @@ for UV printing and CNC carving.
   Choose a material preset first, then open **Customize material** for the
   individual texture settings.
 - In **Output**, compare the depth and color maps, set the pixel density,
-  and download the PNGs. **Map preview** and the 3D view’s **Preview
-  settings** affect how the relief is displayed. Set the physical size and
-  cutting or printing depth in the fabrication software.
+  and download the PNGs. Adjust the display under **Preview settings** in
+  the 3D view. Set the physical size and cutting or printing depth in the
+  fabrication software.
 
 All processing takes place in the browser. The relief renderer needs WebGL 2
 with floating-point color buffers. The shared model importer supports
