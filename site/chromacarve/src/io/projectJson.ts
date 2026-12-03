@@ -1,5 +1,11 @@
 import { validModelRecipe } from '../../../shared/model-selection';
-import { migrateFill, PROJECT_SCHEMA_VERSION, type Project } from '../state/store';
+import { migrateFill, PREVIEW_DEPTH, PREVIEW_RESOLUTION, PROJECT_SCHEMA_VERSION, type Project } from '../state/store';
+
+function readPreviewSlider(value: number, { min, max, step, defaultValue }: typeof PREVIEW_RESOLUTION): number {
+  if (!Number.isFinite(value)) return defaultValue;
+  const snapped = min + Math.round((value - min) / step) * step;
+  return Math.min(max, Math.max(min, snapped));
+}
 
 /** Download the project settings as JSON (binary assets are referenced by name only). */
 export function exportProjectJson(project: Project, filename = 'chromacarve-project.json') {
@@ -27,6 +33,9 @@ export async function importProjectJson(file: File): Promise<Project> {
   for (const { model } of [project.foreground, project.background]) {
     if (model.selection !== undefined && !validModelRecipe(model.selection)) throw new Error('Invalid 3D model selection.');
   }
+  const { output } = project;
+  output.previewMaxDepthMm = readPreviewSlider(output.previewMaxDepthMm, PREVIEW_DEPTH);
+  output.previewPixelsPerMm = readPreviewSlider(output.previewPixelsPerMm, PREVIEW_RESOLUTION);
   // Migrate legacy fills (2D marble/noise -> volumetric stone/solid, wood
   // microReliefAmount -> microRelief) everywhere a Fill can appear.
   project.background.solidFill = migrateFill(project.background.solidFill);

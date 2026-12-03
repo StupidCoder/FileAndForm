@@ -104,11 +104,24 @@ try {
   await page.getByText('Fine depth adjustments', { exact: true }).click();
   await expect(page.getByRole('slider', { name: 'Depth curve (γ)' })).toBeVisible();
   await page.getByText('Depth and relief', { exact: true }).click();
-  await page.getByText('Preview settings', { exact: true }).click();
-  await expect(page.getByRole('spinbutton', { name: 'Preview max depth (mm)' })).toBeVisible();
-  await expect(page.getByRole('spinbutton', { name: 'Preview resolution (px / mm)' })).toBeVisible();
+  const previewSettings = page.getByText('Preview settings', { exact: true });
+  const previewDepth = page.getByRole('slider', { name: 'Preview max depth (mm)', exact: true });
+  const previewResolution = page.getByRole('slider', { name: 'Preview resolution (px / mm)', exact: true });
+  await previewSettings.click();
+  await expect(previewDepth).toHaveValue('5');
+  await expect(previewDepth).toHaveAttribute('min', '1');
+  await expect(previewDepth).toHaveAttribute('max', '10');
+  await previewDepth.press('End');
+  await expect(previewDepth).toHaveValue('10');
+  await expect(previewResolution).toHaveValue('10');
+  await expect(previewResolution).toHaveAttribute('min', '5');
+  await expect(previewResolution).toHaveAttribute('max', '25');
+  await previewResolution.press('Home');
+  await expect(previewResolution).toHaveValue('5');
+  await previewResolution.press('ArrowRight');
+  await expect(previewResolution).toHaveValue('5.5');
   await expect(page.getByRole('checkbox', { name: 'Rotate light source' })).toBeChecked();
-  await page.getByText('Preview settings', { exact: true }).click();
+  await previewSettings.click();
   await button('Fit').click();
 
   console.log('Switching between imported colors, studio lighting and saved fills');
@@ -164,6 +177,8 @@ try {
   }
   const projectFile = await download(page, button('Save project'));
   const saved = JSON.parse(projectFile);
+  assert.equal(saved.project.output.previewMaxDepthMm, 10);
+  assert.equal(saved.project.output.previewPixelsPerMm, 5.5);
   assert.equal(saved.project.foreground.model.selection.source.name, 'animated.glb');
   assert.equal(saved.project.foreground.model.animationIndex, 0);
   assert.equal(saved.project.foreground.model.animationTime, 1);
@@ -173,6 +188,10 @@ try {
   await pickFile(page, button('Open'), { name: 'project.json', mimeType: 'application/json', buffer: projectFile });
   await expect(tab('Design')).toHaveAttribute('aria-selected', 'true');
   await expect(button('Foreground')).toHaveAttribute('aria-pressed', 'true');
+  await previewSettings.click();
+  await expect(previewDepth).toHaveValue('10');
+  await expect(previewResolution).toHaveValue('5.5');
+  await previewSettings.click();
   await button('Select 3D model').click();
   await expect(modelDialog.getByRole('combobox', { name: 'Animation' })).toHaveValue('0');
   await expect(modelDialog.getByRole('slider', { name: 'Pose time' })).toHaveValue('1');
@@ -181,12 +200,20 @@ try {
   await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
   await button('Use model').click();
   await expect(modelDialog).toHaveCount(0);
-  const reapplied = JSON.parse(await download(page, button('Save project'))).project.foreground.model;
+  const reappliedProject = JSON.parse(await download(page, button('Save project')));
+  const reapplied = reappliedProject.project.foreground.model;
   assert.equal(reapplied.smoothingSegments, 2);
   assert.equal(reapplied.scale, 1.05);
   assert.equal(reapplied.roll, 1);
   const orientationDot = reapplied.rotationQuat.reduce((sum, value, index) => sum + value * saved.project.foreground.model.rotationQuat[index], 0);
   assert(Math.abs(orientationDot) > 1 - 1e-8, 'Reapplying import settings preserves the placed orientation');
+  const legacyOutput = { ...reappliedProject.project.output, previewMaxDepthMm: .5, previewPixelsPerMm: 30 };
+  await pickFile(page, button('Open'), { name: 'legacy-preview.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...reappliedProject, project: { ...reappliedProject.project, output: legacyOutput } })) });
+  await previewSettings.click();
+  await expect(previewDepth).toHaveValue('1');
+  await expect(previewResolution).toHaveValue('25');
+  await previewSettings.click();
 
   console.log('Checking bitmap import and the bundled sample picker');
   await button('Background').click();

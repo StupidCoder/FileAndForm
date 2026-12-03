@@ -819,6 +819,8 @@ export interface Project {
 }
 
 export const PROJECT_SCHEMA_VERSION = 1;
+export const PREVIEW_RESOLUTION = { min: 5, max: 25, step: .5, defaultValue: 10 };
+export const PREVIEW_DEPTH = { min: 1, max: 10, step: .5, defaultValue: 5 };
 
 export function defaultProject(): Project {
   return {
@@ -826,8 +828,8 @@ export function defaultProject(): Project {
       widthMm: 100,
       heightMm: 100,
       pixelsPerMm: 25,
-      previewMaxDepthMm: 5,
-      previewPixelsPerMm: 5,
+      previewMaxDepthMm: PREVIEW_DEPTH.defaultValue,
+      previewPixelsPerMm: PREVIEW_RESOLUTION.defaultValue,
       rotateLight: true,
     },
     background: {

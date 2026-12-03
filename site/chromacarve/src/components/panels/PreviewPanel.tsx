@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { renderPreviewComposite } from '../../pipeline/composite';
-import { outputResolution, previewProject, useProjectStore } from '../../state/store';
+import { outputResolution, PREVIEW_DEPTH, PREVIEW_RESOLUTION, previewProject, useProjectStore } from '../../state/store';
 import { t } from '../../i18n';
-import { NumberField, Toggle } from '../controls';
+import { NumberField, Slider, Toggle } from '../controls';
 import { exportColorPng, exportDepthPng, maxExportTextureSize } from '../../io/exportPng';
 
 /** Write composite color (rgba float, bottom-up) into a top-down ImageData. */
@@ -91,10 +91,12 @@ export function PreviewSettings() {
   const output = useProjectStore(s => s.project.output);
   const update = useProjectStore(s => s.update);
   return <>
-    <NumberField label="Preview max depth (mm)" value={output.previewMaxDepthMm} min={.1} step={.5}
-      onChange={v => { if (v >= .1) update(p => { p.output.previewMaxDepthMm = v; }); }}/>
-    <NumberField label="Preview resolution (px / mm)" value={output.previewPixelsPerMm} min={.1} step={.5}
-      onChange={v => { if (v >= .1) update(p => { p.output.previewPixelsPerMm = v; }); }}/>
+    <Slider label="Preview max depth (mm)" value={output.previewMaxDepthMm}
+      min={PREVIEW_DEPTH.min} max={PREVIEW_DEPTH.max} step={PREVIEW_DEPTH.step}
+      onChange={v => update(p => { p.output.previewMaxDepthMm = v; })}/>
+    <Slider label="Preview resolution (px / mm)" value={output.previewPixelsPerMm}
+      min={PREVIEW_RESOLUTION.min} max={PREVIEW_RESOLUTION.max} step={PREVIEW_RESOLUTION.step}
+      onChange={v => update(p => { p.output.previewPixelsPerMm = v; })}/>
     <Toggle label="Rotate light source" checked={output.rotateLight ?? true}
       onChange={v => update(p => { p.output.rotateLight = v; })}/>
     <p className="muted">{t('These settings only affect the preview.')}</p>
