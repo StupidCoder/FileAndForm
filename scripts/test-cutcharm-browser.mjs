@@ -1292,6 +1292,7 @@ try {
   await samplePicker.getByRole('spinbutton', { name: 'Tube thickness' }).fill('0.2');
   await samplePicker.getByRole('button', { name: 'Vectorize', exact: true }).click();
   await expect(samplePicker.getByRole('checkbox', { name: 'Update the existing traced layers' })).toHaveCount(0);
+  await samplePicker.getByRole('combobox', { name: 'Details', exact: true }).selectOption('none');
   await samplePicker.getByRole('button', { name: 'Add layer', exact: true }).click();
   await expect(stack).toHaveCount(2);
   const savedModels = await downloadText(page, button('Save project'), 'ornament.ornament.json');
