@@ -231,7 +231,7 @@ try {
   await expect(previewResolution).toHaveValue('25');
   await previewSettings.click();
 
-  console.log('Checking bitmap import and the bundled sample picker');
+  console.log('Checking bitmap import and the animated Toy Robot sample');
   await button('Background').click();
   await pickFile(page, button('Open bitmap'), { name: 'background.png', mimeType: 'image/png', buffer: bitmap });
   const imageDialog = dialog('Import bitmap');
@@ -253,8 +253,24 @@ try {
   await button('Foreground').click();
   await button('Select 3D model').click();
   await modelDialog.getByRole('button', { name: 'Sample models', exact: true }).click();
-  await modelDialog.getByRole('button', { name: 'Rose', exact: true }).click();
+  const toyRobot = modelDialog.getByRole('button', { name: 'Toy Robot', exact: true });
+  await expect.poll(() => toyRobot.locator('img').evaluate(image => image.naturalWidth)).toBe(300);
+  await toyRobot.click();
   await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
+  const robotAnimation = modelDialog.getByRole('combobox', { name: 'Animation', exact: true });
+  const robotTime = modelDialog.getByRole('slider', { name: 'Pose time', exact: true });
+  await expect(robotAnimation.locator('option')).toHaveText(['Rest pose', 'Walking', 'Waving']);
+  await robotAnimation.selectOption({ label: 'Walking' });
+  await robotTime.press('End');
+  await expect(robotTime).toHaveAttribute('aria-valuetext', '1.60 seconds of 1.60');
+  await robotAnimation.selectOption({ label: 'Waving' });
+  await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
+  const robotPreview = modelDialog.locator('.model-sheet canvas');
+  const robotStart = await robotPreview.screenshot();
+  await robotTime.press('PageUp');
+  await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
+  assert(Number(await robotTime.inputValue()) > 0);
+  assert(!(await robotPreview.screenshot()).equals(robotStart), 'Scrubbing Waving changes the rendered pose');
   await modelDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByText('animated.glb', { exact: true })).toBeVisible();
 

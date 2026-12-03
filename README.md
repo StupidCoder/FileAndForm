@@ -146,10 +146,11 @@ and dialog for background bitmaps with color adjustment controls.
 
 ### Sample models and procedural shapes
 
-- ChromaCarve, SliceStack, and CutCharm share a library of AI-generated,
-  royalty-free GLBs. Selecting a sample loads it on demand in the same model
-  selector as a local file. The Oscar statue sample uses a simplified mesh
-  with the original embedded textures.
+- ChromaCarve, SliceStack, and CutCharm share a library of bundled GLBs,
+  including AI-generated, royalty-free models. Selecting a sample loads it
+  on demand in the same model selector as a local file. Toy Robot includes
+  Walking and Waving animations. The Oscar statue uses a simplified mesh with
+  the original embedded textures.
 - CutCharm uses the [shared shape picker](site/shared/ShapePicker.tsx) and
   [shape icons](site/shared/shape-icons.tsx). Tools supply their choices and
   the actions those choices trigger. InlayFit shares the procedural property
