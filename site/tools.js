@@ -30,6 +30,6 @@ function translateLanding() {
 }
 
 mountHeader(document.querySelector('#site-header'));
-mountFooter(document.querySelector('#site-footer'));
+mountFooter(document.querySelector('#site-footer'), true);
 document.addEventListener('fileandform:preferences', translateLanding);
 translateLanding();

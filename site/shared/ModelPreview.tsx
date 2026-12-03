@@ -17,15 +17,16 @@ export type ModelView = {
     materialFiles: File[];
 };
 
-export default function ModelPreview({ file, source, materialFiles, initialView, onPixels, onPending, onError, controlsHost, t }: {
+export default function ModelPreview({ file, source, materialFiles, initialView, onPixels, onPending, onError, controlsHost, showSmoothing = true, t }: {
     file?: File;
     source?: ModelSource;
     materialFiles?: File[];
     t: (key: string, values?: Record<string, string | number>) => string;
     initialView?: Omit<ModelView, 'materialFiles'>;
     controlsHost?: HTMLElement | null;
-    onPixels: (pixels: BitmapPixels, view: ModelView, takeModel: () => PosedModel) => void;
-    onPending: () => void;
+    showSmoothing?: boolean;
+    onPixels?: (pixels: BitmapPixels, view: ModelView, takeModel: () => PosedModel) => void;
+    onPending?: () => void;
     onError: (message: string) => void;
 }) {
     const language = useLanguage();
@@ -49,7 +50,7 @@ export default function ModelPreview({ file, source, materialFiles, initialView,
         const controller = new AbortController();
         let dispose: (() => void) | undefined;
         setReady(false);
-        onPending();
+        onPending?.();
         const loading = source ? readModelSource(source, file ? { file, materialFiles: resources } : undefined, controller.signal) :
             file ? readModel(file, resources, controller.signal) : Promise.reject(Error('Choose a model first.'));
         void loading.then(model => {
@@ -70,10 +71,10 @@ export default function ModelPreview({ file, source, materialFiles, initialView,
                 stopPreview();
                 if (!transferred) disposeModel(model);
             };
-            projection.current = projectModel(model, host.current!, pixels => {
+            projection.current = projectModel(model, host.current!, onPixels && (pixels => {
                 if (projection.current) onPixels(pixels, { direction: projection.current.viewDirection(),
                     pose: poseRef.current, smoothing: smoothingRef.current, materialFiles: resources }, takeModel);
-            }, onPending, onError, viewDirection.current,
+            }), onPending, onError, viewDirection.current,
                 () => setSmoothingFailed(true));
             setClips(model.animations);
             setMissingFiles(model.missingFiles ?? []);
@@ -124,7 +125,7 @@ export default function ModelPreview({ file, source, materialFiles, initialView,
         if (!selected.length) return;
         const byName = new Map([...resources, ...selected].map(file => [file.name.toLowerCase(), file]));
         onError('');
-        onPending();
+        onPending?.();
         setMissingFiles([]);
         setSmoothingFailed(false);
         setResources([...byName.values()]);
@@ -140,7 +141,7 @@ export default function ModelPreview({ file, source, materialFiles, initialView,
             </p>
         </div>}
         <ModelPoseControls animations={clips} pose={pose} onChange={showPose} t={t}/>
-        <div className="model-smoothing">
+        {showSmoothing && <div className="model-smoothing">
             <label className="check"><input type="checkbox" checked={smoothing.enabled} disabled={!ready}
                 onChange={event => changeSmoothing({ enabled: event.currentTarget.checked })}/>{t("Smooth geometry")}</label>
             {smoothing.enabled && <>
@@ -165,7 +166,7 @@ export default function ModelPreview({ file, source, materialFiles, initialView,
                                 t("Subdivision limited to {count} triangles per face.", { count: appliedSegments ** 2 })}
                     </p>}
             </>}
-        </div>
+        </div>}
     </>;
 
     return <figure>

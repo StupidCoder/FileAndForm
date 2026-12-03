@@ -120,8 +120,8 @@ export function disposeModel(model: { scenes: T.Object3D[] }) {
     images.forEach(image => image.close());
 }
 
-export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (pixels: BitmapPixels) => void,
-    onPending: () => void, onError: (message: string) => void, viewDirection?: T.Vector3, onSmoothingFailure?: () => void) {
+export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: ((pixels: BitmapPixels) => void) | undefined,
+    onPending: (() => void) | undefined, onError: (message: string) => void, viewDirection?: T.Vector3, onSmoothingFailure?: () => void) {
     let hasMesh = false;
     model.scene.traverseVisible(node => {
         if (node instanceof T.Mesh && node.geometry.getAttribute('position')?.count) {
@@ -135,8 +135,8 @@ export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (
     const size = 512;
     const raster = document.createElement('canvas');
     raster.width = raster.height = size;
-    const context = raster.getContext('2d', { willReadFrequently: true });
-    if (!context) throw Error('This browser could not capture the model.');
+    const context = onPixels && raster.getContext('2d', { willReadFrequently: true });
+    if (onPixels && !context) throw Error('This browser could not capture the model.');
     let renderer: T.WebGLRenderer;
     try { renderer = new T.WebGLRenderer({ alpha: true, antialias: true }); }
     catch { throw Error('Model import needs WebGL. You can still import a bitmap.'); }
@@ -181,7 +181,8 @@ export function projectModel(model: PreviewModel, host: HTMLElement, onPixels: (
     const update = () => {
         if (contextLost) return;
         render();
-        onPending();
+        if (!context || !onPixels) return;
+        onPending?.();
         if (smoothPending || capture !== undefined) return;
         // Leave the source interactive while sampling fewer frames for the trace worker.
         capture = setTimeout(() => {

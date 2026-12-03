@@ -11,7 +11,8 @@
     "cutcharm:test:browser": "node scripts/test-cutcharm-browser.mjs",
     "chromacarve:test:browser": "node scripts/test-chromacarve-browser.mjs",
     "slicestack:test:browser": "node scripts/test-slicestack-browser.mjs",
-    "inlayfit:test:browser": "node scripts/test-inlayfit-browser.mjs"
+    "inlayfit:test:browser": "node scripts/test-inlayfit-browser.mjs",
+    "pocket-cabinet:test:browser": "node scripts/test-pocket-cabinet-browser.mjs"
   },
   "dependencies": {
     "esm-potrace-wasm": "0.5.1",

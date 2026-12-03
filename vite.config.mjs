@@ -5,6 +5,7 @@ const cutcharm = resolve('site/cutcharm/index.html');
 const chromacarve = resolve('site/chromacarve/index.html');
 const slicestack = resolve('site/slicestack/index.html');
 const inlayfit = resolve('site/inlayfit/index.html');
+const pocketCabinet = resolve('site/pocket-cabinet/index.html');
 
 export default {
   root: resolve('site'),
@@ -20,6 +21,6 @@ export default {
     outDir: resolve('dist'),
     emptyOutDir: true,
     target: 'es2022',
-    rollupOptions: { input: [home, cutcharm, chromacarve, slicestack, inlayfit] },
+    rollupOptions: { input: [home, cutcharm, chromacarve, slicestack, inlayfit, pocketCabinet] },
   },
 };
