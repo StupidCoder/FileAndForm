@@ -58,11 +58,12 @@ describe('inlay fabrication', () => {
     expect(components(geometry.openings)[0]).toHaveLength(1);
   });
 
-  it('builds numbered coupon pairs with increasing clearance and an uncompensated 20 mm square', () => {
+  it('builds one compensated opening and six inserts with increasing clearance', () => {
     const project = job();
     const coupon = makeCoupon(project, project.stocks[0], couponClearances(-.05, .05));
-    expect(bounds(coupon.square).w).toBe(20);
-    expect(bounds([coupon.base[0]]).w).toBeCloseTo(15.8);
+    expect(coupon.base).toHaveLength(1);
+    expect(coupon.inserts).toHaveLength(6);
+    expect(bounds(coupon.base).w).toBeCloseTo(15.8);
     expect(bounds([coupon.inserts[0]]).w).toBeCloseTo(16.4);
     expect(bounds([coupon.inserts.at(-1)!]).w).toBeCloseTo(15.9);
   });

@@ -97,15 +97,21 @@ try {
   assert(cnc.has('base-pockets.svg'));
   assert.equal(JSON.parse(cnc.get('job-settings.json')).pocketDepth, 2.5);
 
-  console.log('Calibrating kerf, choosing clearance and restoring a saved profile');
+  console.log('Testing a single opening, choosing an insert and restoring a saved fit');
   await tab('Fit test').click();
+  await expect(page.getByRole('img', { name: 'Base opening' }).locator('.inlay-cut')).toHaveCount(1);
+  await expect(page.getByRole('img', { name: 'Inserts' }).locator('.inlay-cut')).toHaveCount(6);
+  await expect(button('Apply selected fit')).toBeDisabled();
   const coupon = archive(await download(page, button('Download fit test (ZIP)')));
-  assert.match(coupon.get('fit-test-openings.svg'), /#0000ff.*#ff0000/);
-  assert.deepEqual(JSON.parse(coupon.get('fit-test-values.json')).clearancesMm, [-.05, 0, .05, .1, .15, .2]);
-  await page.getByText('Measure kerf', { exact: true }).click();
-  await field('Measured square (mm)').fill('19.8');
-  await button('Apply measured kerf').click();
-  await button('Pair 5, 0.15 mm').click();
+  const cutContours = svg => svg.match(/<path d="([^"]*)"[^>]*stroke="#ff0000"/)[1].match(/M/g).length;
+  assert.equal(cutContours(coupon.get('fit-test-opening.svg')), 1);
+  assert.equal(cutContours(coupon.get('fit-test-inserts.svg')), 6);
+  assert.match(coupon.get('fit-test-inserts.svg'), /#0000ff.*#ff0000/);
+  assert.deepEqual(JSON.parse(coupon.get('fit-test-values.json')).clearancesMm, [-.2, -.15, -.1, -.05, 0, .05]);
+  await button('Insert 6, 0.05 mm').click();
+  await field('First clearance (mm)').fill('-.05');
+  await expect(button('Apply selected fit')).toBeDisabled();
+  await button('Insert 5, 0.15 mm').click();
   await button('Apply selected fit').click();
   await page.getByLabel('Profile name').fill('Workshop veneer');
   await page.getByLabel('Machine and cutting settings').fill('Birch settings, one pass');
@@ -116,7 +122,7 @@ try {
   await expect(page.getByText('Project saved in this browser.')).toBeVisible();
   const projectFile = await download(page, button('Save project'));
   assert.match(JSON.parse(projectFile).stocks[0].photo, /^data:image\//);
-  assert.equal(JSON.parse(projectFile).stocks[0].kerf, .2);
+  assert.equal(JSON.parse(projectFile).stocks[0].kerf, 0);
   assert.equal(JSON.parse(projectFile).clearance, .15);
 
   await page.reload();
@@ -185,7 +191,12 @@ try {
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
   assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await mobile.screenshot({ path: 'test-results/inlayfit-mobile.png', fullPage: true });
-  console.log('PASS: InlayFit shape and material editing, photo placement, exports, calibration, recovery and mobile settings.');
+  await mobile.getByRole('tab', { name: 'Passprobe' }).click();
+  await expect(mobile.getByRole('img', { name: 'Öffnung der Grundplatte' })).toBeVisible();
+  await expect(mobile.getByRole('button', { name: 'Einlage 6, 0,05 mm', exact: true })).toBeVisible();
+  assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await mobile.screenshot({ path: 'test-results/inlayfit-mobile-fit.png', fullPage: true });
+  console.log('PASS: InlayFit shape and material editing, photo placement, exports, fit selection, recovery and mobile settings.');
 } finally {
   await browser.close();
 }

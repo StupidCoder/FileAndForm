@@ -136,35 +136,37 @@ export function exportJob(project: InlayProject, geometry: InlayGeometry) {
   }, null, 2) }]);
 }
 
-export const couponSize = { width: 118, height: 65 };
-export const kerfSquareWidth = 20;
+export const couponSizes = {
+  base: { width: 28, height: 28 },
+  inserts: { width: 76, height: 52 },
+};
+const openingWidth = 16;
 export const couponClearances = (start: number, step: number) =>
   Array.from({ length: 6 }, (_, index) => +Math.max(-.3, Math.min(1, start + index * step)).toFixed(3));
 
 export function makeCoupon(project: InlayProject, stock: Stock, clearances: number[]) {
-  const labels: Paths = [], outsideLabels: Paths = [], base: Paths = [], inserts: Paths = [];
+  const labels: Paths = [], inserts: Paths = [];
+  const halfWidth = openingWidth / 2;
+  const base = shifted([rect(6, 6, openingWidth, openingWidth)], -project.base.kerf / 2);
   for (const [index, clearance] of clearances.entries()) {
-    const x = 6 + (index % 3) * 29, y = 10 + Math.floor(index / 3) * 26;
-    const outline = [rect(x, y, 16, 16)];
-    base.push(...shifted(outline, -project.base.kerf / 2));
+    const x = 6 + (index % 3) * 24, y = 6 + Math.floor(index / 3) * 24;
+    const outline = [rect(x, y, openingWidth, openingWidth)];
     inserts.push(...shifted(outline, stock.kerf / 2 - clearance));
-    outsideLabels.push(...transform(singleText(String(index + 1)), { x: x + 8, y: y - 3, rotation: 0, scale: .23 }));
     // A small score inside the insert keeps the number with the loose part.
-    labels.push(...transform(singleText(String(index + 1)), { x: x + 8, y: y + 8, rotation: 0, scale: .23 }));
+    labels.push(...transform(singleText(String(index + 1)), { x: x + halfWidth, y: y + halfWidth, rotation: 0, scale: .23 }));
   }
-  // Keep the labels generated for the stock and for the loose insert together
-  // when the same numbered shapes are cut from separate materials.
-  return { base, inserts, labels, outsideLabels, square: [rect(94, 19, kerfSquareWidth, kerfSquareWidth)] };
+  return { base, inserts, labels };
 }
 
 export function exportCoupon(project: InlayProject, stock: Stock, clearances: number[]) {
   const coupon = makeCoupon(project, stock, clearances);
-  const { width, height } = couponSize;
   return zipFiles([
-    { name: 'fit-test-openings.svg', contents: sheetSvg(width, height, project.base.name,
-      mark(coupon.outsideLabels) + cut([...coupon.base, ...coupon.square]), 'Blue scores first. Red cuts. The separate square is a 20 mm uncompensated kerf reference.') },
-    { name: 'fit-test-inserts.svg', contents: sheetSvg(width, height, stock.name,
-      mark(coupon.labels) + cut([...coupon.inserts, ...coupon.square]), 'Blue scores first. Red cuts. The separate square is a 20 mm uncompensated kerf reference.') },
-    { name: 'fit-test-values.json', contents: JSON.stringify({ widthMm: kerfSquareWidth, base: project.base.name, insert: stock.name, clearancesMm: clearances }, null, 2) },
+    { name: 'fit-test-opening.svg', contents: sheetSvg(couponSizes.base.width, couponSizes.base.height, project.base.name,
+      cut(coupon.base), 'One opening for all numbered inserts. Red cuts.') },
+    { name: 'fit-test-inserts.svg', contents: sheetSvg(couponSizes.inserts.width, couponSizes.inserts.height, stock.name,
+      mark(coupon.labels) + cut(coupon.inserts), 'Score the blue numbers first, then cut the red outlines.') },
+    { name: 'fit-test-values.json', contents: JSON.stringify({
+      openingWidthMm: openingWidth, base: project.base.name, insert: stock.name, clearancesMm: clearances,
+    }, null, 2) },
   ]);
 }

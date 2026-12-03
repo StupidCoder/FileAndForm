@@ -25,12 +25,13 @@ can restore the sample or open an empty board.
   compensation disabled in the machine software. CNC mode supplies nominal
   pocket contours and the requested depth in the job settings. Set the tool,
   depth, and tool compensation in CAM. Cut the inserts from their laser SVGs.
-- **Fit test** exports both halves of a six-pair laser coupon. Score the blue
-  numbers first, then cut the red outlines. Try the numbered pairs and apply
-  the preferred clearance. A separate uncompensated 20 mm square can measure
-  kerf as (20 - \text{measured width}\). Repeat for each stock. Save a fit
-  profile with material, thickness, and machine settings to use it on the
-  currently selected insert stock and base.
+- **Fit test** exports a single base opening and six numbered inserts. Use the
+  same stock and laser settings as the final job. Score the blue numbers
+  first, then cut the red outlines. Try the inserts from smallest to largest
+  in the same opening, and select the number that fits best. You can leave
+  unknown kerf values at zero for this workflow. Save a fit profile with
+  material, thickness, and machine settings to reuse it on the selected insert
+  stock and base.
 
 Clearance is an inset on every insert edge. The receiving outline stays at its
 design size. Two neighbouring inserts each contribute to their shared seam.

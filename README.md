@@ -60,8 +60,8 @@ across the images.
 InlayFit starts with an editable maple, walnut, and cherry sample.
 Build a design from procedural shapes or import SVG, a traced bitmap, a pose
 from a 3D model, or a glyph. Assign materials, rotate the grain, and place the
-inserts on procedural or photographed stock. Fit Test exports numbered
-coupons and saves the clearance you select alongside the stock and machine
+inserts on procedural or photographed stock. Fit Test exports one opening and
+six numbered inserts, and saves your chosen fit alongside the stock and machine
 settings. Cut layout exports matching laser or CNC geometry and a JSON
 settings summary. See the [InlayFit README](site/inlayfit/README.md) for the
 workflow and prototype limits.
