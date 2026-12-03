@@ -153,7 +153,8 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
     }, 90);
     return () => window.clearTimeout(timer);
   }, [source, previewSource]);
-  const preset = previewSource?.kind === 'procedural' && primitiveModels.find(model => model.id === previewSource.id);
+  const preset = previewSource?.kind === 'procedural' ? primitiveModels.find(model => model.id === previewSource.id) :
+    previewSource?.kind === 'sample' ? sampleModels.find(model => model.id === previewSource.id) : undefined;
   const direction = preset && 'direction' in preset ? new Vector3(...preset.direction).normalize() : initialDirection;
   const initialView = restoreView && initial ? {
     direction: new Vector3(0, 0, 1).applyQuaternion(new Quaternion(...initial.recipe.orientation)),

@@ -26,6 +26,24 @@ const model = stl('block.stl', box);
 const brokenModel = stl('open-section.stl', broken);
 rawBox.dispose();
 
+function contourRepairFixture() {
+  const boxes = [
+    new BoxGeometry(20, 30, 20),
+    new BoxGeometry(4, 1, 6).translate(-10, -7.5, 2), // overlaps the main body in layer 2
+    new BoxGeometry(.3, 1, .3).translate(10.15, 7.5, 10.15), // touches at a corner in layer 5
+  ];
+  const positions = boxes.flatMap(box => {
+    const geometry = box.toNonIndexed();
+    const points = Array.from(geometry.getAttribute('position').array);
+    geometry.dispose();
+    box.dispose();
+    return points;
+  });
+  // The branch meets the triangulation diagonal on the main body's +X face.
+  positions.push(10, -8.5, 13 / 3, 10, -6.5, 17 / 3, 10.36, -7.5, 5.12);
+  return stl('contour-repairs.stl', new BufferGeometry().setAttribute('position', new Float32BufferAttribute(positions, 3)));
+}
+
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 await mkdir('test-results', { recursive: true });
 
@@ -159,26 +177,25 @@ try {
   await expect(button('Download all (ZIP)')).toHaveCount(0);
   await button('Review slices').click();
   await expect(page.getByRole('img', { name: 'Layer 4 cross-section' })).toBeVisible();
-  console.log('Previewing, applying and undoing local branch repairs on the Roman bust at 5 mm');
+  console.log('Previewing, applying and undoing branch and point-contact repairs on a fixed geometry');
   await tab('Model').click();
-  await button('Select 3D model').click();
-  await dialog.getByRole('tab', { name: 'Samples', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Roman bust', exact: true }).click();
-  await button('Use model').click({ timeout: 30000 });
-  await expect(dialog).toHaveCount(0, { timeout: 30000 });
+  await useModel(page, button('Select 3D model'), button('Use model'), contourRepairFixture());
+  await button('Use model').click();
+  await field('Longest side (mm)').fill('30');
   await expect(field('Stock thickness (mm)')).toHaveValue('5');
   await tab('Slice').click();
-  await button('Review layer 11').click({ timeout: 30000 });
+  await button('Review layer 2').click({ timeout: 30000 });
   await expect(page.getByText('Branching paths need manual repair or a different sampling offset.', { exact: true })).toBeVisible();
   const junction = page.locator('.slice-fault').filter({ hasText: 'Branching junction' });
   await expect(junction.first().locator('rect')).toBeVisible();
-  await page.screenshot({ path: 'test-results/slicestack-roman-junction.png' });
+  await page.screenshot({ path: 'test-results/slicestack-branch-junction.png' });
   await expect(page.locator('.slice-trimmed')).toBeVisible();
-  await expect(page.getByText('The longest branch is 0.04 mm.', { exact: false })).toBeVisible();
-  const section = page.getByRole('img', { name: 'Layer 11 cross-section', exact: true });
+  await expect(page.getByText('The longest branch is 0.38 mm.', { exact: false })).toBeVisible();
+  await expect(page.getByText('This repair also combines overlapping outlines.', { exact: false })).toBeVisible();
+  const section = page.getByRole('img', { name: 'Layer 2 cross-section', exact: true });
   const full = await readViewBox(section);
-  const anchor = await section.evaluate(svg => {
-    const fault = svg.querySelector('.slice-fault circle');
+  const junctionOrigin = junction.first().locator('circle');
+  const anchor = await junctionOrigin.evaluate(fault => {
     const point = new DOMPoint(fault.cx.baseVal.value, fault.cy.baseVal.value);
     const screen = point.matrixTransform(fault.getScreenCTM());
     return { x: Math.round(screen.x), y: Math.round(screen.y) };
@@ -196,13 +213,12 @@ try {
   await button('Fit cross-section').click();
   await junction.first().locator('rect').click();
   await expect.poll(async () => (await readViewBox(section))[2]).toBeLessThan(full[2] / 50);
-  await expect.poll(() => section.evaluate(svg => {
-    const fault = svg.querySelector('.slice-fault circle');
+  await expect.poll(() => junctionOrigin.evaluate(fault => {
     const screen = new DOMPoint(fault.cx.baseVal.value, fault.cy.baseVal.value).matrixTransform(fault.getScreenCTM());
-    const rect = svg.getBoundingClientRect();
+    const rect = fault.ownerSVGElement.getBoundingClientRect();
     return Math.hypot(screen.x - (rect.left + rect.width / 2), screen.y - (rect.top + rect.height / 2));
   })).toBeLessThan(1);
-  await page.screenshot({ path: 'test-results/slicestack-roman-zoom.png' });
+  await page.screenshot({ path: 'test-results/slicestack-branch-zoom.png' });
   const zoomed = await readViewBox(section);
   const sectionBounds = await section.boundingBox();
   const centerX = sectionBounds.x + sectionBounds.width / 2;
@@ -214,42 +230,34 @@ try {
   await expect.poll(async () => (await readViewBox(section))[0]).toBeLessThan(zoomed[0]);
   assert.equal((await readViewBox(section))[2], zoomed[2], 'panning preserves zoom');
   await section.press('ArrowRight');
-  await button('Review layer 13').click();
-  assert.deepEqual(await readViewBox(page.getByRole('img', { name: 'Layer 13 cross-section' })), full);
-  await button('Review layer 11').click();
+  await button('Review layer 5').click();
+  assert.deepEqual(await readViewBox(page.getByRole('img', { name: 'Layer 5 cross-section' })), full);
+  await button('Review layer 2').click();
   assert.deepEqual(await readViewBox(section), full);
   await expect(field('Minimum cut feature (mm)')).toHaveValue('0.5');
   const beforeWidth = page.getByRole('checkbox', { name: 'Show outline before width filter' });
   await beforeWidth.check();
   await expect(page.locator('.slice-before-width')).toBeVisible();
-  await button('Trim branches on layer 11').click();
-  await expect(page.getByRole('status').filter({ hasText: '25 of 30 layers ready' })).toBeVisible();
+  await button('Trim branches on layer 2').click();
+  await expect(page.getByRole('status').filter({ hasText: '5 of 6 layers ready' })).toBeVisible();
   await button('Undo layer repair').click();
-  await expect(page.getByRole('status').filter({ hasText: '24 of 30 layers ready' })).toBeVisible();
-  await button('Trim branches on layer 11').click();
-  for (const [layer, ready] of [[13, 25], [15, 26], [18, 27], [23, 28]]) {
-    await expect(page.getByRole('status').filter({ hasText: `${ready} of 30 layers ready` })).toBeVisible();
-    await button(`Review layer ${layer}`).click();
-    if (layer === 13 || layer === 23) {
-      await expect(page.getByText('This repair also combines overlapping outlines.', { exact: false })).toBeVisible();
-    }
-    await button(`Trim branches on layer ${layer}`).click();
-  }
-  await expect(page.getByRole('status').filter({ hasText: '29 of 30 layers ready' })).toBeVisible();
-  await button('Review layer 28').click();
+  await expect(page.getByRole('status').filter({ hasText: '4 of 6 layers ready' })).toBeVisible();
+  await button('Trim branches on layer 2').click();
+  await expect(page.getByRole('status').filter({ hasText: '5 of 6 layers ready' })).toBeVisible();
+  await button('Review layer 5').click();
   await expect(button('Separate touching outlines')).toBeEnabled();
   await beforeWidth.check();
   await expect(page.locator('.slice-before-width')).toBeVisible();
-  await page.screenshot({ path: 'test-results/slicestack-roman-contact.png' });
+  await page.screenshot({ path: 'test-results/slicestack-point-contact.png' });
   await button('Separate touching outlines').click();
-  await expect(page.getByRole('status').filter({ hasText: '30 of 30 layers ready' })).toBeVisible();
-  const contactPieces = page.getByRole('img', { name: 'Layer 28 cross-section' }).locator('.slice-piece');
+  await expect(page.getByRole('status').filter({ hasText: '6 of 6 layers ready' })).toBeVisible();
+  const contactPieces = page.getByRole('img', { name: 'Layer 5 cross-section' }).locator('.slice-piece');
   const filteredCount = await contactPieces.count();
   await field('Minimum cut feature (mm)').fill('0');
   await expect(page.locator('.slice-before-width')).toHaveCount(0);
   await expect.poll(() => contactPieces.count()).toBeGreaterThan(filteredCount);
   await expect(button('Undo layer repair')).toBeEnabled();
-  await expect(page.getByRole('status').filter({ hasText: '30 of 30 layers ready' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '6 of 6 layers ready' })).toBeVisible();
   await field('Minimum cut feature (mm)').fill('0.5');
   await expect(page.locator('.slice-before-width')).toBeVisible();
   await tab('Model').click();
@@ -257,8 +265,18 @@ try {
   await page.reload();
   await expect(field('Stock thickness (mm)')).toHaveValue('5');
   await tab('Slice').click();
-  await expect(page.getByRole('status').filter({ hasText: '30 of 30 layers ready' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '6 of 6 layers ready' })).toBeVisible();
   await expect(field('Minimum cut feature (mm)')).toHaveValue('0.5');
+
+  console.log('Loading and slicing the textured Roman bust sample');
+  await tab('Model').click();
+  await button('Select 3D model').click();
+  await dialog.getByRole('tab', { name: 'Samples', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Roman bust', exact: true }).click();
+  await button('Use model').click({ timeout: 30000 });
+  await field('Longest side (mm)').fill('150');
+  await tab('Slice').click();
+  await expect(page.getByRole('status').filter({ hasText: '30 of 30 layers ready' })).toBeVisible({ timeout: 30000 });
   await tab('Cut layout').click();
   await expect(button('Download all (ZIP)')).toBeEnabled({ timeout: 30000 });
   const roman = await download(page, button('Download all (ZIP)'));
