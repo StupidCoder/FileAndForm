@@ -65,6 +65,7 @@ export const importMessages = {
     "Model": "Modell",
     "Oscar statue": "Oscar-Statue",
     "Toy Robot": "Spielzeugroboter",
+    "Cat Sculpture": "Katzenskulptur",
     "Roman bust": "Römische Büste",
     "Trinity knot": "Dreifaltigkeitsknoten",
     "Model preview. Use the arrow keys to rotate.": "Modellvorschau. Drehe das Modell mit den Pfeiltasten.",

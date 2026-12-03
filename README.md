@@ -150,8 +150,8 @@ and dialog for background bitmaps with color adjustment controls.
 - ChromaCarve, SliceStack, and CutCharm share a library of bundled GLBs,
   including AI-generated, royalty-free models. Selecting a sample loads it
   on demand in the same model selector as a local file. Toy Robot includes
-  Walking and Waving animations. The Oscar statue uses a simplified mesh with
-  the original embedded textures.
+  Walking and Waving animations. Oscar statue and Cat Sculpture include
+  embedded textures. Oscar uses a 50,000-triangle mesh.
 - CutCharm uses the [shared shape picker](site/shared/ShapePicker.tsx) and
   [shape icons](site/shared/shape-icons.tsx). Tools supply their choices and
   the actions those choices trigger. InlayFit shares the procedural property
