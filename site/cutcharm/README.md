@@ -35,6 +35,7 @@ Use **Open** to load a project file exported from Ornament Studio.
   outlined lettering or scoring. Click a shape or its row to edit its properties.
 - Open **⋯** on the selected row for **Duplicate shape**, **Delete shape**, or
   **Delete material layer**. Right-clicking a row opens the same actions.
+  Press **Backspace** or **Delete** in Design to remove a selected shape.
 - **Uniform scaling** in Properties links the width and height of a Circle or
   Rectangle. Turn it off to edit the dimensions independently or drag the
   corner along either of the shape's axes. Start with a Circle to make an
@@ -236,7 +237,7 @@ suggest bridges, or draw a bridge with two points.
 Bridge ends extend into the material where there is room, so the sides stay
 parallel through the joint. Click a bridge in Design to change its width or
 endpoint coordinates in Properties. You can also drag either endpoint handle.
-Press Delete to remove a selected bridge. If a design edit leaves a bridge
+Press **Backspace** or **Delete** to remove a selected bridge. If a design edit leaves a bridge
 detached, the editor removes it as part of that edit. Undo restores the edit
 and its bridges.
 Orange areas in Design indicate disconnected material. Export requires a connected

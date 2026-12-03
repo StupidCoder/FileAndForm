@@ -316,8 +316,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
-            const isField = event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]');
-            if (event.defaultPrevented || isField || pickerMaterial || modelImport || exitDialog.current?.open) return;
+            const editing = event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable],dialog[open]');
+            if (event.defaultPrevented || editing || pickerMaterial || modelImport || exitDialog.current?.open) return;
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
                 event.preventDefault();
                 applyHistory(!event.shiftKey);
@@ -328,9 +328,11 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 setSpaceHeld(true);
                 return;
             }
-            if (view === 'material' && chosenBridge && (event.key === 'Delete' || event.key === 'Backspace')) {
+            if (view === 'material' && (chosenBridge || chosen) && !drag.current && !drawingBridge &&
+                (event.key === 'Delete' || event.key === 'Backspace')) {
                 event.preventDefault();
-                deleteBridge(chosenBridge.id);
+                if (chosenBridge) deleteBridge(chosenBridge.id);
+                else deleteSelection();
                 return;
             }
             const delta = arrows[event.key];

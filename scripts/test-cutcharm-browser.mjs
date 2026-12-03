@@ -236,6 +236,22 @@ try {
   await page.getByRole('menuitem', { name: 'Delete shape', exact: true }).click();
   await expect(stack).toHaveText(['Circle']);
 
+  const circleRow = page.locator('.layer-name').filter({ hasText: 'Circle' });
+  await circleRow.click();
+  await field('Name').selectText();
+  await field('Name').press('Backspace');
+  await expect(field('Name')).toHaveValue('');
+  await field('Name').fill('Circle');
+  await circleRow.press('Backspace');
+  await expect(stack).toHaveCount(0);
+  await button('Undo').click();
+  await expect(stack).toHaveText(['Circle']);
+  await circleRow.click();
+  await preview.press('Delete');
+  await expect(stack).toHaveCount(0);
+  await button('Undo').click();
+  await expect(stack).toHaveText(['Circle']);
+
   for (const view of ['Design', 'Cut layout']) {
     await tab(view).click();
     await expect(preview.locator('#grid path')).toHaveAttribute('vector-effect', 'non-scaling-stroke');
