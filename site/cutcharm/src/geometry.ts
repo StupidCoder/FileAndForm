@@ -987,11 +987,11 @@ function composeWood(wood: WoodLayer, collectFootprints: boolean) {
     return { id: wood.id, thickness: wood.thickness, color: wood.color, scores, scoreFills, footprints, ...applyBridges(material, wood.bridges) };
 }
 
-function assemblyParts(woods: { parts: Paths[]; thickness: number }[]): Paths[] {
-    if (woods.length < 2) return woods[0]?.parts ?? [];
-    type Part = { paths: Paths; box: ReturnType<typeof bounds>; weight: number; links: Part[] };
+function assemblyParts(woods: { id: string; parts: Paths[]; thickness: number }[]) {
+    if (woods.length < 2) return woods.flatMap(wood => wood.parts.map(paths => ({ paths, materialIds: [wood.id] })));
+    type Part = { paths: Paths; materialId: string; box: ReturnType<typeof bounds>; weight: number; links: Part[] };
     const levels = woods.map(wood => wood.parts.map((paths): Part => ({ paths, box: bounds(paths),
-        weight: paths.reduce((sum, path) => sum + area(path), 0) * wood.thickness, links: [] })));
+        materialId: wood.id, weight: paths.reduce((sum, path) => sum + area(path), 0) * wood.thickness, links: [] })));
     // A glue joint needs an overlapping face on the two neighboring wood layers.
     for (let i = 1; i < levels.length; i++) {
         for (const lower of levels[i - 1]) for (const upper of levels[i]) {
@@ -1003,7 +1003,7 @@ function assemblyParts(woods: { parts: Paths[]; thickness: number }[]): Paths[] 
         }
     }
     const visited = new Set<Part>();
-    const connected: { paths: Paths; weight: number }[] = [];
+    const connected: { paths: Paths; materialIds: string[]; weight: number }[] = [];
     for (const start of levels.flat()) {
         if (visited.has(start)) continue;
         const group = new Set([start]);
@@ -1015,9 +1015,10 @@ function assemblyParts(woods: { parts: Paths[]; thickness: number }[]): Paths[] 
             paths.push(...part.paths);
             weight += part.weight;
         }
-        connected.push({ paths: group.size > 1 ? boolean(paths) : paths, weight });
+        const materialIds = [...new Set([...group].map(part => part.materialId))];
+        connected.push({ paths: group.size > 1 ? boolean(paths) : paths, materialIds, weight });
     }
-    return connected.sort((a, b) => b.weight - a.weight).map(part => part.paths);
+    return connected.sort((a, b) => b.weight - a.weight).map(({ paths, materialIds }) => ({ paths, materialIds }));
 }
 
 export function compile(p: Project) {
@@ -1038,7 +1039,8 @@ export function compile(p: Project) {
             bounds: bounds(material) }];
     });
     const material = woods.length > 1 ? boolean(woods.flatMap(wood => wood.material)) : woods[0]?.material ?? [];
-    return { woods, depth, material, parts: assemblyParts(woods), bounds: bounds(material),
+    const assembly = assemblyParts(woods);
+    return { woods, depth, material, parts: assembly.map(part => part.paths), assembly, bounds: bounds(material),
         scores: woods.flatMap(wood => wood.scores), scoreFills: woods.flatMap(wood => wood.scoreFills),
         hanging: loop ? loop.hanging : null,
         detachedBridgeIds: body.flatMap(wood => wood.detachedBridgeIds) };

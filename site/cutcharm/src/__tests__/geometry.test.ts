@@ -205,9 +205,11 @@ describe('wood stacks', () => {
         const glued = compile({ ...project([]), woods: [base, face] });
         expect(glued.woods[1].parts).toHaveLength(2);
         expect(glued.parts).toHaveLength(1);
+        expect(glued.assembly[0].materialIds).toEqual([base.id, face.id]);
         const middle = woodLayer('Spacer', [{ ...shapeLayer('circle'), size: 20, x: -30 }]);
         const floating = compile({ ...project([]), woods: [base, middle, face] });
         expect(floating.parts).toHaveLength(2);
+        expect(floating.assembly.map(group => group.materialIds)).toEqual([[base.id, middle.id, face.id], [face.id]]);
         expect(compile({ ...project([]), woods: [base, { ...middle, visible: false }, face] }).parts).toHaveLength(1);
     });
 

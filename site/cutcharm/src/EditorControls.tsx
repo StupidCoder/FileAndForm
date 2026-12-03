@@ -145,6 +145,7 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
     onAddShape: (materialId: string) => void;
 }) {
     const list = useRef<HTMLUListElement>(null);
+    const [expanded, setExpanded] = useState(true);
     const [contextRow, setContextRow] = useState<string | null>(null);
     const [drop, setDrop] = useState<(LayerDrop & { wood: boolean }) | null>(null);
     const drag = useRef<{ id: string; wood: boolean; drop: typeof drop } | null>(null);
@@ -192,7 +193,7 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
     const move = ({ clientX: x, clientY: y }: PointerEvent<HTMLButtonElement>) => {
         updateDrop(x, y);
         cancelAnimationFrame(scroll.current);
-        const viewport = [list.current?.closest('aside'), list.current?.closest('.studio')].find(element =>
+        const viewport = [list.current, list.current?.closest('aside'), list.current?.closest('.workspace')].find(element =>
             element && element.scrollHeight > element.clientHeight && getComputedStyle(element).overflowY === 'auto');
         if (!drag.current || !viewport) return;
         const box = viewport.getBoundingClientRect();
@@ -231,8 +232,17 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
         onPointerCancel={() => end(false)} onLostPointerCapture={() => end(false)}>⠿</button>;
     const dropMark = (match: boolean) => match && drop ? drop.after ? ' drop-after' : ' drop-before' : '';
     return <section className="layer-panel">
-        <div className="panel-heading"><h2>{t("Layers")}</h2><AddMaterialButton onClick={onAddWood} disabled={woods.length >= WOOD_LIMIT}/></div>
-        <ul className="layers wood-stack" ref={list} aria-label={t("Material layers")}>
+        <div className="panel-heading">
+            <h2><button className="panel-toggle" type="button" aria-expanded={expanded} aria-controls="cutcharm-layers"
+                onClick={() => setExpanded(!expanded)}><span aria-hidden="true">›</span>{t("Layers")}</button></h2>
+            <div className="layer-panel-actions">
+                <button type="button" className="primary add-shape" aria-haspopup="dialog" onClick={() => onAddShape(activeWood.id)}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{t("Add shape")}
+                </button>
+                <AddMaterialButton onClick={onAddWood} disabled={woods.length >= WOOD_LIMIT}/>
+            </div>
+        </div>
+        <ul className="layers wood-stack" id="cutcharm-layers" ref={list} hidden={!expanded} aria-label={t("Material layers")}>
             {[...woods].reverse().map(wood => <li key={wood.id} data-wood-id={wood.id}>
                 <div data-wood-row="" onContextMenu={event => openContext(event, wood.id)} className={`layer wood-row${activeWood.id === wood.id ? ' current-wood' : ''}${!selected && activeWood.id === wood.id ? ' selected' : ''}${drop?.woodId === wood.id && !drop.layerId ? drop.wood ? dropMark(true) : ' drop-inside' : ''}`}>
                     {grip(wood.id, wood.name)}
@@ -406,7 +416,6 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
     if (!layer) return <section><h2>{t("Properties")}</h2><p className="hint">{t("Select a shape on the canvas or in the list.")}</p></section>;
     const pattern = layer.type === 'shape' ? layerFillPattern(layer) : undefined;
     return <section className="properties">
-        <h2>{t("Properties")}</h2>
         <label className="field"><span>{t("Name")}</span><input value={layer.name} maxLength={80} onChange={e => onChange({ ...layer, name: e.currentTarget.value })}/></label>
         {woods.length > 1 && <label className="field"><span>{t("Material layer")}</span><select value={woodId} onChange={e => onMove(e.currentTarget.value)}>
             {[...woods].reverse().map(wood => <option key={wood.id} value={wood.id}>{wood.name}</option>)}

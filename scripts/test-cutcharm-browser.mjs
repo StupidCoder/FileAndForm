@@ -119,6 +119,8 @@ try {
     if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
   });
   const button = name => page.getByRole('button', { name, exact: true });
+  const workflow = page.getByRole('tablist', { name: 'CutCharm workflow' });
+  const tab = name => workflow.getByRole('tab', { name, exact: true });
   const field = name => page.getByLabel(name, { exact: true });
   const select = name => page.getByRole('combobox', { name, exact: true });
   const notice = page.locator('.notice');
@@ -128,11 +130,31 @@ try {
   const scoreFill = preview.locator('.score-fill');
   const canvas = page.locator('.three-preview canvas');
   const stack = page.locator('.layer-name strong');
-  const editModel = page.getByRole('complementary', { name: 'Properties', exact: true })
+  const editModel = page.getByRole('region', { name: 'Properties', exact: true })
     .getByRole('button', { name: 'Edit 3D Model', exact: true });
   const exportSvg = button('Export SVG');
   const woodAt = (x, y) => material.evaluate((path, [x, y]) => path.isPointInFill(new DOMPoint(x, y)), [x, y]);
   const ready = () => expect(notice).not.toHaveText('Updating geometry…');
+  const expectConnected = async () => {
+    await ready();
+    if (await exportSvg.isVisible()) await expect(exportSvg).toBeEnabled();
+    else {
+      await expect(material.first()).toHaveAttribute('d', /^M/);
+      await expect(preview.locator('.review-issue-path')).toHaveCount(0);
+    }
+  };
+  const expectDisconnected = async () => {
+    await ready();
+    await expect(preview.locator('.review-issue-path').first()).toBeVisible();
+  };
+  const downloadSvg = async () => {
+    const previous = workflow.getByRole('tab', { selected: true });
+    const name = await previous.textContent();
+    await tab('Cut layout').click();
+    const data = await downloadText(page, exportSvg, 'ornament.svg');
+    if (name !== 'Cut layout') await tab(name).click();
+    return data;
+  };
   const add = async (shape, name, size) => {
     await pickShape(page, shape);
     if (name) await field('Name').fill(name);
@@ -179,11 +201,13 @@ try {
   await card.click({ position: { x: 24, y: 24 } });
   await expect(page).toHaveURL(new URL(route, origin).href);
   await expect(page.getByRole('heading', { name: 'File & Form - CutCharm', exact: true })).toBeVisible();
+  await expect(workflow.getByRole('tab')).toHaveText(['Design', 'Review', 'Cut layout']);
+  await expect(page.getByRole('tabpanel', { name: 'Design' }).getByRole('complementary')).toHaveCount(1);
   await checkProjectLinks();
   const mark = page.locator('.brand-mark');
   await expect(mark).toBeVisible();
   await expect.poll(() => mark.evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
 
   await expect(button('Add material')).toHaveAttribute('title', 'Add material');
   await expect(button('Add material').locator('svg')).toHaveCount(1);
@@ -213,7 +237,7 @@ try {
   await expect(stack).toHaveText(['Circle']);
 
   for (const view of ['Design', 'Cut layout']) {
-    await button(view).click();
+    await tab(view).click();
     await expect(preview.locator('#grid path')).toHaveAttribute('vector-effect', 'non-scaling-stroke');
     await expect(preview.locator('#grid circle')).toHaveCount(0);
     await expect.poll(() => preview.locator('.canvas-grid').evaluate(grid => {
@@ -222,7 +246,7 @@ try {
       return Math.abs(area.width - svgBounds.width) < 1 && Math.abs(area.height - svgBounds.height) < 1;
     })).toBe(true);
   }
-  await button('Design').click();
+  await tab('Design').click();
 
   console.log('Checking Snowflake, Crescent moon, Bell, and Scalloped medallion');
   for (const [shape, setting, value] of [
@@ -233,11 +257,11 @@ try {
   ]) {
     await button('New').click();
     await add(shape, shape, 100);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     const silhouette = await material.getAttribute('d');
     await field(setting).fill(value);
     await expect(material).not.toHaveAttribute('d', silhouette);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     if (shape === 'Snowflake') {
       await select('Tip shape').selectOption('forked');
       await button('Randomize snowflake seed').click();
@@ -247,7 +271,7 @@ try {
     } else if (shape === 'Bell') {
       await field('Add clapper').uncheck();
     }
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
   }
 
   console.log('Checking the five-point star default and seeded Ghost, Flower, Butterfly, Cloud, and Tree shapes');
@@ -260,14 +284,14 @@ try {
   ]) {
     await button('New').click();
     await add(shape, shape, 100);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     const key = shape.toLowerCase();
     const original = await material.getAttribute('d');
     await page.screenshot({ path: `test-results/ornament-shape-${key}.png` });
     await button(`Randomize ${key} seed`).click();
     await expect(field(`${shape} seed`)).not.toHaveValue('0');
     await expect(material).not.toHaveAttribute('d', original);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     await field(`${shape} seed`).fill('0');
     await field(`${shape} seed`).press('Enter');
     await expect(material).toHaveAttribute('d', original);
@@ -280,7 +304,7 @@ try {
       await expect(branches).toBeChecked();
       await branches.uncheck();
       await expect(material).not.toHaveAttribute('d', withBranches);
-      await expect(exportSvg).toBeEnabled();
+      await expectConnected();
       await branches.check();
       await expect(material).toHaveAttribute('d', withBranches);
     } else if (shape === 'Cloud') {
@@ -291,7 +315,7 @@ try {
       await expect(material).not.toHaveAttribute('d', flat);
     } else await field(control).uncheck();
     await expect(material).not.toHaveAttribute('d', original);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
   }
 
   console.log('Checking Tree crowns and leafless branches');
@@ -302,7 +326,7 @@ try {
     const previous = await material.getAttribute('d');
     await treeCrown.selectOption(crown);
     await expect(material).not.toHaveAttribute('d', previous);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
   }
   await expect(material).toHaveAttribute('d', leafyTree);
   await select('Tree style').selectOption('leafless');
@@ -315,7 +339,7 @@ try {
   const denserTree = await material.getAttribute('d');
   await field('Trunk length (%)').fill('128');
   await expect(material).not.toHaveAttribute('d', denserTree);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await select('Tree style').selectOption('leafy');
   await expect(field('Side branches')).toBeChecked();
   await expect(field('Branch pairs')).toHaveCount(0);
@@ -326,31 +350,31 @@ try {
   console.log('Checking Gingerbread Man and Easter Egg');
   await button('New').click();
   await add('Gingerbread Man', undefined, 100);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const decorated = await material.getAttribute('d');
   await page.screenshot({ path: 'test-results/cutcharm-gingerbread-man.png' });
   await field('Icing cutouts').uncheck();
   await expect(material).not.toHaveAttribute('d', decorated);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
 
   await button('New').click();
   await add('Egg', undefined, 110);
   await select('Mode').selectOption('outlined');
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const eggRim = await material.getAttribute('d');
   await select('Fill pattern').selectOption('easter-egg');
   await expect(material).not.toHaveAttribute('d', eggRim);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await page.screenshot({ path: 'test-results/cutcharm-easter-egg.png' });
   const bandedEgg = await material.getAttribute('d');
   await field('Zigzags').fill('5');
   await expect(material).not.toHaveAttribute('d', bandedEgg);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await add('Egg', undefined, 110);
   await select('Mode').selectOption('scoring');
   await select('Score pattern').selectOption('easter-egg');
   await expect(scoreFill).toHaveAttribute('d', /^M/);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
 
   console.log('Checking Clover leaflets and reproducible seeds');
   await button('New').click();
@@ -366,7 +390,7 @@ try {
   await field('Clover seed').fill('0');
   await field('Clover seed').press('Enter');
   await expect(clover).toHaveAttribute('d', fourLeaf);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
 
   console.log('Checking Star-and-cross lattice, Leaf veins, Truchet curves, and Guilloché');
   for (const [shape, pattern, setting, value] of [
@@ -378,19 +402,19 @@ try {
     await button('New').click();
     await add(shape, undefined, 110);
     await select('Mode').selectOption('outlined');
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     const frame = await material.getAttribute('d');
     await select('Fill pattern').selectOption(pattern);
     await expect(material).not.toHaveAttribute('d', frame);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     const fill = await material.getAttribute('d');
     await field(setting).fill(value);
     await expect(material).not.toHaveAttribute('d', fill);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     if (pattern === 'truchet') {
       await button('Randomize seed').click();
       await expect(field('Random seed')).not.toHaveValue('0');
-      await expect(exportSvg).toBeEnabled();
+      await expectConnected();
     }
   }
 
@@ -400,7 +424,7 @@ try {
     await openControls('Hanging loop');
     await field('Add hanging loop').uncheck();
     await add(shape, shape, 120);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     const key = shape.toLowerCase().replaceAll(' ', '-');
     await page.screenshot({ path: `test-results/ornament-shape-${key}.png` });
   }
@@ -408,12 +432,12 @@ try {
   await select('Fill pattern').selectOption('voronoi');
   await expect(field('Cell density')).toHaveValue('24');
   await expect(field('Random seed')).toHaveValue('0');
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const voronoi = await material.getAttribute('d');
   await button('Randomize seed').click();
   await expect(field('Random seed')).not.toHaveValue('0');
   await expect(material).not.toHaveAttribute('d', voronoi);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await field('Random seed').fill('0');
   await field('Random seed').press('Enter');
   await expect(material).toHaveAttribute('d', voronoi);
@@ -426,26 +450,26 @@ try {
   await expect(field('Loop wall (mm)')).toHaveValue('2');
   await add('Star', 'Scrollwork star', 120);
   await select('Mode').selectOption('outlined');
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const bareRim = await material.getAttribute('d');
   await select('Fill pattern').selectOption('branching-scrollwork');
   await expect(select('Fill pattern').locator('option:checked')).toHaveText('Bamboo spirals');
   await expect(field('Minimum feature (mm)')).toHaveValue('0.5');
   await expect(field('Maximum curls')).toHaveValue('24');
   await expect(material).not.toHaveAttribute('d', bareRim);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const scrollwork = await material.getAttribute('d');
   await button('Fit').click();
   await page.screenshot({ path: 'test-results/ornament-scrollwork.png' });
   await field('Minimum feature (mm)').fill('2');
   await expect(material).not.toHaveAttribute('d', scrollwork);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const coarse = await material.getAttribute('d');
   await button('Randomize seed').click();
   await expect(material).not.toHaveAttribute('d', coarse);
-  await expect(exportSvg).toBeEnabled();
-  await button('Cut layout').click();
-  const scrollSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  await expectConnected();
+  await tab('Cut layout').click();
+  const scrollSvg = await downloadSvg();
   assert(scrollSvg.includes(`d="${await material.getAttribute('d')}"`));
   assert(!scrollSvg.includes('id="waste-relief"'));
 
@@ -453,8 +477,10 @@ try {
   const wasteGrid = field('Add waste grid');
   const wasteCuts = preview.locator('.waste-cuts');
   const contours = await material.getAttribute('d');
-  await button('Design').click();
-  await openControls('Export settings');
+  await tab('Design').click();
+  await expect(wasteGrid).toBeHidden();
+  await expect(wasteCuts).toHaveCount(0);
+  await tab('Cut layout').click();
   await expect(field('Cut color')).toBeVisible();
   await expect(field('Score color')).toBeVisible();
   await expect(wasteGrid).not.toBeChecked();
@@ -463,8 +489,6 @@ try {
   const wasteColor = field('Waste cut color');
   await expect(wasteColor).toHaveValue('#008000');
   await wasteColor.fill('#36654f');
-  await expect(wasteCuts).toHaveCount(0);
-  await button('Cut layout').click();
   await expect(wasteCuts).toHaveAttribute('d', /^M/);
   const defaultGrid = await wasteCuts.getAttribute('d');
   await field('Grid spacing (mm)').fill('10');
@@ -474,47 +498,46 @@ try {
   await expect(wasteCuts).toHaveAttribute('stroke', '#36654f');
   await button('Fit').click();
   await page.screenshot({ path: 'test-results/ornament-waste-relief.png' });
-  const reliefSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  const reliefSvg = await downloadSvg();
   const reliefPath = await wasteCuts.getAttribute('d');
   assert(reliefSvg.includes(`<g id="waste-relief" fill="none" stroke="#36654f" stroke-width="0.01"><path d="${reliefPath}"/>`));
   assert(reliefSvg.indexOf('id="waste-relief"') < reliefSvg.indexOf('id="cut"'));
   await page.reload();
-  await openControls('Export settings');
+  await tab('Cut layout').click();
   await expect(wasteGrid).toBeChecked();
   await expect(field('Grid spacing (mm)')).toHaveValue('10');
   await expect(wasteColor).toHaveValue('#36654f');
-  await button('Cut layout').click();
   await expect(wasteCuts).toHaveAttribute('d', reliefPath);
-  await button('Design').click();
+  await tab('Design').click();
   await expect(wasteCuts).toHaveCount(0);
   await select('Mode').selectOption('solid');
   await add('Circle', 'Scored scrollwork', 72);
   await select('Mode').selectOption('scoring');
   await select('Score pattern').selectOption('branching-scrollwork');
   await expect(scoreFill).toHaveAttribute('d', /^M/);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
 
   console.log('Checking Floral Filigree symmetry, seeded variation, and scoring');
   await button('New').click();
   await add('Circle', undefined, 110);
   await select('Mode').selectOption('outlined');
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const filigreeRim = await material.getAttribute('d');
   await select('Fill pattern').selectOption('floral-filigree');
   await expect(select('Fill pattern').locator('option:checked')).toHaveText('Floral Filigree');
   await expect(field('Symmetry axes')).toHaveValue('6');
   await expect(material).not.toHaveAttribute('d', filigreeRim);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await button('Fit').click();
   await page.screenshot({ path: 'test-results/cutcharm-floral-filigree.png' });
   const sixAxes = await material.getAttribute('d');
   await field('Symmetry axes').fill('8');
   await expect(material).not.toHaveAttribute('d', sixAxes);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const eightAxes = await material.getAttribute('d');
   await button('Randomize seed').click();
   await expect(material).not.toHaveAttribute('d', eightAxes);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const filigreeProject = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
   assert.equal(filigreeProject.woods[0].layers[0].filigreeAxes, 8);
   assert.notEqual(filigreeProject.woods[0].layers[0].patternSeed, 0);
@@ -525,32 +548,32 @@ try {
   await select('Score pattern').selectOption('floral-filigree');
   await expect(field('Symmetry axes')).toHaveValue('6');
   await expect(scoreFill).toHaveAttribute('d', /^M/);
-  assert((await downloadText(page, exportSvg, 'ornament.svg')).includes('id="score-fill"'));
+  assert((await downloadSvg()).includes('id="score-fill"'));
 
   console.log('Checking outline-adaptive Flowering vines');
   await select('Score pattern').selectOption('flowering-vines');
   await expect(field('Flowers (%)')).toHaveValue('30');
   await expect(scoreFill).toHaveAttribute('d', /^M/);
-  assert((await downloadText(page, exportSvg, 'ornament.svg')).includes('id="score-fill"'));
+  assert((await downloadSvg()).includes('id="score-fill"'));
   await button('New').click();
   await add('Star', undefined, 110);
   await select('Mode').selectOption('outlined');
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const foliageRim = await material.getAttribute('d');
   await select('Fill pattern').selectOption('flowering-vines');
   await expect(field('Cell density')).toHaveValue('24');
   await expect(material).not.toHaveAttribute('d', foliageRim);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await button('Fit').click();
   await page.screenshot({ path: 'test-results/cutcharm-flowering-vines.png' });
   const defaultFoliage = await material.getAttribute('d');
   await field('Flowers (%)').fill('65');
   await expect(material).not.toHaveAttribute('d', defaultFoliage);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const moreFlowers = await material.getAttribute('d');
   await button('Randomize seed').click();
   await expect(material).not.toHaveAttribute('d', moreFlowers);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const foliageProject = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
   assert.equal(foliageProject.woods[0].layers[0].foliageFlowers, 65);
 
@@ -565,7 +588,7 @@ try {
   const leafPaths = new Set();
   for (const style of ['smooth', 'heart-shaped', 'ivy', 'maple']) {
     await leafStyle.selectOption(style);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     leafPaths.add(await leafOutline.getAttribute('d'));
   }
   assert.equal(leafPaths.size, 4);
@@ -593,7 +616,7 @@ try {
   await treeStyle.selectOption('detailed');
   const detailedTree = await treeOutline.getAttribute('d');
   assert.notEqual(detailedTree, classicTree);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await expect(treeSeed).toHaveValue('0');
   await button('Fit').click();
   await page.screenshot({ path: 'test-results/ornament-tree-detailed.png' });
@@ -601,7 +624,7 @@ try {
   await trunk.check();
   await expect(treeOutline).not.toHaveAttribute('d', detailedTree);
   const treeWithTrunk = await treeOutline.getAttribute('d');
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await button('Fit').click();
   await page.screenshot({ path: 'test-results/ornament-tree-detailed-with-trunk.png' });
   await trunk.uncheck();
@@ -643,7 +666,7 @@ try {
   await expect(toothWallAngle).toHaveValue('15');
   await expect(gearOutline).not.toHaveAttribute('d', originalGear);
   await ready();
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
 
   console.log('Checking Cut mode and layer priority');
   await button('New').click();
@@ -655,14 +678,17 @@ try {
   await expect.poll(() => woodAt(0, 0)).toBe(false);
   assert(await woodAt(35, 0), 'Cut mode preserves surrounding wood');
   await expect(page.locator('.layer-name').first()).toContainText('Cut');
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await button('Undo').click();
   await expect(select('Mode')).toHaveValue('solid');
   await expect.poll(() => woodAt(0, 0)).toBe(true);
 
   console.log('Checking shape tools, priority, drag-and-drop, snapping, and keyboard movement');
   await button('New').click();
-  await expect(button('Export SVG')).toBeDisabled();
+  await button('Export options').click();
+  await expect(tab('Cut layout')).toHaveAttribute('aria-selected', 'true');
+  await expect(exportSvg).toBeDisabled();
+  await tab('Design').click();
   await openControls('Hanging loop');
   await field('Add hanging loop').uncheck();
   await add('Circle', 'Disk', 110);
@@ -685,7 +711,7 @@ try {
   assert.equal(await woodAt(0, 0), false);
   assert.equal(await woodAt(49, 0), false, 'The larger ring clears both layers beneath it');
   assert.equal(await woodAt(64, 0), true);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await page.screenshot({ path: 'test-results/ornament-editor.png' });
 
   const grip = await button('Reorder Outer ring').boundingBox();
@@ -727,13 +753,13 @@ try {
   await expect(field('Maze density')).toHaveValue('5');
   await ready();
   await expect(select('Maze style')).toHaveValue('circular');
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const circular = await material.getAttribute('d');
   await select('Maze style').selectOption('rectangular');
   await ready();
   const rectangular = await material.getAttribute('d');
   assert.notEqual(circular, rectangular);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await page.screenshot({ path: 'test-results/ornament-heart-maze-right-angle.png' });
   await field('Maze density').fill('7');
   await field('Maze density').press('Enter');
@@ -759,12 +785,12 @@ try {
   await expect(material).not.toHaveAttribute('d', beforeRotation);
   await expect(field('Rotation (°)')).toHaveValue('0');
   await expect(preview.locator('[data-canvas-layer]')).toHaveAttribute('d', unchangedOutline);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await page.screenshot({ path: 'test-results/ornament-heart-maze-circular.png' });
-  await button('Cut layout').click();
-  const mazeSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  await tab('Cut layout').click();
+  const mazeSvg = await downloadSvg();
   assert(mazeSvg.includes(`d="${await material.getAttribute('d')}"`));
-  await button('Design').click();
+  await tab('Design').click();
 
   console.log('Checking twisted squares, twisted stars, and packed stars');
   await button('New').click();
@@ -777,19 +803,19 @@ try {
   await expect(select('Base shape')).toHaveValue('square');
   await expect(field('Copies')).toHaveValue('13');
   await expect(field('Twist per copy (°)')).toHaveValue('14');
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await page.screenshot({ path: 'test-results/ornament-twisted-squares.png' });
   const twistedSquares = await material.getAttribute('d');
   await field('Twist per copy (°)').fill('22');
   await expect(material).not.toHaveAttribute('d', twistedSquares);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await select('Base shape').selectOption('star');
   await field('Points').fill('12');
   await field('Inner radius ratio').fill('0.72');
   await expect(field('Star points')).toHaveValue('12');
   await expect(field('Star inner radius ratio')).toHaveValue('0.72');
   await ready();
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await page.screenshot({ path: 'test-results/ornament-twisted-stars.png' });
   await field('Points').fill('6');
   await field('Inner radius ratio').fill('0.45');
@@ -798,14 +824,14 @@ try {
   await expect(field('Minimum size (mm)')).toHaveValue('3');
   await expect(field('Maximum size (mm)')).toHaveValue('32');
   await ready();
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await page.screenshot({ path: 'test-results/ornament-packed-stars.png' });
   const packed = await material.getAttribute('d');
   await expect(field('Random seed')).toHaveValue('0');
   await button('Randomize seed').click();
   await expect(field('Random seed')).not.toHaveValue('0');
   await expect(material).not.toHaveAttribute('d', packed);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await field('Random seed').fill('0');
   await field('Random seed').press('Enter');
   await expect(material).toHaveAttribute('d', packed);
@@ -817,7 +843,7 @@ try {
   for (const shape of ['circle', 'square', 'heart']) {
     await select('Base shape').selectOption(shape);
     await expect(material).not.toHaveAttribute('d', previousMotifs);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     previousMotifs = await material.getAttribute('d');
   }
   await page.screenshot({ path: 'test-results/ornament-packed-hearts.png' });
@@ -826,7 +852,7 @@ try {
   await button('New').click();
   await field('Add hanging loop').uncheck();
   await add('Rectangle', 'Stock', 120);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const unscored = await material.getAttribute('d');
   await add('Circle', 'Mark', 50);
   await select('Mode').selectOption('scoring');
@@ -839,18 +865,21 @@ try {
   await expect(score).toHaveAttribute('d', '');
   await expect(scoreFill).toHaveAttribute('d', /^M.*Z$/);
   await expect(material).toHaveAttribute('d', unscored);
-  await button('Cut layout').click();
+  await tab('Cut layout').click();
   await expect(scoreFill).toHaveAttribute('fill', '#0000ff');
-  const solidSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  const solidSvg = await downloadSvg();
   assert(solidSvg.includes(`<g id="score-fill"><path d="${await scoreFill.getAttribute('d')}" fill="#0000ff" fill-rule="evenodd" stroke="none"/>`));
+  await tab('Review').click();
   await button('3D preview').click();
   const filledPixels = await canvas.screenshot();
+  await tab('Design').click();
   await field('Show Mark').uncheck();
   await ready();
+  await tab('Review').click();
   assert(!filledPixels.equals(await canvas.screenshot()), 'The filled score must appear on the 3D surface');
+  await tab('Design').click();
   await field('Show Mark').check();
   await ready();
-  await button('Design').click();
   await page.screenshot({ path: 'test-results/ornament-solid-scoring.png' });
   await select('Score pattern').selectOption('crosshatch');
   await expect(field('Line spacing (mm)')).toHaveValue('2');
@@ -892,10 +921,10 @@ try {
   await ready();
   await expect(material).toHaveAttribute('d', unscored);
   await page.screenshot({ path: 'test-results/ornament-scoring-maze.png' });
-  await button('Cut layout').click();
-  const mazeScoreSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  await tab('Cut layout').click();
+  const mazeScoreSvg = await downloadSvg();
   assert(mazeScoreSvg.includes(`<g id="score-fill"><path d="${await scoreFill.getAttribute('d')}"`));
-  await button('Design').click();
+  await tab('Design').click();
   const mazeScore = await scoreFill.getAttribute('d');
   await select('Score pattern').selectOption({ label: 'Twisted shapes' });
   await expect(field('Twist per copy (°)')).toBeVisible();
@@ -922,8 +951,8 @@ try {
   await field('Size (mm)').fill('60');
   await ready();
   assert.equal(await woodAt(0, 0), false, 'An imported hole clears lower material');
-  await button('Cut layout').click();
-  const svgText = await downloadText(page, exportSvg, 'ornament.svg');
+  await tab('Cut layout').click();
+  const svgText = await downloadSvg();
   assert.match(svgText, /width="120mm"/);
   assert.match(svgText, /<g id="cut"[^>]+stroke="#ff0000"/);
   assert.match(svgText, /<g id="score"[^>]+stroke="#0000ff"/);
@@ -935,7 +964,7 @@ try {
   await expect.poll(() => page.evaluate(key => localStorage.getItem(key), recoveryKey)).toBe(JSON.stringify(save));
   await page.reload();
   await expect(stack).toHaveText(['ring', 'line', 'Mark', 'Stock']);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await fileAction(page, button('Open'), 'saved.ornament.json', projectText, 'application/json');
   await expect(notice).toHaveText('Project opened.');
   assert.deepEqual(JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json')), save);
@@ -950,7 +979,21 @@ try {
   await expect(connections.locator('.connection-status')).toHaveText('2 pieces');
   await expect(connections.getByRole('button')).toHaveText(['Suggest bridges', 'Draw bridge']);
   await expect(connections.locator('.field, .hint')).toHaveCount(0);
+  await expectDisconnected();
+  await button('Export options').click();
   await expect(exportSvg).toBeDisabled();
+  await button('Review connections').click();
+  await expect(tab('Review')).toHaveAttribute('aria-selected', 'true');
+  await expect(canvas).toBeVisible();
+  await page.getByRole('button', { name: /^Disconnected piece 1/ }).click();
+  await expect(button('2D preview')).toHaveAttribute('aria-pressed', 'true');
+  await expect(preview.locator('.review-issue-path.selected')).toBeVisible();
+  await expect(preview.locator('.scale-handle')).toHaveCount(0);
+  await page.screenshot({ path: 'test-results/cutcharm-review-issue.png' });
+  await button('Draw bridge').click();
+  await expect(tab('Design')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.stage-footer')).toContainText('Choose the first bridge endpoint');
+  await button('Cancel bridge').click();
   await button('Suggest bridges').click();
   const accept = page.getByRole('button', { name: /^Accept \d+$/ });
   await expect(accept).toBeVisible();
@@ -958,7 +1001,7 @@ try {
   await expect(accept).toHaveCount(0);
   await button('Suggest bridges').click();
   await accept.click();
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await expect(connections.locator('.connection-status')).toHaveText('Connected');
   await expect(connections.getByRole('button')).toHaveText(['Suggest bridges', 'Draw bridge']);
 
@@ -975,17 +1018,17 @@ try {
   await expect(preview.locator('.bridge-line.selected')).toHaveCount(1);
   await page.keyboard.press('Delete');
   await expect(bridgeHits).toHaveCount(0);
-  await expect(exportSvg).toBeDisabled();
+  await expectDisconnected();
   await button('Undo').click();
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await page.locator('.layer-name').filter({ hasText: 'Island' }).click();
   await field('X (mm)').fill('35');
   await expect(notice).toHaveText('Removed a detached bridge.');
   await expect(bridgeHits).toHaveCount(0);
-  await expect(exportSvg).toBeDisabled();
+  await expectDisconnected();
   await button('Undo').click();
   await expect(bridgeHits).toHaveCount(1);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await clickBridge();
   await button('Delete bridge').click();
   await expect(bridgeHits).toHaveCount(0);
@@ -995,7 +1038,7 @@ try {
   const end = await screenPoint(preview, 58, 0);
   await page.mouse.click(start.x, start.y);
   await page.mouse.click(end.x, end.y);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await clickBridge();
   const bridgeWidth = field('Width (mm)');
   await expect(bridgeWidth).toHaveValue('2');
@@ -1003,7 +1046,7 @@ try {
   await bridgeWidth.fill('3');
   await bridgeWidth.press('Tab');
   await expect(material).not.toHaveAttribute('d', withDefaultBridge);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   const bridgeEnds = preview.locator('.bridge-endpoint-handle');
   await expect(bridgeEnds).toHaveCount(2);
   const bridgeEnd = endpoint => preview.locator(`.bridge-endpoint-handle[data-endpoint="${endpoint}"]`);
@@ -1021,25 +1064,25 @@ try {
   const movedStartX = await field('Start X').inputValue();
   await dragTo(await endpointPosition('b'), await screenPoint(preview, 58, 7));
   await expect.poll(async () => Math.abs(Number(await field('End Y').inputValue()) - 7)).toBeLessThan(.4);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await button('Undo').click();
   await expect(field('End Y')).toHaveValue(originalEndY);
   await expect(field('Start X')).toHaveValue(movedStartX);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
 
   const heldStart = await endpointPosition('a');
   const loose = await screenPoint(preview, 30, -12);
   await page.mouse.move(heldStart.x, heldStart.y);
   await page.mouse.down();
   await page.mouse.move(loose.x, loose.y, { steps: 6 });
-  await expect(exportSvg).toBeDisabled();
+  await expectDisconnected();
   await ready();
   await expect(bridgeEnds).toHaveCount(2);
   await page.mouse.up();
   await expect(notice).toHaveText('Removed a detached bridge.');
   await expect(bridgeHits).toHaveCount(0);
   await button('Undo').click();
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await expect(notice).toBeHidden();
   await clickBridge();
   await expect(field('Start X')).toHaveValue(movedStartX);
@@ -1079,7 +1122,8 @@ try {
   assert(blank, 'Expected empty canvas space outside the shapes');
   await dragTo(blank, { x: blank.x + 27, y: blank.y + 16 });
   assert((await viewBox())[0] < beforeBlankPan[0] && (await viewBox())[1] < beforeBlankPan[1]);
-  await button('Cut layout').click();
+  const designCamera = await viewBox();
+  await tab('Cut layout').click();
   const cutStart = await viewBox();
   const unchangedCut = await material.getAttribute('d');
   await page.mouse.move(anchor.x, anchor.y);
@@ -1091,7 +1135,9 @@ try {
   await expect(material).toHaveAttribute('d', unchangedCut);
   await expect(bridgeHits).toHaveCount(0);
   await button('Fit').click();
-  assert.deepEqual(await viewBox(), initialView);
+  assert.deepEqual(await viewBox(), cutStart);
+  await tab('Design').click();
+  assert.deepEqual(await viewBox(), designCamera);
 
   await button('New').click();
   const circlePicker = await openShapePicker(page);
@@ -1145,6 +1191,7 @@ try {
   await openControls('Hanging loop');
   await expect(select('Loop placement')).toHaveValue('auto');
   await button('Fit').click();
+  await tab('Review').click();
   await button('3D preview').click();
   const front = await canvas.screenshot();
   const upright = await checkWoodPixels(page, front);
@@ -1157,7 +1204,9 @@ try {
   await canvas.hover();
   await page.mouse.wheel(0, -120);
   assert(!orbit.equals(await canvas.screenshot()), 'Scrolling must zoom the model');
-  await button('Design').click();
+  await button('Adjust loop').click();
+  await expect(tab('Design')).toHaveAttribute('aria-selected', 'true');
+  await expect(select('Loop placement')).toBeVisible();
   await select('Loop placement').selectOption('manual');
   await ready();
   await expect(page.getByRole('slider', { name: 'Position around outline' })).toHaveCount(0);
@@ -1167,6 +1216,7 @@ try {
   assert(Math.abs(Number(await marker.getAttribute('cx')) - 71) < .1);
   assert(Math.abs(Number(await marker.getAttribute('cy'))) < .1);
   await page.screenshot({ path: 'test-results/ornament-loop-placement.png' });
+  await tab('Review').click();
   await button('3D preview').click();
   const tilt = await checkWoodPixels(page, await canvas.screenshot());
   assert(tilt.height > tilt.width * 1.5, 'A side-mounted ellipse must hang vertically');
@@ -1180,10 +1230,10 @@ try {
     };
   });
   await noWebGL.goto(new URL(route, origin).href);
-  await expect(noWebGL.getByRole('button', { name: 'Export SVG' })).toBeEnabled();
-  await noWebGL.getByRole('button', { name: '3D preview' }).click();
-  await expect(noWebGL.getByText('3D needs WebGL. You can continue editing in Design.')).toBeVisible();
-  await expect(noWebGL.getByRole('button', { name: 'Design', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await noWebGL.getByRole('tab', { name: 'Review', exact: true }).click();
+  await expect(noWebGL.getByText('3D preview needs WebGL.')).toBeVisible();
+  await expect(noWebGL.getByRole('button', { name: '2D preview', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await noWebGL.getByRole('tab', { name: 'Design', exact: true }).click();
   const modelFixture = animatedGLB();
   await importAsset(noWebGL, 'Vector from 3D model', 'fixture.glb', modelFixture, 'model/gltf-binary');
   await expect(noWebGL.getByRole('dialog', { name: 'Select 3D model' }).getByRole('status')).toHaveText('Model import needs WebGL. You can still import a bitmap.');
@@ -1222,12 +1272,12 @@ try {
   await bitmap.getByRole('button', { name: 'Add 3 layers' }).click();
   await expect(bitmap).toHaveCount(0);
   await expect(stack).toHaveText(['checker tone 2', 'checker tone 1', 'checker silhouette']);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await expect(scoreFill).toHaveAttribute('d', /^M/);
   await page.locator('.layer-name').filter({ hasText: 'checker tone 2' }).click();
   await expect(select('Mode')).toHaveValue('scoring');
   await expect(select('Score pattern')).toHaveValue('solid');
-  const bitmapSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  const bitmapSvg = await downloadSvg();
   assert(bitmapSvg.includes('height="96mm"') && bitmapSvg.includes('id="score-fill"'));
   const bitmapProject = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
   assert(bitmapProject.woods[0].layers.every(layer => layer.svgViewBox?.h === 72));
@@ -1357,8 +1407,8 @@ try {
   await expect(addModel).toBeEnabled();
   await addModel.click();
   await expect(stack).toHaveText(['fixture tone 1', 'fixture silhouette']);
-  await expect(exportSvg).toBeEnabled();
-  const modelSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  await expectConnected();
+  const modelSvg = await downloadSvg();
   assert(modelSvg.includes('id="cut"') && modelSvg.includes('id="score-fill"'));
   await stack.filter({ hasText: 'fixture tone 1' }).click();
   await editModel.click();
@@ -1432,7 +1482,7 @@ try {
     await expect(modelPath).not.toHaveAttribute('d', before);
     await addSilhouette.click();
     await expect(stack).toHaveText([fileName.split('.')[0] + ' silhouette']);
-    await expect(exportSvg).toBeEnabled();
+    await expectConnected();
     await button('Undo').click();
     await expect(stack).toHaveCount(0);
   }
@@ -1508,7 +1558,7 @@ try {
   assert(textured.equals(await modelCanvas.screenshot()), 'Batch and incremental import must render the same materials');
   await addModel.click();
   await expect(stack).toHaveText(['textured tone 1', 'textured silhouette']);
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   assert.equal(externalTextureRequests, 0, 'Texture references must resolve through selected local files');
   await page.unroute('https://textures.invalid/**');
 
@@ -1535,7 +1585,7 @@ try {
   await expect(page.getByRole('list', { name: 'Shapes in Walnut' })).toContainText('Front star');
   await expect(page.getByRole('list', { name: 'Shapes in Maple' })).toHaveText(/Backing disc/);
   await expect(material.last()).toHaveAttribute('fill', '#7d4931');
-  await expect(exportSvg).toBeEnabled();
+  await expectConnected();
   await page.screenshot({ path: 'test-results/ornament-woods-design.png' });
 
   const walnutGrip = await gripFor('Walnut');
@@ -1555,17 +1605,21 @@ try {
   await expect(woodNames).toHaveText(['Walnut', 'Maple']);
   await ready();
 
+  await tab('Review').click();
   await button('3D preview').click();
   const stacked = await canvas.screenshot();
   await checkWoodPixels(page, stacked);
   await page.screenshot({ path: 'test-results/ornament-woods-3d.png' });
+  await tab('Design').click();
   await field('Show Walnut').uncheck();
   await ready();
+  await tab('Review').click();
   assert(!stacked.equals(await canvas.screenshot()), 'The front wood must render as a separate slab');
+  await tab('Design').click();
   await field('Show Walnut').check();
   await ready();
 
-  await button('Cut layout').click();
+  await tab('Cut layout').click();
   await expect(material).toHaveCount(2);
   await expect(preview.locator('.cut-layout-label title')).toHaveText(['Maple', 'Walnut']);
   const boxes = await material.evaluateAll(paths => paths.map(path => {
@@ -1574,16 +1628,15 @@ try {
   }));
   assert(Math.abs(boxes[1].x - (boxes[0].x + boxes[0].width) - 10) < .01);
   assert(Math.abs(boxes[1].y - boxes[0].y) < .01);
-  const stackSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  const stackSvg = await downloadSvg();
   assert.match(stackSvg, /id="material-1-maple"[^>]+inkscape:label="Maple"/);
   assert.match(stackSvg, /id="material-2-walnut"[^>]+inkscape:label="Walnut"/);
   for (const path of await material.evaluateAll(nodes => nodes.map(node => node.getAttribute('d')))) {
     assert(stackSvg.includes(`d="${path}"`), 'Export must match the cut preview path coordinates');
   }
   assert(!stackSvg.includes('id="layout-guides"'));
-  await openControls('Export settings');
   await field('Include layout guides in SVG').check();
-  const annotatedSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  const annotatedSvg = await downloadSvg();
   assert(annotatedSvg.includes('id="layout-guides"'));
   const separator = await preview.locator('.cut-layout-divider').getAttribute('d');
   assert(annotatedSvg.includes(`d="${separator}"`));
@@ -1611,17 +1664,19 @@ try {
   await page.reload();
   await openControls('Hanging loop');
   await expect(loopMaterial.locator('option:checked')).toHaveText('Middle');
+  await tab('Review').click();
   await button('3D preview').click();
   await expect(canvas).toBeVisible();
 
-  await button('Cut layout').click();
+  await tab('Cut layout').click();
   await expect(preview.locator('.cut-layout-label title')).toHaveText(['Back', 'Middle', 'Front']);
-  const middleSvg = await downloadText(page, exportSvg, 'ornament.svg');
+  const middleSvg = await downloadSvg();
   for (const [index, layer, expectedHeight] of [[0, 'back', 70], [1, 'middle', 106], [2, 'front', 85]]) {
     const height = await material.nth(index).evaluate(path => path.getBBox().height);
     assert(Math.abs(height - expectedHeight) < .01, `Unexpected outline height for ${layer}: ${height} mm`);
     assert(middleSvg.includes(`id="material-${index + 1}-${layer}-cut"`));
   }
+  await tab('Design').click();
   await field('Show Middle').uncheck();
   await expect(page.getByText('The selected layer needs visible material for the loop.')).toBeVisible();
   await field('Show Middle').check();
@@ -1692,14 +1747,25 @@ try {
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'en-US' });
   await mobile.goto(new URL(route, origin).href);
   await expect(mobile.getByRole('heading', { name: 'File & Form - CutCharm', exact: true })).toBeVisible();
+  const mobileTab = name => mobile.getByRole('tab', { name, exact: true });
+  await mobileTab('Cut layout').tap();
   await expect(mobile.getByRole('button', { name: 'Export SVG' })).toBeEnabled();
+  await mobileTab('Design').tap();
   await mobile.screenshot({ path: 'test-results/ornament-mobile.png' });
   for (const width of [320, 390, 768, 820]) {
     await mobile.setViewportSize({ width, height: 844 });
-    assert(await mobile.locator('.studio, .workspace, .viewbar, .view-tools').evaluateAll(elements =>
+    assert(await mobile.locator('.studio, .workspace, .viewbar, .panel-heading').evaluateAll(elements =>
       elements.every(element => element.scrollWidth <= element.clientWidth)), `Controls must fit at ${width}px`);
   }
   await mobile.setViewportSize({ width: 390, height: 844 });
+  const layersToggle = mobile.getByRole('button', { name: 'Layers', exact: true });
+  const propertiesToggle = mobile.locator('.design-properties > summary');
+  await layersToggle.tap();
+  await expect(mobile.getByRole('list', { name: 'Material layers' })).toBeHidden();
+  await propertiesToggle.tap();
+  await expect(mobile.getByRole('region', { name: 'Properties' })).toBeHidden();
+  await propertiesToggle.tap();
+  await layersToggle.tap();
   await mobile.getByRole('button', { name: 'Actions for Circle', exact: true }).tap();
   const mobileMenu = mobile.getByRole('menu', { name: 'Actions for Circle', exact: true });
   const menuBounds = await mobileMenu.boundingBox();
@@ -1764,8 +1830,8 @@ try {
   await mobile.screenshot({ path: 'test-results/ornament-glb-mobile.png' });
   await mobileGLB.getByRole('button', { name: 'Cancel' }).tap();
   await mobile.getByRole('button', { name: 'Add material' }).tap();
-  await mobile.getByRole('button', { name: 'Cut layout' }).tap();
-  await expect(mobile.getByRole('button', { name: 'Cut layout' })).toHaveAttribute('aria-pressed', 'true');
+  await mobileTab('Cut layout').tap();
+  await expect(mobileTab('Cut layout')).toHaveAttribute('aria-selected', 'true');
   await expect(mobile.getByRole('combobox', { name: 'Cut material' })).toHaveCount(0);
   assert(await mobile.locator('.viewbar').evaluate(element => element.scrollWidth <= element.clientWidth));
   await mobile.getByRole('button', { name: 'Exit CutCharm' }).tap();
@@ -1790,10 +1856,12 @@ try {
   await mobile.getByRole('link', { name: 'CutCharm', exact: true }).tap();
   await expect(mobile.locator('html')).toHaveAttribute('lang', 'de');
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(mobile.getByRole('button', { name: 'SVG exportieren' })).toBeVisible();
+  await expect(mobile.getByRole('button', { name: 'Exportoptionen' })).toBeVisible();
   await expect(projectLinks.getByRole('link', { name: 'Problem auf GitHub melden' })).toBeInViewport();
   await expect(mobile.getByRole('button', { name: 'Material hinzufügen' })).toBeVisible();
-  await expect(mobile.locator('.project-controls > summary', { hasText: 'Exporteinstellungen' })).toBeVisible();
+  await mobileTab('Schnittansicht').tap();
+  await expect(mobile.getByRole('heading', { name: 'Exporteinstellungen' })).toBeVisible();
+  await mobileTab('Entwurf').tap();
   await mobile.getByRole('button', { name: 'CutCharm verlassen' }).tap();
   const germanExit = mobile.getByRole('dialog', { name: 'CutCharm verlassen?' });
   await expect(germanExit).toBeVisible();
@@ -1810,7 +1878,8 @@ try {
   await mobile.locator('.layer.selected[data-layer-id] .layer-menu-trigger').tap();
   await expect(mobile.getByRole('menu').getByRole('menuitem')).toHaveText(['Form duplizieren', 'Form löschen']);
   await mobile.keyboard.press('Escape');
-  await mobile.getByRole('button', { name: '3D-Vorschau' }).tap();
+  await mobileTab('Prüfen').tap();
+  await expect(mobile.getByRole('button', { name: '3D-Vorschau' })).toHaveAttribute('aria-pressed', 'true');
   await expect(mobile.locator('.three-preview canvas')).toBeVisible();
   await expect(mobile.locator('.three-preview')).toHaveCSS('background-color', 'rgb(25, 45, 37)');
   await mobile.screenshot({ path: 'test-results/cutcharm-dark-mobile-de.png' });
@@ -1821,7 +1890,7 @@ try {
   await mobile.getByRole('checkbox', { name: 'Dunkelmodus' }).uncheck();
   await mobile.getByRole('combobox', { name: 'Sprache' }).selectOption('en');
   await mobile.getByRole('button', { name: 'Close', exact: true }).tap();
-  await expect(mobile.getByRole('button', { name: 'Export SVG' })).toBeVisible();
+  await expect(mobile.getByRole('button', { name: 'Export options' })).toBeVisible();
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'light');
   await mobile.setViewportSize({ width: 320, height: 710 });
   assert(await mobile.getByRole('banner').evaluate(bar => bar.scrollWidth <= bar.clientWidth));
@@ -1829,7 +1898,7 @@ try {
   await expect(siteFooter).toBeInViewport();
   assert(await siteFooter.evaluate(bar => bar.scrollWidth <= bar.clientWidth));
   const footer = await mobile.locator('.stage-footer').boundingBox();
-  const layers = await mobile.locator('.workspace .left').boundingBox();
+  const layers = await mobile.getByRole('complementary', { name: 'Design controls' }).boundingBox();
   assert(footer.y + footer.height <= layers.y, 'The stage footer must fit above the Layers panel on narrow screens');
 
   await button('Fullscreen').click();
@@ -1843,7 +1912,7 @@ try {
   const header = exitPage.getByRole('banner');
   await expect(header).toHaveCount(1);
   const toolbar = header.getByRole('group', { name: 'Project controls' });
-  for (const label of ['New', 'Open', 'Save project', 'Export SVG', 'Undo', 'Redo', 'Exit CutCharm']) {
+  for (const label of ['New', 'Open', 'Save project', 'Export options', 'Undo', 'Redo', 'Exit CutCharm']) {
     await expect(toolbar.getByRole('button', { name: label, exact: true })).toHaveAttribute('title', label);
   }
   await expect(header.getByRole('button', { name: 'Settings' })).toBeVisible();
@@ -1854,9 +1923,11 @@ try {
   await expect(exitPage).toHaveURL(new URL('/', origin).href);
   await exitPage.locator(`a[href="${route}"]`).click();
 
-  const name = exitPage.locator('.right').getByLabel('Name', { exact: true });
+  const name = exitPage.getByRole('region', { name: 'Properties' }).getByLabel('Name', { exact: true });
   await name.fill('Felt ornament');
-  await downloadText(exitPage, toolbar.getByRole('button', { name: 'Export SVG' }), 'ornament.svg');
+  await toolbar.getByRole('button', { name: 'Export options' }).click();
+  await expect(exitPage.getByRole('tab', { name: 'Cut layout' })).toHaveAttribute('aria-selected', 'true');
+  await downloadText(exitPage, exitPage.getByRole('button', { name: 'Export SVG' }), 'ornament.svg');
   await exit.click();
   await expect(confirmExit.getByRole('button', { name: 'Stay in CutCharm' })).toBeFocused();
   await exitPage.keyboard.press('Escape');

@@ -1,11 +1,11 @@
 import { t } from './i18n';
 import { useLanguage } from '../../shared/locale';
-import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo, type PointerEvent as ReactPointerEvent } from 'react';
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type PointerEvent as ReactPointerEvent, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
     initial, scoreLayer, woodLayer, layerFillPattern, parseProject, uid, hasResizableAxes, shapeAspect,
-    MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, WOOD_LIMIT, DEFAULT_WASTE_RELIEF, MIN_WASTE_GRID_SPACING, MAX_WASTE_GRID_SPACING,
+    MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, WOOD_LIMIT, DEFAULT_WASTE_RELIEF,
     type Project, type Layer, type ShapeLayer, type WoodLayer, type Bridge, type Point, type WasteRelief,
 } from './model';
 import { pathData, svgExport, cutLayout, layerOutline, bounds, patternOrigin, transform } from './geometry';
@@ -19,6 +19,8 @@ import type { ModelFiles, ModelSelection } from '../../shared/model-recipe';
 import type { TracedArtwork, VectorizationSettings } from '../../shared/TraceDialog';
 import type { ModelTrace } from './ModelTrace';
 import { ProjectToolbar } from './ProjectToolbar';
+import { CutLayoutControls, ReviewControls } from './WorkflowControls';
+import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
 import { mountHeader } from '../../shared/header.js';
 import { mountFooter } from '../../shared/footer.js';
 import '../../shared/editor-header.css';
@@ -31,12 +33,16 @@ const recoveryKey = 'playground-ornament-v2';
 const recoveryDirtyKey = 'cutcharm.recoveryDirty';
 const defaultFrame = { x: -75, y: -75, w: 150, h: 150 };
 const defaultCamera = { zoom: 1, offset: { X: 0, Y: 0 } };
+const defaultCameras = { material: defaultCamera, review: defaultCamera, cut: defaultCamera };
+const workflow = [
+    { id: 'material', label: 'Design' }, { id: 'review', label: 'Review' }, { id: 'cut', label: 'Cut layout' },
+] as const;
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 const arrows: Record<string, Point> = {
     ArrowLeft: { X: -1, Y: 0 }, ArrowRight: { X: 1, Y: 0 },
     ArrowUp: { X: 0, Y: -1 }, ArrowDown: { X: 0, Y: 1 },
 };
-type View = 'material' | 'cut' | '3d';
+type View = typeof workflow[number]['id'];
 type Drag = { project: Project; pointer: number; moved: boolean } & (
     { kind: 'loop'; start: Point; track: ReturnType<typeof perimeter> } |
     { kind: 'bridge'; start: Point; woodId: string; bridge: Bridge; endpoint: 'a' | 'b' } |
@@ -90,6 +96,9 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [selectedBridge, setSelectedBridge] = useState<string | null>(null);
     const [editingBridge, setEditingBridge] = useState(false);
     const [view, setView] = useState<View>('material');
+    const [reviewMode, setReviewMode] = useState<'2d' | '3d'>('3d');
+    const [reviewIssue, setReviewIssue] = useState<number>();
+    const [previewUnavailable, setPreviewUnavailable] = useState(false);
     const [sway, setSway] = useState(true);
     const [message, setMessage] = useState<string | { key: string; count: number }>('');
     const notice = typeof message === 'string' ? t(message) : t(message.key, { count: message.count });
@@ -98,7 +107,10 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [drawingBridge, setDrawingBridge] = useState(false);
     const [frame, setFrame] = useState(defaultFrame);
     const [canvasAspect, setCanvasAspect] = useState(1);
-    const [camera, setCamera] = useState(defaultCamera);
+    const [cameras, setCameras] = useState(defaultCameras);
+    const camera = cameras[view];
+    const setCamera = useCallback((update: SetStateAction<typeof defaultCamera>) =>
+        setCameras(previous => ({ ...previous, [view]: typeof update === 'function' ? update(previous[view]) : update })), [view]);
     const [panMode, setPanMode] = useState(false);
     const [spaceHeld, setSpaceHeld] = useState(false);
     const [panning, setPanning] = useState(false);
@@ -110,6 +122,9 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const undo = useRef<Project[]>([]), redo = useRef<Project[]>([]);
     const svg = useRef<SVGSVGElement>(null);
     const canvasHost = useRef<HTMLDivElement>(null);
+    const workspace = useRef<HTMLDivElement>(null);
+    const loopControls = useRef<HTMLDetailsElement>(null);
+    const properties = useRef<HTMLDetailsElement>(null);
     const drag = useRef<Drag | null>(null);
     const panDrag = useRef<{ pointer: number; start: Point; offset: Point; units: number; deselectOnClick: boolean; moved: boolean } | null>(null);
     const fitPending = useRef(true);
@@ -129,13 +144,14 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const bridgeCount = p.woods.reduce((sum, wood) => sum + wood.bridges.length, 0);
     const { result: r, pending, error } = useGeometry(p);
     const layout = useMemo(() => r && cutLayout(p.woods, r), [p.woods, r]);
-    const viewport = view === 'cut' ? layout?.bounds ?? defaultFrame : frame;
-    const baseSpan = view === 'cut'
+    const viewport = view === 'cut' ? layout?.bounds ?? defaultFrame : view === 'review' ? r?.bounds ?? defaultFrame : frame;
+    const baseSpan = view !== 'material'
         ? Math.max(viewport.w / Math.max(1, canvasAspect), viewport.h / Math.max(1, 1 / canvasAspect), 24) * 1.22
         : Math.max(viewport.w, viewport.h, 24) * 1.22;
     const activeCut = r?.woods.find(wood => wood.id === activeWood.id);
     const wasteRelief = p.wasteRelief ?? DEFAULT_WASTE_RELIEF;
     const hanging = p.hanger ? r?.hanging : null;
+    const preview3d = view === 'review' && reviewMode === '3d' && !previewUnavailable;
     const track = useMemo(() => hanging && perimeter(hanging.track), [hanging]);
     const loopPosition = p.hangerPosition ?? hanging?.position ?? 0;
     const showLoop = track && view === 'material' && p.hangerMode === 'manual' && !drawingBridge;
@@ -247,17 +263,20 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         setMessage(detached.size === 1 ? 'Removed a detached bridge.' : { key: "Removed {count} detached bridges.", count: detached.size });
     });
 
+    function fitDesign() {
+        const visible = [...outlines.values()].flat();
+        setFrame(visible.length ? bounds([...visible, ...(r?.material ?? [])]) : defaultFrame);
+        setCameras(previous => ({ ...previous, material: defaultCamera }));
+    }
+
     function fit() {
-        if (view !== 'cut') {
-            const visible = [...outlines.values()].flat();
-            setFrame(visible.length ? bounds([...visible, ...(r?.material ?? [])]) : defaultFrame);
-        }
-        setCamera(defaultCamera);
+        if (view === 'material') fitDesign();
+        else setCamera(defaultCamera);
     }
 
     useEffect(() => {
         if (fitPending.current && !pending && r) {
-            fit();
+            fitDesign();
             fitPending.current = false;
         }
     }, [r, pending, outlines]);
@@ -268,7 +287,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
             const delta = baseSpan * (1 / previous.zoom - 1 / zoom);
             return { zoom, offset: { X: previous.offset.X + anchor.X * delta, Y: previous.offset.Y + anchor.Y * delta } };
         });
-    }, [baseSpan]);
+    }, [baseSpan, setCamera]);
 
     useEffect(() => {
         const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
@@ -280,7 +299,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
 
     useEffect(() => {
         const node = svg.current;
-        if (!node || view === '3d') return;
+        if (!node || preview3d) return;
         const wheel = (event: WheelEvent) => {
             event.preventDefault();
             if (drag.current || panDrag.current) return;
@@ -293,7 +312,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         };
         node.addEventListener('wheel', wheel, { passive: false });
         return () => node.removeEventListener('wheel', wheel);
-    }, [view, zoomBy]);
+    }, [preview3d, view, zoomBy]);
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
@@ -304,7 +323,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 applyHistory(!event.shiftKey);
                 return;
             }
-            if (event.code === 'Space' && view !== '3d' && !(event.target instanceof Element && event.target.closest('button,a,summary'))) {
+            if (event.code === 'Space' && !preview3d && !(event.target instanceof Element && event.target.closest('button,a,summary'))) {
                 event.preventDefault();
                 setSpaceHeld(true);
                 return;
@@ -332,17 +351,46 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         };
     });
 
+    useLayoutEffect(() => {
+        workspace.current?.scrollTo(0, 0);
+    }, [view]);
+
     function selectView(next: View) {
-        if ((view === 'cut') !== (next === 'cut')) setCamera(defaultCamera);
+        if (next === view) return;
         setView(next);
+        setEditingBridge(false);
         setDrawingBridge(false);
         setBridgeStart(null);
     }
 
-    const fallbackToDesign = useCallback(() => {
-        setView('material');
-        setMessage('3D needs WebGL. You can continue editing in Design.');
+    const fallbackTo2d = useCallback(() => {
+        setPreviewUnavailable(true);
+        setReviewMode('2d');
     }, []);
+
+    function focusDesignPanel(panel: HTMLDetailsElement | null) {
+        if (!panel) return;
+        panel.open = true;
+        panel.querySelector('summary')?.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: 'nearest' });
+    }
+
+    function reviewLoop() {
+        if (!p.hanger) patch({ hanger: true });
+        selectView('material');
+        requestAnimationFrame(() => focusDesignPanel(loopControls.current));
+    }
+
+    function editReviewedMaterial(id: string, drawBridge: boolean) {
+        selectLayer(id);
+        selectView('material');
+        fitDesign();
+        if (drawBridge) {
+            setDrawingBridge(true);
+            setPanMode(false);
+            requestAnimationFrame(() => svg.current?.focus({ preventScroll: true }));
+        } else requestAnimationFrame(() => focusDesignPanel(properties.current));
+    }
 
     function newProject(next: Project) {
         setPickerMaterialId(undefined);
@@ -356,6 +404,9 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         setEditingBridge(false);
         setDrawingBridge(false);
         setBridgeStart(null);
+        setCameras(defaultCameras);
+        setReviewMode(previewUnavailable ? '2d' : '3d');
+        setReviewIssue(undefined);
         selectView('material');
         setMessage('');
     }
@@ -514,8 +565,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     }
 
     function pointerDown(e: ReactPointerEvent<SVGSVGElement>) {
-        if (view === '3d' || drag.current || panDrag.current || (e.button !== 0 && e.button !== 1)) return;
-        if (e.button === 1 || spaceHeld || panMode || view === 'cut') return startPan(e);
+        if (drag.current || panDrag.current || (e.button !== 0 && e.button !== 1)) return;
+        if (e.button === 1 || spaceHeld || panMode || view !== 'material') return startPan(e);
         if (drawingBridge) {
             if (pending || !activeCut) return;
             const point = canvasPoint(e);
@@ -677,7 +728,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
             const bridges = await bridgeSuggestions(source, id);
             if (source !== current.current || activeWoodRef.current !== id) return;
             setProposals(bridges);
-            selectView('material');
+            setDrawingBridge(false);
+            setBridgeStart(null);
             setMessage(bridges.length ? 'Review and accept the blue bridges.' : 'Draw a bridge to connect the remaining pieces.');
         } catch (error) {
             if (source === current.current && activeWoodRef.current === id) setMessage((error as Error).message);
@@ -695,15 +747,20 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const pieceCount = r?.parts.length ?? 0;
     const renderedWoods = (view === 'cut' ? layout?.sections : r?.woods) ?? [];
     const displayBounds = view === 'cut' ? layout?.bounds : pieceCount ? r?.bounds : undefined;
+    const selectedIssue = pieceCount > 1 && reviewIssue !== undefined ? Math.min(reviewIssue, pieceCount - 1) : undefined;
+    const loopStatus = !p.hanger ? t("No hanging loop") :
+        !hanging ? t("The selected layer needs visible material for the loop.") :
+        connected ? resting : t("Connect loose pieces to confirm the hanging angle.");
     let stageHint = chosen ? 'Drag to move · Arrow keys nudge 0.5 mm' : 'Select a shape to edit';
     if (showLoop) stageHint = 'Drag the loop along the outline';
     if (chosenBridge) stageHint = 'Drag the bridge ends · Delete to remove';
-    if (view === 'cut' || panMode || spaceHeld || panning) stageHint = 'Drag to pan · Scroll to zoom';
-    if (view === '3d') stageHint = connected && hanging && !pending ? resting : 'Drag to orbit · Scroll to zoom';
+    if (view !== 'material' || panMode || spaceHeld || panning) stageHint = 'Drag to pan · Scroll to zoom';
+    if (preview3d) stageHint = 'Drag to orbit · Scroll to zoom';
+    if (view === 'review' && previewUnavailable) stageHint = '3D preview needs WebGL.';
     if (drawingBridge) stageHint = bridgeStart ? 'Choose the second bridge endpoint' : 'Choose the first bridge endpoint';
 
     function exportLayout() {
-        if (pending || !r || !layout) return;
+        if (pending || !connected || !r || !layout?.bounds) return;
         act(() => download(svgExport(p, r, layout), 'ornament.svg', 'image/svg+xml'));
     }
 
@@ -729,9 +786,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
 
     return <div className="studio">
         {createPortal(<ProjectToolbar onNew={() => newProject(initial([]))} onOpen={() => projectFile.current?.click()}
-            onSave={saveProject} onExport={exportLayout} onUndo={() => applyHistory(true)} onRedo={() => applyHistory(false)}
-            onExit={requestExit} canUndo={!!undo.current.length} canRedo={!!redo.current.length}
-            canExport={!pending && !!connected && !!layout?.bounds}/>, toolbar)}
+            onSave={saveProject} onExport={() => selectView('cut')} onUndo={() => applyHistory(true)} onRedo={() => applyHistory(false)}
+            onExit={requestExit} canUndo={!!undo.current.length} canRedo={!!redo.current.length}/>, toolbar)}
         <dialog ref={exitDialog} className="suite-dialog exit-dialog" aria-labelledby="exit-title" aria-describedby="exit-description">
             <h2 id="exit-title">{t("Leave CutCharm?")}</h2>
             <p id="exit-description">{t("You have unsaved changes in this project.")}</p>
@@ -771,13 +827,28 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 onApply: (selection, artwork, configuration, replace) =>
                     act(() => applyModelTrace(modelImport.materialId, selection, artwork, configuration, replace ? modelImport.trace : undefined)),
             }}/></Suspense>}
-        <div className="workspace">
-            <aside className="left" aria-label={t("Layers and fabrication")}>
-                <LayerStack woods={p.woods} activeWood={activeWood} selected={chosen?.id ?? null} onSelect={id => { selectLayer(id); if (view !== 'cut') selectView('material'); }}
+        <WorkspaceTabs prefix="cutcharm" label={t("CutCharm workflow")} active={view} onSelect={selectView}
+            tabs={workflow.map(({ id, label }) => ({ id, label: t(label) }))}/>
+        <div ref={workspace} className="workspace" id="cutcharm-panel" role="tabpanel" aria-labelledby={`cutcharm-tab-${view}`}>
+            <aside className="workbench-sidebar" aria-label={t("Design controls")} hidden={view !== 'material'}>
+                <LayerStack woods={p.woods} activeWood={activeWood} selected={chosen?.id ?? null} onSelect={selectLayer}
                     onVisibility={setVisibility} onDrop={placeLayer} onAddWood={addWood} onAddShape={setPickerMaterialId}
                     onDuplicate={() => chosen && act(() => append({ ...chosen, id: uid(), name: t("{name} copy", { name: chosen.name }).slice(0, 80) }))}
                     onDelete={deleteSelection}/>
-                <details className="project-controls">
+                <details className="project-controls design-properties" open ref={properties}>
+                    <summary>{t("Properties")}</summary>
+                    <div role="region" aria-label={t("Properties")}>
+                        {chosenBridge ? <BridgeControls key={chosenBridge.id} bridge={chosenBridge} index={activeWood.bridges.indexOf(chosenBridge)}
+                            onChange={next => patchWood({ bridges: activeWood.bridges.map(item => item.id === next.id ? next : item) })}
+                            onDelete={() => deleteBridge(chosenBridge.id)} onEdit={setEditingBridge}/> :
+                            chosen ? <LayerProperties key={chosen.id} layer={chosen} woods={p.woods} woodId={activeWood.id}
+                                onEditModel={chosenModelTrace && (() => setModelImport({ materialId: activeWood.id, trace: chosenModelTrace }))}
+                                onMove={woodId => placeLayer(chosen.id, { woodId, after: false })} onChange={edit} onText={(text, font) => {
+                                if (chosen?.type === 'score') act(() => edit({ ...chosen, text, font, paths: textPaths(text, font === 'single') }));
+                            }}/> : <WoodProperties key={activeWood.id} wood={activeWood} onChange={patchWood}/>}
+                    </div>
+                </details>
+                <details className="project-controls" ref={loopControls}>
                     <summary>{t("Hanging loop")}</summary>
                     <label className="check"><input type="checkbox" checked={p.hanger} onChange={e => patch({ hanger: e.currentTarget.checked })}/>{t("Add hanging loop")}</label>
                     {p.hanger && <>
@@ -802,52 +873,33 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                     <summary>{t("Connections")} <span className={`connection-status ${connected ? 'good' : ''}`}>{connected ? t("Connected") : pieceCount ? t("{count} pieces", { count: pieceCount }) : ''}</span></summary>
                     <div className="pair">
                         <button disabled={pending || searchingBridges || (activeCut?.parts.length ?? 0) < 2 || bridgeCount >= 100} onClick={() => void findBridges()}>{t("Suggest bridges")}</button>
-                        <button disabled={!drawingBridge && (pending || !activeCut || bridgeCount >= 100)} onClick={() => { setDrawingBridge(!drawingBridge); setBridgeStart(null); setView('material'); setPanMode(false); }}>{drawingBridge ? t("Cancel bridge") : t("Draw bridge")}</button>
+                        <button disabled={!drawingBridge && (pending || !activeCut || bridgeCount >= 100)} onClick={() => { setDrawingBridge(!drawingBridge); setBridgeStart(null); setPanMode(false); }}>{drawingBridge ? t("Cancel bridge") : t("Draw bridge")}</button>
                     </div>
                     {!!proposals.length && <div className="pair">
                         <button onClick={() => { patchWood({ bridges: [...activeWood.bridges, ...proposals.slice(0, 100 - bridgeCount)] }); setMessage(''); }}>{t("Accept {count}", { count: Math.min(proposals.length, 100 - bridgeCount) })}</button>
                         <button onClick={() => { setProposals([]); setMessage(''); }}>{t("Discard")}</button>
                     </div>}
                 </details>
-                <details className="project-controls">
-                    <summary>{t("Export settings")}</summary>
-                    <label className="field"><span>{t("Cut color")}</span><input type="color" value={p.cutColor} onChange={e => patch({ cutColor: e.currentTarget.value })}/></label>
-                    <label className="field"><span>{t("Score color")}</span><input type="color" value={p.scoreColor} onChange={e => patch({ scoreColor: e.currentTarget.value })}/></label>
-                    {p.woods.length > 1 && <label className="check">
-                        <input type="checkbox" checked={p.includeLayoutGuides ?? false}
-                            onChange={e => patch({ includeLayoutGuides: e.currentTarget.checked })}/>
-                        {t("Include layout guides in SVG")}
-                    </label>}
-                    <div className="property-section">
-                        <label className="check"><input type="checkbox" checked={wasteRelief.enabled}
-                            onChange={e => updateWasteRelief({ enabled: e.currentTarget.checked })}/>{t("Add waste grid")}</label>
-                        {wasteRelief.enabled && <>
-                            <Num label={t("Grid spacing (mm)")} value={wasteRelief.spacing} min={MIN_WASTE_GRID_SPACING}
-                                max={MAX_WASTE_GRID_SPACING} step={.5} onChange={spacing => updateWasteRelief({ spacing })}/>
-                            <label className="field"><span>{t("Waste cut color")}</span><input type="color" value={wasteRelief.color}
-                                onChange={e => updateWasteRelief({ color: e.currentTarget.value })}/></label>
-                            {view === 'cut' && !pending && layout?.bounds && !layout.sections.some(sheet => sheet.wasteCuts.length)
-                                ? <p className="hint">{t("No enclosed cutouts are larger than the grid spacing.")}</p>
-                                : <p className="hint">{t("In your laser software, cut this color before the other cut lines.")}</p>}
-                        </>}
-                    </div>
-                </details>
             </aside>
+            {view === 'review' && <ReviewControls assembly={r?.assembly ?? []} woods={p.woods} pending={pending}
+                selected={reviewMode === '2d' ? selectedIssue : undefined} bridgeLimit={bridgeCount >= 100}
+                onSelect={index => {
+                    setReviewIssue(index);
+                    setReviewMode('2d');
+                    setCamera(defaultCamera);
+                }} onEditMaterial={editReviewedMaterial} hasLoop={p.hanger} loopStatus={loopStatus} onEditLoop={reviewLoop}/>}
+            {view === 'cut' && <CutLayoutControls project={p} waste={wasteRelief} layout={layout} pending={pending} connected={connected}
+                geometryError={error} onChange={patch} onWasteChange={updateWasteRelief} onExport={exportLayout}
+                onReview={() => selectView('review')}/>}
             <div className="stage" role="region" aria-label={t("Drawing workspace")}>
                 <div className="viewbar">
-                    <div className="view-tools">
-                        <button type="button" className="primary add-shape" aria-haspopup="dialog"
-                            onClick={() => setPickerMaterialId(activeWood.id)}>
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-                            {t("Add shape")}
-                        </button>
-                        <div className="tabs" aria-label={t("Views")}>
-                            <button aria-pressed={view === 'material'} onClick={() => selectView('material')}>{t("Design")}</button>
-                            <button aria-pressed={view === 'cut'} onClick={() => selectView('cut')}>{t("Cut layout")}</button>
-                            <button aria-pressed={view === '3d'} onClick={() => selectView('3d')}>{t("3D preview")}</button>
-                        </div>
-                    </div>
-                    {view === '3d' ? <label className="check"><input type="checkbox" checked={sway} onChange={e => setSway(e.currentTarget.checked)}/>{t("Sway")}</label> :
+                    {view === 'review' ? <div className="review-modes" role="group" aria-label={t("Preview")}>
+                        <button type="button" aria-pressed={reviewMode === '3d'} disabled={previewUnavailable}
+                            onClick={() => setReviewMode('3d')}>{t("3D preview")}</button>
+                        <button type="button" aria-pressed={reviewMode === '2d'}
+                            onClick={() => setReviewMode('2d')}>{t("2D preview")}</button>
+                    </div> : <h2>{t(view === 'material' ? "Design canvas" : "Cut preview")}</h2>}
+                    {preview3d ? <label className="check"><input type="checkbox" checked={sway} onChange={e => setSway(e.currentTarget.checked)}/>{t("Sway")}</label> :
                         <div className="zoom">
                             {view === 'material' && <button className="pan-tool" aria-pressed={panMode} title={t("Pan canvas (hold Space or drag with middle button)")} onClick={() => setPanMode(!panMode)}>{t("Pan")}</button>}
                             <button aria-label={t("Zoom out")} onClick={() => zoomBy(1 / 1.2)}>−</button>
@@ -856,9 +908,9 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                         </div>}
                 </div>
                 <div className="canvas" ref={canvasHost}>
-                    {view === '3d' && pieceCount && r ? <Preview result={r} sway={sway} onUnavailable={fallbackToDesign}/> :
-                    <svg ref={svg} tabIndex={view !== '3d' ? 0 : undefined} role="img" aria-label={t("Ornament design preview")}
-                        className={panning ? 'panning' : panMode || spaceHeld || view === 'cut' ? 'can-pan' : drawingBridge ? 'drawing-bridge' : undefined}
+                    {preview3d && pieceCount > 0 && r ? <Preview result={r} sway={sway} onUnavailable={fallbackTo2d}/> :
+                    <svg ref={svg} tabIndex={0} role="img" aria-label={t("Ornament design preview")}
+                        className={panning ? 'panning' : panMode || spaceHeld || view !== 'material' ? 'can-pan' : drawingBridge ? 'drawing-bridge' : undefined}
                         viewBox={`${left} ${top} ${span} ${span}`} onPointerDown={pointerDown} onPointerMove={pointerMove}
                         onPointerUp={e => finishDrag(e.pointerId, true)} onPointerCancel={e => finishDrag(e.pointerId, false)} onLostPointerCapture={e => finishDrag(e.pointerId, false)}>
                         <defs><pattern id="grid" x="-5" y="-5" width="10" height="10" patternUnits="userSpaceOnUse">
@@ -885,7 +937,9 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                                 <path d={pathData(sheet.label, false)} vectorEffect="non-scaling-stroke"/>
                             </g>)}
                         </g>}
-                        {view === 'material' && r?.parts.slice(1).map((part, i) => <path key={i} d={pathData(part)} fill="#df6848" opacity=".48" pointerEvents="none"/>)}
+                        {view !== 'cut' && r?.parts.slice(1).map((part, i) => <path key={i} d={pathData(part)}
+                            className={view === 'review' && selectedIssue === i + 1 ? 'review-issue-path selected' : 'review-issue-path'}
+                            fillRule="evenodd" vectorEffect="non-scaling-stroke" pointerEvents="none"/>)}
                         {view === 'material' && proposals.map(bridge => <path key={bridge.id} d={pathData([[bridge.a, bridge.b]], false)} stroke="#3a91c1" opacity=".8" strokeWidth={bridge.width}/>)}
                         {view === 'material' && visibleLayers.map(layer => <path key={layer.id}
                             data-canvas-layer={layer.id} d={pathData(outlines.get(layer.id) ?? [], layer.type === 'shape')}
@@ -940,16 +994,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 </div>
                 <div className="notice" role="status" hidden={!pending && !error && !message}>{pending ? t("Updating geometry…") : (error && t(error)) || notice}</div>
             </div>
-            <aside className="right" aria-label={t("Properties")}>
-                {chosenBridge ? <BridgeControls key={chosenBridge.id} bridge={chosenBridge} index={activeWood.bridges.indexOf(chosenBridge)}
-                    onChange={next => patchWood({ bridges: activeWood.bridges.map(item => item.id === next.id ? next : item) })}
-                    onDelete={() => deleteBridge(chosenBridge.id)} onEdit={setEditingBridge}/> :
-                    chosen ? <LayerProperties key={chosen.id} layer={chosen} woods={p.woods} woodId={activeWood.id}
-                        onEditModel={chosenModelTrace && (() => setModelImport({ materialId: activeWood.id, trace: chosenModelTrace }))}
-                        onMove={woodId => placeLayer(chosen.id, { woodId, after: false })} onChange={edit} onText={(text, font) => {
-                        if (chosen?.type === 'score') act(() => edit({ ...chosen, text, font, paths: textPaths(text, font === 'single') }));
-                    }}/> : <WoodProperties key={activeWood.id} wood={activeWood} onChange={patchWood}/>}
-            </aside>
         </div>
     </div>;
 }

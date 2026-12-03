@@ -10,11 +10,26 @@ button where supported by your browser.
 
 Use **Open** to load a project file exported from Ornament Studio.
 
+## Workflow
+
+- **Design** is the drawing workspace. Add shapes beside **Layers**, then edit
+  their settings in **Properties** on the same sidebar. Use **Hanging loop**
+  and **Connections** for edits that affect how the ornament hangs or stays
+  together. On a phone, the canvas is above the collapsible sections.
+- **Review** previews the assembled ornament in 3D and reports whether it is
+  connected and how it hangs. Select a disconnected piece to locate it in 2D.
+  From its entry, start drawing a bridge on the relevant material or return to
+  Design to adjust the material when the pieces are on separate sheets.
+- **Cut layout** places all visible material layers side by side. Set cut and
+  score colors, guides, and waste relief beside the preview, then use
+  **Export SVG** to download one file. The header's **Export options** button
+  opens this tab.
+
 ## Draw and arrange
 
 - Use **Add material** in the Layers list to add a sheet. Select its row to set its
   name, stock thickness, and color. The top material row is the front of the assembly.
-- Open **Add shape** above the canvas, or use **Add shape…** from a material
+- Open **Add shape** beside **Layers**, or use **Add shape…** from a material
   row’s **⋯** menu. The picker names the destination material. Use **Procedural**
   for built-in shapes, **File** for SVGs, bitmaps or 3D models, and **Text** for
   outlined lettering or scoring. Click a shape or its row to edit its properties.
@@ -239,11 +254,11 @@ The hole stays clear through all intersecting sheets.
 New projects use a 2 mm hole and a 2 mm loop wall. The hole is cleared through
 any overlapping layers. Automatic placement uses the thickness-weighted center
 of the assembly and assumes the same density for each layer. For manual
-placement, drag the loop handle in Design. The **3D preview** rotates the model
+placement, drag the loop handle in Design. The 3D preview in **Review** rotates the model
 about the hole to show its resting angle. Optional sway respects reduced-motion
 preferences. If automatic placement leaves a tilt, the editor reports it.
 
-**Design** and **3D preview** show the assembled stack. **Cut layout** places
+**Design** and **Review** show the assembled stack. **Cut layout** places
 all visible material layers with cut geometry side by side, with 10 mm between
 the sheet outlines. **Export SVG** downloads the entire layout as one SVG in
 millimetres, with named groups for the materials and separate cut, scored line,
@@ -254,7 +269,7 @@ Enable **Include layout guides in SVG** under **Export settings** to add them to
 a separate group with its own color. Disable the Layout guides group before
 cutting if you export it. The material groups carry the full layer names.
 
-Enable **Add waste grid** under **Export settings** to divide enclosed scrap
+Enable **Add waste grid** under **Waste relief** to divide enclosed scrap
 into smaller pieces. Review the waste cuts in **Cut layout**. **Grid spacing** defaults to 15 mm.
 Each sheet uses its final cut contours, including bridges and the hanging hole.
 Openings that fit inside one grid cell are skipped. The preview and SVG use
