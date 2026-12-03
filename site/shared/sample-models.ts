@@ -5,11 +5,15 @@ export const sampleModels = [
     { id: 'trinity-knot', label: 'Trinity knot' },
     { id: 'roman-bust', label: 'Roman bust' },
     { id: 'lighthouse', label: 'Lighthouse' },
-    { id: 'oscar', label: 'Oscar statue' },
+    { id: 'oscar', label: 'Oscar statue', thumbnail: 'oscar-transparent.webp' },
     { id: 'toy-robot', label: 'Toy Robot' },
 ] as const;
 export type SampleModelId = typeof sampleModels[number]['id'];
-export const sampleModelRoot = `${import.meta.env.BASE_URL}sample-models/`;
+const sampleModelRoot = `${import.meta.env.BASE_URL}sample-models/`;
+
+export function sampleModelThumbnail(model: { id: SampleModelId; thumbnail?: string }) {
+    return `${sampleModelRoot}${model.thumbnail ?? `${model.id}.webp`}`;
+}
 
 export async function fetchSampleModel(id: SampleModelId, signal?: AbortSignal) {
     const response = await fetch(`${sampleModelRoot}${id}.glb`, { signal });

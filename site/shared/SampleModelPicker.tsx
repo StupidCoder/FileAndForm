@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ShapePicker } from './ShapePicker';
 
-import { fetchSampleModel, sampleModelRoot, sampleModels, type SampleModelId } from './sample-models';
+import { fetchSampleModel, sampleModels, sampleModelThumbnail, type SampleModelId } from './sample-models';
 
 export function SampleModelPicker({ t, onClose, onSelect }: {
     t: (key: string, values?: Record<string, string | number>) => string;
@@ -36,6 +36,6 @@ export function SampleModelPicker({ t, onClose, onSelect }: {
         busy={!!loading} status={loading ? t("Loading {name}…", { name: t(loading) }) : failed ? t("Could not load the sample model. Try again.") : ''}
         onClose={() => { request.current?.abort(); onClose(); }}
         sections={[{ choices: sampleModels.map(model => ({
-            ...model, label: t(model.label), thumbnail: `${sampleModelRoot}${model.id}.webp`, onChoose: () => void choose(model),
+            ...model, label: t(model.label), thumbnail: sampleModelThumbnail(model), onChoose: () => void choose(model),
         })) }]}/>;
 }

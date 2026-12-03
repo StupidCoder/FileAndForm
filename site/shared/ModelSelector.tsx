@@ -8,7 +8,7 @@ import { cameraQuaternion } from './model-preview';
 import { defaultPose, defaultSmoothing, loadModelSelection, modelSourceName, prepareModel,
   type ModelFiles, type ModelRecipe, type ModelSelection, type ModelSource, type PreparedModel } from './model-selection';
 import { primitiveDefaults, primitiveModels, type Primitive, type PrimitiveParameters } from './procedural-model';
-import { sampleModelRoot, sampleModels } from './sample-models';
+import { sampleModels, sampleModelThumbnail } from './sample-models';
 import type { ModelView } from './ModelPreview';
 import type { BitmapPixels } from './bitmap-pixels';
 import type { createTranslator } from './locale';
@@ -176,10 +176,10 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
             'GLB, STL or OBJ. For OBJ, include any MTL and texture files.')}</p>
         </div>}
         {tab === 'sample' && <div className="model-sample-list">
-          {sampleModels.map(({ id, label }) => <button key={id} type="button" className="suite-button"
-            aria-pressed={source?.kind === 'sample' && source.id === id}
-            onClick={() => select({ kind: 'sample', id })}>
-            <img src={`${sampleModelRoot}${id}.webp`} alt=""/><span>{t(label)}</span>
+          {sampleModels.map(model => <button key={model.id} type="button" className="suite-button"
+            aria-pressed={source?.kind === 'sample' && source.id === model.id}
+            onClick={() => select({ kind: 'sample', id: model.id })}>
+            <img src={sampleModelThumbnail(model)} alt=""/><span>{t(model.label)}</span>
           </button>)}
         </div>}
         {tab === 'procedural' && <>
