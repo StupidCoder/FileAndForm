@@ -70,6 +70,7 @@ export const t = createTranslator({
         "Close model import": "Modellimport schließen",
         "Close bitmap import": "Bildimport schließen",
         "Close shape picker": "Formauswahl schließen",
+        "Clear selection": "Auswahl aufheben",
         "Cloud": "Wolke",
         "Cloud seed": "Wolken-Startwert",
         "Clover": "Klee",

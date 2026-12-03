@@ -38,7 +38,13 @@
 .exit-dialog p { margin-block: .75rem 1.25rem; }
 .exit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .exit-actions button { min-height: 2.5rem; }
-.workspace { display: grid; grid-template-columns: clamp(272px, 26vw, 320px) minmax(0, 1fr); flex: 1; min-height: 0; }
+.workspace {
+    --sidebar-width: clamp(256px, 24vw, 320px);
+    display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); flex: 1; min-height: 0;
+}
+.workspace.with-inspector {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) clamp(228px, 22vw, 292px);
+}
 .workbench-sidebar {
     overflow: auto; padding: 0 14px 18px; border-inline-end: 1px solid var(--edge); min-width: 0;
 }
@@ -120,8 +126,23 @@
 .project-controls > summary::-webkit-details-marker { display: none; }
 .project-controls > summary::before { content: '›'; font-size: 17px; color: var(--muted); }
 .project-controls[open] > summary::before { transform: rotate(90deg); }
-.design-properties > summary { font: 700 1.33rem/1.12 var(--display); }
-.design-properties .properties, .design-properties .bridge-properties { padding-top: 6px; }
+.design-inspector {
+    display: flex; flex-direction: column; min-width: 0; min-height: 0;
+    background: var(--panel); border-inline-start: 1px solid var(--edge);
+}
+.inspector-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 14px; border-bottom: 1px solid var(--edge);
+}
+.inspector-header h2 { font: 700 1.33rem/1.12 var(--display); }
+.inspector-fields { min-height: 0; overflow: auto; padding: 8px 14px 18px; }
+.properties-sheet.suite-dialog {
+    position: fixed; inset: auto 0 0; margin: 0 auto; padding: 0;
+    width: 100%; max-width: 40rem; max-height: 74dvh; overflow: hidden;
+    border-radius: 12px 12px 0 0; background: var(--panel);
+}
+.properties-sheet[open] { display: flex; flex-direction: column; }
+.properties-sheet .inspector-fields { padding-bottom: max(18px, env(safe-area-inset-bottom)); overscroll-behavior: contain; }
 .issue-text { color: var(--caution); font-size: 13px; line-height: 1.45; margin: 8px 0; }
 .connection-issues { display: grid; gap: 6px; list-style: none; margin: 10px 0; padding: 3px; margin-inline: -3px; max-height: 13rem; overflow: auto; }
 .connection-issues .suite-button {
@@ -216,7 +237,7 @@
 .notice { position: absolute; bottom: 40px; right: 10px; max-width: calc(100% - 20px); border: 1px solid var(--edge); border-radius: 5px; background: var(--panel); pointer-events: none; }
 
 @media (max-width: 800px) {
-    .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; overflow-y: auto; }
+    .workspace, .workspace.with-inspector { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; overflow-y: auto; }
     .stage { grid-row: 1; height: max(350px, 54dvh); border-bottom: 1px solid var(--edge); }
     .workbench-sidebar { overflow: visible; border: 0; }
 }

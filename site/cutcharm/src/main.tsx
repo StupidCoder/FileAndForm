@@ -43,6 +43,7 @@ const arrows: Record<string, Point> = {
     ArrowUp: { X: 0, Y: -1 }, ArrowDown: { X: 0, Y: 1 },
 };
 type View = typeof workflow[number]['id'];
+const compactWorkspace = '(max-width: 800px)';
 type Drag = { project: Project; pointer: number; moved: boolean } & (
     { kind: 'loop'; start: Point; track: ReturnType<typeof perimeter> } |
     { kind: 'bridge'; start: Point; woodId: string; bridge: Bridge; endpoint: 'a' | 'b' } |
@@ -95,6 +96,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [selected, setSelected] = useState<string | null>(() => p.woods.at(-1)!.layers.at(-1)?.id ?? null);
     const [selectedBridge, setSelectedBridge] = useState<string | null>(null);
     const [editingBridge, setEditingBridge] = useState(false);
+    const [compact, setCompact] = useState(() => matchMedia(compactWorkspace).matches);
+    const [deferInspector, setDeferInspector] = useState(false);
     const [view, setView] = useState<View>('material');
     const [showPreview, setShowPreview] = useState(false);
     const [selectedIssue, setSelectedIssue] = useState<number>();
@@ -124,6 +127,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const canvasHost = useRef<HTMLDivElement>(null);
     const workspace = useRef<HTMLDivElement>(null);
     const connections = useRef<HTMLDetailsElement>(null);
+    const propertiesSheet = useRef<HTMLDialogElement>(null);
     const drag = useRef<Drag | null>(null);
     const panDrag = useRef<{ pointer: number; start: Point; offset: Point; units: number; deselectOnClick: boolean; moved: boolean } | null>(null);
     const fitPending = useRef(true);
@@ -131,14 +135,16 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const current = useRef(p);
     current.current = p;
 
-    const activeWood = p.woods.find(wood => wood.layers.some(layer => layer.id === selected)) ??
+    const activeWood = p.woods.find(wood => wood.id === selected || wood.layers.some(layer => layer.id === selected)) ??
         p.woods.find(wood => wood.id === woodId) ?? p.woods.at(-1)!;
     const activeWoodRef = useRef(activeWood.id);
     activeWoodRef.current = activeWood.id;
     const pickerMaterial = p.woods.find(wood => wood.id === pickerMaterialId);
     const chosen = activeWood.layers.find(layer => layer.id === selected);
+    const chosenWood = activeWood.id === selected ? activeWood : undefined;
     const chosenModelTrace = chosen && p.modelTraces?.find(trace => Object.values(trace.layers).includes(chosen.id));
     const chosenBridge = activeWood.bridges.find(bridge => bridge.id === selectedBridge);
+    const showInspector = view === 'material' && !deferInspector && !!(chosen || chosenWood || chosenBridge);
     const layerCount = p.woods.reduce((sum, wood) => sum + wood.layers.length, 0);
     const bridgeCount = p.woods.reduce((sum, wood) => sum + wood.bridges.length, 0);
     const { result: r, pending, error } = useGeometry(p);
@@ -200,7 +206,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 setBridgeStart(null);
             }
         }
-        setSelected(wood?.id === id ? null : id);
+        setSelected(id);
         setSelectedBridge(null);
         setEditingBridge(false);
         setSelectedIssue(undefined);
@@ -214,8 +220,11 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     }
 
     function deleteBridge(id: string) {
+        const sheetWasOpen = propertiesSheet.current?.open;
+        if (sheetWasOpen) propertiesSheet.current?.close();
         patchWood({ bridges: activeWood.bridges.filter(bridge => bridge.id !== id) });
         selectLayer(null);
+        if (sheetWasOpen) focusDrawing();
     }
 
     function applyHistory(back: boolean) {
@@ -360,6 +369,17 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         workspace.current?.scrollTo(0, 0);
     }, [view]);
 
+    useEffect(() => {
+        const query = matchMedia(compactWorkspace);
+        const sync = () => {
+            setCompact(query.matches);
+            setEditingBridge(false);
+        };
+        sync();
+        query.addEventListener('change', sync);
+        return () => query.removeEventListener('change', sync);
+    }, []);
+
     function selectView(next: View) {
         if (next === view) return;
         setView(next);
@@ -384,7 +404,10 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     function locateIssue(index: number) {
         const group = r?.assembly[index];
         if (!group) return;
-        selectLayer(sharedIssueMaterial(index) ?? group.materialIds[0]);
+        const materialId = sharedIssueMaterial(index) ?? group.materialIds[0];
+        selectLayer(null);
+        setWoodId(materialId);
+        if (materialId !== activeWood.id) setProposals([]);
         setDrawingBridge(false);
         setBridgeStart(null);
         setSelectedIssue(index);
@@ -430,6 +453,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         setWoodId(wood.id);
         setSelected(wood.layers.at(-1)?.id ?? null);
         setSelectedBridge(null);
+        setDeferInspector(false);
         setEditingBridge(false);
         setDrawingBridge(false);
         setBridgeStart(null);
@@ -510,7 +534,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         while (p.woods.some(wood => wood.name === t("Material {count}", { count: number }))) number++;
         const wood = { ...woodLayer(t("Material {count}", { count: number })), color: p.woods.length % 2 ? '#925e3d' : '#e4c28c' };
         patch({ woods: [...p.woods, wood] });
-        selectLayer(null);
+        selectLayer(wood.id);
         setWoodId(wood.id);
         setDrawingBridge(false);
         setBridgeStart(null);
@@ -553,11 +577,11 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
 
     function deleteSelection() {
         if (chosen) patchWood({ layers: activeWood.layers.filter(layer => layer !== chosen) });
-        else if (p.woods.length > 1) {
+        else if (chosenWood && p.woods.length > 1) {
             const woods = p.woods.filter(wood => wood !== activeWood);
             patch({ woods, hangerLayerId: p.hangerLayerId === activeWood.id ? undefined : p.hangerLayerId });
             setWoodId(woods.at(-1)!.id);
-        }
+        } else return;
         selectLayer(null);
         setDrawingBridge(false);
         setBridgeStart(null);
@@ -616,6 +640,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         const hit = target?.closest('[data-canvas-layer]')?.getAttribute('data-canvas-layer');
         const layer = visibleLayers.find(item => item.id === hit);
         if (!layer) return startPan(e, true);
+        // Keep the drawing under the pointer until the gesture is finished.
+        if (!compact && !showInspector) setDeferInspector(true);
         selectLayer(layer.id);
 
         const below = visibleLayers.slice(0, visibleLayers.indexOf(layer)).reverse().find(item => item.type === 'shape');
@@ -741,6 +767,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         const gesture = drag.current;
         if (gesture?.pointer !== pointer) return;
         drag.current = null;
+        setDeferInspector(false);
         if (gesture.moved) {
             if (commit) remember(gesture.project);
             else previewEdit(gesture.project);
@@ -810,6 +837,20 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         else exitDialog.current?.showModal();
     }
 
+    const inspectorFields = chosenBridge
+        ? <BridgeControls key={chosenBridge.id} bridge={chosenBridge} index={activeWood.bridges.indexOf(chosenBridge)}
+            onChange={next => patchWood({ bridges: activeWood.bridges.map(item => item.id === next.id ? next : item) })}
+            onDelete={() => deleteBridge(chosenBridge.id)} onEdit={setEditingBridge}/>
+        : chosen ? <LayerProperties key={chosen.id} layer={chosen} woods={p.woods} woodId={activeWood.id}
+            onEditModel={chosenModelTrace && (() => {
+                propertiesSheet.current?.close();
+                setModelImport({ materialId: activeWood.id, trace: chosenModelTrace });
+            })}
+            onMove={woodId => placeLayer(chosen.id, { woodId, after: false })} onChange={edit} onText={(text, font) => {
+                if (chosen.type === 'score') act(() => edit({ ...chosen, text, font, paths: textPaths(text, font === 'single') }));
+            }}/>
+        : chosenWood && <WoodProperties key={chosenWood.id} wood={chosenWood} onChange={patchWood}/>;
+
     return <div className="studio">
         {createPortal(<ProjectToolbar onNew={() => newProject(initial([]))} onOpen={() => projectFile.current?.click()}
             onSave={saveProject} onExport={() => selectView('cut')} onUndo={() => applyHistory(true)} onRedo={() => applyHistory(false)}
@@ -855,25 +896,13 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
             }}/></Suspense>}
         <WorkspaceTabs prefix="cutcharm" label={t("CutCharm workflow")} active={view} onSelect={selectView}
             tabs={workflow.map(({ id, label }) => ({ id, label: t(label) }))}/>
-        <div ref={workspace} className="workspace" id="cutcharm-panel" role="tabpanel" aria-labelledby={`cutcharm-tab-${view}`}>
+        <div ref={workspace} className={`workspace${showInspector && !compact ? ' with-inspector' : ''}`}
+            id="cutcharm-panel" role="tabpanel" aria-labelledby={`cutcharm-tab-${view}`}>
             <aside className="workbench-sidebar" aria-label={t("Design controls")} hidden={view !== 'material'}>
-                <LayerStack woods={p.woods} activeWood={activeWood} selected={chosen?.id ?? null} onSelect={selectLayer}
+                <LayerStack woods={p.woods} activeWood={activeWood} selected={chosen?.id ?? chosenWood?.id ?? null} onSelect={selectLayer}
                     onVisibility={setVisibility} onDrop={placeLayer} onAddWood={addWood} onAddShape={setPickerMaterialId}
                     onDuplicate={() => chosen && act(() => append({ ...chosen, id: uid(), name: t("{name} copy", { name: chosen.name }).slice(0, 80) }))}
                     onDelete={deleteSelection}/>
-                <details className="project-controls design-properties" open>
-                    <summary>{t("Properties")}</summary>
-                    <div role="region" aria-label={t("Properties")}>
-                        {chosenBridge ? <BridgeControls key={chosenBridge.id} bridge={chosenBridge} index={activeWood.bridges.indexOf(chosenBridge)}
-                            onChange={next => patchWood({ bridges: activeWood.bridges.map(item => item.id === next.id ? next : item) })}
-                            onDelete={() => deleteBridge(chosenBridge.id)} onEdit={setEditingBridge}/> :
-                            chosen ? <LayerProperties key={chosen.id} layer={chosen} woods={p.woods} woodId={activeWood.id}
-                                onEditModel={chosenModelTrace && (() => setModelImport({ materialId: activeWood.id, trace: chosenModelTrace }))}
-                                onMove={woodId => placeLayer(chosen.id, { woodId, after: false })} onChange={edit} onText={(text, font) => {
-                                if (chosen?.type === 'score') act(() => edit({ ...chosen, text, font, paths: textPaths(text, font === 'single') }));
-                            }}/> : <WoodProperties key={activeWood.id} wood={activeWood} onChange={patchWood}/>}
-                    </div>
-                </details>
                 <details className="project-controls">
                     <summary>{t("Hanging loop")}</summary>
                     <label className="check"><input type="checkbox" checked={p.hanger} onChange={e => patch({ hanger: e.currentTarget.checked })}/>{t("Add hanging loop")}</label>
@@ -931,6 +960,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                         </div>}
                         {view === 'material' && <button type="button" disabled={!preview3d && (!pieceCount || previewUnavailable || drawingBridge)}
                             onClick={() => setShowPreview(!showPreview)}>{t(preview3d ? "Back to drawing" : "3D preview")}</button>}
+                        {compact && showInspector && <button type="button" className="properties-trigger" aria-haspopup="dialog"
+                            aria-controls="cutcharm-properties-sheet" onClick={() => propertiesSheet.current?.showModal()}>{t("Properties")}</button>}
                     </div>
                 </div>
                 <div className="canvas" ref={canvasHost}>
@@ -1022,6 +1053,21 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 </div>
                 <div className="notice" role="status" hidden={!pending && !error && !message}>{pending ? t("Updating geometry…") : (error && t(error)) || notice}</div>
             </div>
+            {showInspector && (compact ? <dialog ref={propertiesSheet} id="cutcharm-properties-sheet"
+                className="suite-dialog properties-sheet" aria-labelledby="cutcharm-properties-title" onClose={() => setEditingBridge(false)}>
+                <header className="inspector-header">
+                    <h2 id="cutcharm-properties-title">{t("Properties")}</h2>
+                    <button type="button" autoFocus aria-label={t("Close")} onClick={() => propertiesSheet.current?.close()}>✕</button>
+                </header>
+                <div className="inspector-fields">{inspectorFields}</div>
+            </dialog> : <section className="design-inspector" aria-labelledby="cutcharm-properties-title">
+                <header className="inspector-header">
+                    <h2 id="cutcharm-properties-title">{t("Properties")}</h2>
+                    <button type="button" aria-label={t("Clear selection")} title={t("Clear selection")}
+                        onClick={() => { selectLayer(null); focusDrawing(); }}>✕</button>
+                </header>
+                <div className="inspector-fields">{inspectorFields}</div>
+            </section>)}
         </div>
     </div>;
 }
@@ -1031,7 +1077,7 @@ function BridgeControls({ bridge, index, onChange, onDelete, onEdit }: {
 }) {
     return <section className="bridge-properties" onFocus={e => { if (e.target instanceof HTMLInputElement) onEdit(true); }}
         onBlur={e => { if (!(e.relatedTarget instanceof HTMLInputElement && e.currentTarget.contains(e.relatedTarget))) onEdit(false); }}>
-        <h2>{t("Bridge {number}", { number: index + 1 })}</h2>
+        <h3>{t("Bridge {number}", { number: index + 1 })}</h3>
         {(['a', 'b'] as const).flatMap(endpoint => (['X', 'Y'] as const).map(axis =>
             <Num key={endpoint + axis} label={t(endpoint === "a" ? "Start {axis}" : "End {axis}", { axis })} value={bridge[endpoint][axis]}
                 min={-500} max={500} onChange={value => onChange({ ...bridge, [endpoint]: { ...bridge[endpoint], [axis]: value } })}/>))}

@@ -153,14 +153,14 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
     const scroll = useRef(0);
     useEffect(() => () => cancelAnimationFrame(scroll.current), []);
     useLayoutEffect(() => {
-        if (contextRow !== (selected ?? activeWood.id)) return;
+        if (!contextRow || contextRow !== selected) return;
         const trigger = list.current?.querySelector<HTMLButtonElement>('.layer.selected .layer-menu-trigger');
         if (trigger && !trigger.nextElementSibling?.matches(':popover-open')) {
             trigger.focus({ preventScroll: true });
             trigger.click();
         }
         setContextRow(null);
-    }, [contextRow, selected, activeWood.id]);
+    }, [contextRow, selected]);
 
     function openContext(event: MouseEvent, id: string) {
         event.preventDefault();
@@ -171,7 +171,9 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
     function runLayerAction(action: () => void) {
         action();
         requestAnimationFrame(() => {
-            list.current?.querySelector<HTMLButtonElement>('.layer.selected :is(.layer-name, .wood-name)')?.focus({ preventScroll: true });
+            const row = list.current?.querySelector<HTMLButtonElement>('.layer.selected :is(.layer-name, .wood-name)') ??
+                list.current?.querySelector<HTMLButtonElement>('.current-wood .wood-name');
+            row?.focus({ preventScroll: true });
         });
     }
     const start = (e: PointerEvent<HTMLButtonElement>, id: string, wood: boolean) => {
@@ -245,15 +247,15 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
         </div>
         <ul className="layers wood-stack" id="cutcharm-layers" ref={list} hidden={!expanded} aria-label={t("Material layers")}>
             {[...woods].reverse().map(wood => <li key={wood.id} data-wood-id={wood.id}>
-                <div data-wood-row="" onContextMenu={event => openContext(event, wood.id)} className={`layer wood-row${activeWood.id === wood.id ? ' current-wood' : ''}${!selected && activeWood.id === wood.id ? ' selected' : ''}${drop?.woodId === wood.id && !drop.layerId ? drop.wood ? dropMark(true) : ' drop-inside' : ''}`}>
+                <div data-wood-row="" onContextMenu={event => openContext(event, wood.id)} className={`layer wood-row${activeWood.id === wood.id ? ' current-wood' : ''}${selected === wood.id ? ' selected' : ''}${drop?.woodId === wood.id && !drop.layerId ? drop.wood ? dropMark(true) : ' drop-inside' : ''}`}>
                     {grip(wood.id, wood.name)}
-                    <button className="wood-name" aria-pressed={!selected && activeWood.id === wood.id} onClick={() => onSelect(wood.id)}>
+                    <button className="wood-name" aria-pressed={selected === wood.id} onClick={() => onSelect(wood.id)}>
                         <span className="wood-swatch" style={{ backgroundColor: wood.color }} aria-hidden="true"/>
                         <strong>{wood.name}</strong><small>{wood.thickness} mm</small>
                     </button>
                     <input className="layer-visible" type="checkbox" checked={wood.visible} aria-label={t("Show {name}", { name: wood.name })}
                         onChange={e => onVisibility(wood.id, e.currentTarget.checked)}/>
-                    {!selected && activeWood.id === wood.id && <LayerMenu name={wood.name} canDelete={woods.length > 1}
+                    {selected === wood.id && <LayerMenu name={wood.name} canDelete={woods.length > 1}
                         onAddShape={() => onAddShape(wood.id)} onDelete={() => runLayerAction(onDelete)}/>}
                 </div>
                 {!!wood.layers.length && <ul className="layers wood-children" aria-label={t("Shapes in {name}", { name: wood.name })}>
@@ -276,7 +278,7 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
 
 export function WoodProperties({ wood, onChange }: { wood: WoodLayer; onChange: (changes: Partial<WoodLayer>) => void }) {
     return <section className="properties">
-        <h2>{t("Material layer")}</h2>
+        <h3>{t("Material layer")}</h3>
         <label className="field"><span>{t("Name")}</span><input value={wood.name} maxLength={80} onChange={e => onChange({ name: e.currentTarget.value })}/></label>
         <Num label={t("Stock thickness (mm)")} value={wood.thickness} min={.5} max={12} step={.5} onChange={thickness => onChange({ thickness })}/>
         <label className="field"><span>{t("Material color")}</span><input type="color" value={wood.color} onChange={e => onChange({ color: e.currentTarget.value })}/></label>
@@ -406,7 +408,7 @@ export function ProceduralShapeFields({ layer, onChange }: { layer: ShapeLayer; 
 }
 
 export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove, onEditModel }: {
-    layer?: Layer;
+    layer: Layer;
     woods: WoodLayer[];
     woodId: string;
     onMove: (woodId: string) => void;
@@ -414,7 +416,6 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
     onText: (text: string, font: 'outline' | 'single') => void;
     onEditModel?: () => void;
 }) {
-    if (!layer) return <section><h2>{t("Properties")}</h2><p className="hint">{t("Select a shape on the canvas or in the list.")}</p></section>;
     const pattern = layer.type === 'shape' ? layerFillPattern(layer) : undefined;
     return <section className="properties">
         <label className="field"><span>{t("Name")}</span><input value={layer.name} maxLength={80} onChange={e => onChange({ ...layer, name: e.currentTarget.value })}/></label>

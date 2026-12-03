@@ -209,6 +209,27 @@ try {
   await expect.poll(() => mark.evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
   await expectConnected();
 
+  const inspector = page.getByRole('region', { name: 'Properties', exact: true });
+  const canvasStage = page.getByRole('region', { name: 'Drawing workspace', exact: true });
+  const loopSummary = page.locator('summary').filter({ hasText: 'Hanging loop' });
+  const connectionsSummary = page.locator('summary').filter({ hasText: 'Connections' });
+  const canvasBox = await canvasStage.boundingBox();
+  const loopTop = (await loopSummary.boundingBox()).y;
+  const connectionsTop = (await connectionsSummary.boundingBox()).y;
+  assert((await inspector.boundingBox()).x >= canvasBox.x + canvasBox.width);
+  const blankCanvasPoint = await screenPoint(preview, 65, 58);
+  await page.mouse.click(blankCanvasPoint.x, blankCanvasPoint.y);
+  await expect(inspector).toBeHidden();
+  assert((await canvasStage.boundingBox()).width > canvasBox.width);
+  const stockRow = page.locator('.wood-name');
+  await stockRow.click();
+  await expect(inspector.getByRole('heading', { name: 'Material layer', exact: true })).toBeVisible();
+  const circle = await screenPoint(preview, 0, 0);
+  await page.mouse.click(circle.x, circle.y);
+  await expect(inspector.getByRole('combobox', { name: 'Fill pattern' })).toBeVisible();
+  assert.equal((await loopSummary.boundingBox()).y, loopTop);
+  assert.equal((await connectionsSummary.boundingBox()).y, connectionsTop);
+
   await expect(button('Add material')).toHaveAttribute('title', 'Add material');
   await expect(button('Add material').locator('svg')).toHaveCount(1);
   await expect(button('Raise layer')).toHaveCount(0);
@@ -1137,6 +1158,7 @@ try {
   await dragTo(anchor, { x: anchor.x - 25, y: anchor.y });
   assert(Math.abs((await screenPoint(preview, 25, 12)).x - panned.x + 25) < 1);
   await button('Pan').click();
+  await button('Fit').click();
   const beforeBlankPan = await viewBox();
   const blank = await preview.evaluate(svg => {
     const box = svg.getBoundingClientRect();
@@ -1590,6 +1612,7 @@ try {
   await button('New').click();
   await openControls('Hanging loop');
   await field('Add hanging loop').uncheck();
+  await stockRow.click();
   await field('Name').fill('Maple');
   await field('Stock thickness (mm)').fill('4');
   await add('Circle', 'Backing disc', 110);
@@ -1668,6 +1691,7 @@ try {
 
   console.log('Checking loop placement on the middle material layer');
   await button('New').click();
+  await page.locator('.wood-name').click();
   await field('Name').fill('Back');
   await add('Circle', 'Backing', 70);
   await button('Add material').click();
@@ -1778,12 +1802,18 @@ try {
   }
   await mobile.setViewportSize({ width: 390, height: 844 });
   const layersToggle = mobile.getByRole('button', { name: 'Layers', exact: true });
-  const propertiesToggle = mobile.locator('.design-properties > summary');
+  const propertiesToggle = mobile.getByRole('button', { name: 'Properties', exact: true });
+  const propertiesSheet = mobile.getByRole('dialog', { name: 'Properties', exact: true });
+  const closeProperties = propertiesSheet.getByRole('button', { name: 'Close', exact: true });
   await layersToggle.tap();
   await expect(mobile.getByRole('list', { name: 'Material layers' })).toBeHidden();
+  await expect(propertiesSheet).toBeHidden();
   await propertiesToggle.tap();
-  await expect(mobile.getByRole('region', { name: 'Properties' })).toBeHidden();
-  await propertiesToggle.tap();
+  await expect(propertiesSheet.getByRole('combobox', { name: 'Fill pattern' })).toBeVisible();
+  await mobile.screenshot({ path: 'test-results/cutcharm-properties-mobile.png' });
+  await mobile.keyboard.press('Escape');
+  await expect(propertiesSheet).toBeHidden();
+  await expect(propertiesToggle).toBeFocused();
   await layersToggle.tap();
   await mobile.getByRole('button', { name: 'Actions for Circle', exact: true }).tap();
   const mobileMenu = mobile.getByRole('menu', { name: 'Actions for Circle', exact: true });
@@ -1802,10 +1832,12 @@ try {
   await mobile.screenshot({ path: 'test-results/cutcharm-shape-picker-mobile.png' });
   await mobilePicker.getByRole('button', { name: 'Christmas tree', exact: true }).tap();
   await mobilePicker.getByRole('button', { name: 'Add shape', exact: true }).tap();
+  await propertiesToggle.tap();
   await mobile.getByRole('combobox', { name: 'Tree style' }).selectOption('detailed');
   await mobile.getByRole('checkbox', { name: 'Add trunk' }).check();
   await mobile.getByRole('button', { name: 'Randomize tree seed' }).tap();
   await expect(mobile.getByLabel('Tree seed', { exact: true })).not.toHaveValue('0');
+  await closeProperties.tap();
   await mobile.getByRole('button', { name: 'Fit', exact: true }).tap();
   for (const handle of ['.scale-handle', '.rotate-handle']) {
     await expect.poll(() => mobile.locator(handle).evaluate(node => node.getBBox().width / (2 * Number(node.getAttribute('r'))))).toBeCloseTo(2, 1);
@@ -1813,14 +1845,18 @@ try {
   await mobile.screenshot({ path: 'test-results/ornament-tree-mobile.png', fullPage: true });
 
   await pickShape(mobile, 'Leaf', 'tap');
+  await propertiesToggle.tap();
   await mobile.getByRole('combobox', { name: 'Leaf style' }).selectOption('ivy');
   await mobile.getByRole('button', { name: 'Randomize leaf seed' }).tap();
   await expect(mobile.getByLabel('Leaf seed', { exact: true })).not.toHaveValue('0');
+  await closeProperties.tap();
 
   await pickShape(mobile, 'Star', 'tap');
   await expect(mobile.locator('.layer-name strong').first()).toHaveText('Star');
+  await propertiesToggle.tap();
   await mobile.getByRole('combobox', { name: 'Mode', exact: true }).selectOption('scoring');
   await expect(mobile.getByRole('combobox', { name: 'Score pattern' })).toBeVisible();
+  await closeProperties.tap();
   await importAsset(mobile, 'Bitmap (PNG, JPG)',
     'checker.png', Buffer.from(pixels, 'base64'), 'image/png');
   const mobileBitmap = mobile.getByRole('dialog', { name: 'Add shape', exact: true });

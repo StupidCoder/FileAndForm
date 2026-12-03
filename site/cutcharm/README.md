@@ -12,10 +12,12 @@ Use **Open** to load a project file exported from Ornament Studio.
 
 ## Workflow
 
-- **Design** is the drawing workspace. Add shapes beside **Layers**, then edit
-  their settings in **Properties** on the same sidebar. Use **Hanging loop**
-  and **Connections** to adjust how the ornament hangs and how its pieces
-  connect. Select a loose piece in **Connections** to highlight it on the canvas.
+- **Design** is the drawing workspace. Add shapes beside **Layers**. Select a
+  shape, material layer, or bridge to show its **Properties** on the right.
+  Click the empty canvas to clear the selection. On a phone, tap **Properties**
+  above the drawing to open the inspector. Use **Hanging loop** and
+  **Connections** below the layer list for hanging and bridge controls.
+  Select a loose piece in **Connections** to highlight it on the canvas.
   **3D preview** in the canvas toolbar shows the assembled ornament. Use
   **Back to drawing** to return to your selection and zoom. On a phone, the
   canvas is above the collapsible sections.
