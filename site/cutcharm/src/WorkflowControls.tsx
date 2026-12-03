@@ -5,58 +5,26 @@ import { MAX_WASTE_GRID_SPACING, MIN_WASTE_GRID_SPACING, type Project, type Wast
 
 type Assembly = ReturnType<typeof compile>['assembly'];
 
-export function ReviewControls({ assembly, woods, pending, selected, bridgeLimit, onSelect, onEditMaterial, hasLoop, loopStatus, onEditLoop }: {
+export function ConnectionIssues({ assembly, woods, pending, selected, onSelect }: {
     assembly: Assembly;
     woods: Project['woods'];
     pending: boolean;
     selected?: number;
-    bridgeLimit: boolean;
     onSelect: (index: number) => void;
-    onEditMaterial: (id: string, drawBridge: boolean) => void;
-    hasLoop: boolean;
-    loopStatus: string;
-    onEditLoop: () => void;
 }) {
-    const active = selected === undefined ? undefined : assembly[selected];
-    const bridgeMaterial = active?.materialIds.find(id =>
-        assembly.some(group => group !== active && group.materialIds.includes(id)));
-    const material = woods.find(wood => wood.id === (bridgeMaterial ?? active?.materialIds[0]));
-    return <aside className="workbench-sidebar" aria-label={t("Review controls")}>
-        <section>
-            <h2>{t("Connections")}</h2>
-            <p className={assembly.length > 1 ? 'issue-text' : 'hint'} role="status">{t(
-                pending ? "Updating geometry…" : assembly.length > 1 ? "Connect all retained pieces before exporting." :
-                    assembly.length === 1 ? "Connected" : "No cut paths in visible materials")}</p>
-            {assembly.length > 1 && <>
-                <ul className="review-issues" aria-label={t("Disconnected pieces")}>
-                    {assembly.slice(1).map(({ materialIds }, index) => <li key={index}>
-                        <button type="button" className="suite-button" aria-pressed={selected === index + 1}
-                            onClick={() => onSelect(index + 1)}>
-                            <strong>{t("Disconnected piece {number}", { number: index + 1 })}</strong>
-                            <small>{materialIds.map(id => woods.find(wood => wood.id === id)?.name).filter(Boolean).join(', ')}</small>
-                        </button>
-                    </li>)}
-                </ul>
-                {material && <div className="review-action">
-                    {!bridgeMaterial && <p className="hint">{t("Move a shape so this piece overlaps its neighboring material.")}</p>}
-                    <button type="button" className="suite-button" disabled={pending}
-                        onClick={() => onEditMaterial(material.id, !!bridgeMaterial && !bridgeLimit)}>
-                        {t(bridgeMaterial && !bridgeLimit ? "Draw bridge" : "Edit material in Design")}
-                    </button>
-                </div>}
-            </>}
-        </section>
-        <section>
-            <h2>{t("Hanging loop")}</h2>
-            {!pending && <p className="hint">{loopStatus}</p>}
-            {assembly.length > 0 && <button type="button" className="suite-button" onClick={onEditLoop}>
-                {t(hasLoop ? "Adjust loop" : "Add hanging loop")}
-            </button>}
-        </section>
-    </aside>;
+    if (assembly.length < 2) return null;
+    return <ul className="connection-issues" aria-label={t("Disconnected pieces")}>
+        {assembly.slice(1).map(({ materialIds }, index) => <li key={index}>
+            <button type="button" className="suite-button" aria-pressed={selected === index + 1} disabled={pending}
+                onClick={() => onSelect(index + 1)}>
+                <strong>{t("Disconnected piece {number}", { number: index + 1 })}</strong>
+                <small>{materialIds.map(id => woods.find(wood => wood.id === id)?.name).filter(Boolean).join(', ')}</small>
+            </button>
+        </li>)}
+    </ul>;
 }
 
-export function CutLayoutControls({ project, waste, layout, pending, connected, geometryError, onChange, onWasteChange, onExport, onReview }: {
+export function CutLayoutControls({ project, waste, layout, pending, connected, geometryError, onChange, onWasteChange, onExport, onConnections }: {
     project: Project;
     waste: WasteRelief;
     layout: ReturnType<typeof cutLayout> | null;
@@ -66,7 +34,7 @@ export function CutLayoutControls({ project, waste, layout, pending, connected, 
     onChange: (changes: Partial<Project>) => void;
     onWasteChange: (changes: Partial<WasteRelief>) => void;
     onExport: () => void;
-    onReview: () => void;
+    onConnections: () => void;
 }) {
     const canExport = !pending && connected && !!layout?.bounds;
     return <aside className="workbench-sidebar" aria-label={t("Cut layout settings")}>
@@ -100,7 +68,7 @@ export function CutLayoutControls({ project, waste, layout, pending, connected, 
             <button type="button" className="suite-button primary" disabled={!canExport} onClick={onExport}>{t("Export SVG")}</button>
             {!pending && !geometryError && !canExport && (layout?.bounds ? <>
                 <p className="issue-text">{t("Connect all retained pieces before exporting.")}</p>
-                <button type="button" className="suite-button" onClick={onReview}>{t("Review connections")}</button>
+                <button type="button" className="suite-button" onClick={onConnections}>{t("Go to Connections")}</button>
             </> : <p className="hint">{t("Add retained material before exporting.")}</p>)}
         </section>
     </aside>;

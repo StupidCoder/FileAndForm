@@ -140,12 +140,12 @@ try {
     if (await exportSvg.isVisible()) await expect(exportSvg).toBeEnabled();
     else {
       await expect(material.first()).toHaveAttribute('d', /^M/);
-      await expect(preview.locator('.review-issue-path')).toHaveCount(0);
+      await expect(preview.locator('.connection-issue-path')).toHaveCount(0);
     }
   };
   const expectDisconnected = async () => {
     await ready();
-    await expect(preview.locator('.review-issue-path').first()).toBeVisible();
+    await expect(preview.locator('.connection-issue-path').first()).toBeVisible();
   };
   const downloadSvg = async () => {
     const previous = workflow.getByRole('tab', { selected: true });
@@ -201,7 +201,7 @@ try {
   await card.click({ position: { x: 24, y: 24 } });
   await expect(page).toHaveURL(new URL(route, origin).href);
   await expect(page.getByRole('heading', { name: 'File & Form - CutCharm', exact: true })).toBeVisible();
-  await expect(workflow.getByRole('tab')).toHaveText(['Design', 'Review', 'Cut layout']);
+  await expect(workflow.getByRole('tab')).toHaveText(['Design', 'Cut layout']);
   await expect(page.getByRole('tabpanel', { name: 'Design' }).getByRole('complementary')).toHaveCount(1);
   await checkProjectLinks();
   const mark = page.locator('.brand-mark');
@@ -885,16 +885,18 @@ try {
   await expect(scoreFill).toHaveAttribute('fill', '#0000ff');
   const solidSvg = await downloadSvg();
   assert(solidSvg.includes(`<g id="score-fill"><path d="${await scoreFill.getAttribute('d')}" fill="#0000ff" fill-rule="evenodd" stroke="none"/>`));
-  await tab('Review').click();
+  await tab('Design').click();
+  await button('Zoom in').click();
+  const drawingView = await preview.getAttribute('viewBox');
   await button('3D preview').click();
   const filledPixels = await canvas.screenshot();
-  await tab('Design').click();
   await field('Show Mark').uncheck();
   await ready();
-  await tab('Review').click();
   assert(!filledPixels.equals(await canvas.screenshot()), 'The filled score must appear on the 3D surface');
-  await tab('Design').click();
   await field('Show Mark').check();
+  await button('Back to drawing').click();
+  await expect(preview).toHaveAttribute('viewBox', drawingView);
+  await expect(field('Name')).toHaveValue('Mark');
   await ready();
   await page.screenshot({ path: 'test-results/ornament-solid-scoring.png' });
   await select('Score pattern').selectOption('crosshatch');
@@ -993,19 +995,22 @@ try {
   await openControls('Connections');
   const connections = page.locator('details.project-controls').filter({ has: page.locator('summary').filter({ hasText: 'Connections' }) });
   await expect(connections.locator('.connection-status')).toHaveText('2 pieces');
-  await expect(connections.getByRole('button')).toHaveText(['Suggest bridges', 'Draw bridge']);
+  await expect(connections.locator('.pair').getByRole('button')).toHaveText(['Suggest bridges', 'Draw bridge']);
   await expect(connections.locator('.field, .hint')).toHaveCount(0);
   await expectDisconnected();
   await button('Export options').click();
   await expect(exportSvg).toBeDisabled();
-  await button('Review connections').click();
-  await expect(tab('Review')).toHaveAttribute('aria-selected', 'true');
-  await expect(canvas).toBeVisible();
-  await page.getByRole('button', { name: /^Disconnected piece 1/ }).click();
-  await expect(button('2D preview')).toHaveAttribute('aria-pressed', 'true');
-  await expect(preview.locator('.review-issue-path.selected')).toBeVisible();
+  await button('Go to Connections').click();
+  await expect(tab('Design')).toHaveAttribute('aria-selected', 'true');
+  await expect(connections.locator('summary')).toBeFocused();
+  const disconnectedPiece = connections.getByRole('button', { name: /^Disconnected piece 1/ });
+  await expect(disconnectedPiece).toHaveAttribute('aria-pressed', 'true');
+  await disconnectedPiece.click();
+  await expect(preview.locator('.connection-issue-path.selected')).toHaveCount(0);
+  await disconnectedPiece.click();
+  await expect(preview.locator('.connection-issue-path.selected')).toBeVisible();
   await expect(preview.locator('.scale-handle')).toHaveCount(0);
-  await page.screenshot({ path: 'test-results/cutcharm-review-issue.png' });
+  await page.screenshot({ path: 'test-results/cutcharm-connection-issue.png' });
   await button('Draw bridge').click();
   await expect(tab('Design')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.stage-footer')).toContainText('Choose the first bridge endpoint');
@@ -1207,7 +1212,6 @@ try {
   await openControls('Hanging loop');
   await expect(select('Loop placement')).toHaveValue('auto');
   await button('Fit').click();
-  await tab('Review').click();
   await button('3D preview').click();
   const front = await canvas.screenshot();
   const upright = await checkWoodPixels(page, front);
@@ -1220,7 +1224,6 @@ try {
   await canvas.hover();
   await page.mouse.wheel(0, -120);
   assert(!orbit.equals(await canvas.screenshot()), 'Scrolling must zoom the model');
-  await button('Adjust loop').click();
   await expect(tab('Design')).toHaveAttribute('aria-selected', 'true');
   await expect(select('Loop placement')).toBeVisible();
   await select('Loop placement').selectOption('manual');
@@ -1232,7 +1235,6 @@ try {
   assert(Math.abs(Number(await marker.getAttribute('cx')) - 71) < .1);
   assert(Math.abs(Number(await marker.getAttribute('cy'))) < .1);
   await page.screenshot({ path: 'test-results/ornament-loop-placement.png' });
-  await tab('Review').click();
   await button('3D preview').click();
   const tilt = await checkWoodPixels(page, await canvas.screenshot());
   assert(tilt.height > tilt.width * 1.5, 'A side-mounted ellipse must hang vertically');
@@ -1246,10 +1248,9 @@ try {
     };
   });
   await noWebGL.goto(new URL(route, origin).href);
-  await noWebGL.getByRole('tab', { name: 'Review', exact: true }).click();
+  await noWebGL.getByRole('button', { name: '3D preview', exact: true }).click();
   await expect(noWebGL.getByText('3D preview needs WebGL.')).toBeVisible();
-  await expect(noWebGL.getByRole('button', { name: '2D preview', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await noWebGL.getByRole('tab', { name: 'Design', exact: true }).click();
+  await expect(noWebGL.getByRole('img', { name: 'Ornament design preview' })).toBeVisible();
   const modelFixture = animatedGLB();
   await importAsset(noWebGL, 'Vector from 3D model', 'fixture.glb', modelFixture, 'model/gltf-binary');
   await expect(noWebGL.getByRole('dialog', { name: 'Select 3D model' }).getByRole('status')).toHaveText('Model import needs WebGL. You can still import a bitmap.');
@@ -1621,17 +1622,13 @@ try {
   await expect(woodNames).toHaveText(['Walnut', 'Maple']);
   await ready();
 
-  await tab('Review').click();
   await button('3D preview').click();
   const stacked = await canvas.screenshot();
   await checkWoodPixels(page, stacked);
   await page.screenshot({ path: 'test-results/ornament-woods-3d.png' });
-  await tab('Design').click();
   await field('Show Walnut').uncheck();
   await ready();
-  await tab('Review').click();
   assert(!stacked.equals(await canvas.screenshot()), 'The front wood must render as a separate slab');
-  await tab('Design').click();
   await field('Show Walnut').check();
   await ready();
 
@@ -1680,7 +1677,6 @@ try {
   await page.reload();
   await openControls('Hanging loop');
   await expect(loopMaterial.locator('option:checked')).toHaveText('Middle');
-  await tab('Review').click();
   await button('3D preview').click();
   await expect(canvas).toBeVisible();
 
@@ -1894,8 +1890,8 @@ try {
   await mobile.locator('.layer.selected[data-layer-id] .layer-menu-trigger').tap();
   await expect(mobile.getByRole('menu').getByRole('menuitem')).toHaveText(['Form duplizieren', 'Form löschen']);
   await mobile.keyboard.press('Escape');
-  await mobileTab('Prüfen').tap();
-  await expect(mobile.getByRole('button', { name: '3D-Vorschau' })).toHaveAttribute('aria-pressed', 'true');
+  await mobile.getByRole('button', { name: '3D-Vorschau', exact: true }).tap();
+  await expect(mobile.getByRole('button', { name: 'Zurück zur Zeichnung' })).toBeVisible();
   await expect(mobile.locator('.three-preview canvas')).toBeVisible();
   await expect(mobile.locator('.three-preview')).toHaveCSS('background-color', 'rgb(25, 45, 37)');
   await mobile.screenshot({ path: 'test-results/cutcharm-dark-mobile-de.png' });

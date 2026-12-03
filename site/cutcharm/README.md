@@ -14,16 +14,16 @@ Use **Open** to load a project file exported from Ornament Studio.
 
 - **Design** is the drawing workspace. Add shapes beside **Layers**, then edit
   their settings in **Properties** on the same sidebar. Use **Hanging loop**
-  and **Connections** for edits that affect how the ornament hangs or stays
-  together. On a phone, the canvas is above the collapsible sections.
-- **Review** previews the assembled ornament in 3D and reports whether it is
-  connected and how it hangs. Select a disconnected piece to locate it in 2D.
-  From its entry, start drawing a bridge on the relevant material or return to
-  Design to adjust the material when the pieces are on separate sheets.
+  and **Connections** to adjust how the ornament hangs and how its pieces
+  connect. Select a loose piece in **Connections** to highlight it on the canvas.
+  **3D preview** in the canvas toolbar shows the assembled ornament. Use
+  **Back to drawing** to return to your selection and zoom. On a phone, the
+  canvas is above the collapsible sections.
 - **Cut layout** places all visible material layers side by side. Set cut and
   score colors, guides, and waste relief beside the preview, then use
   **Export SVG** to download one file. The header's **Export options** button
-  opens this tab.
+  opens this tab. If a loose piece blocks export, **Go to Connections** opens
+  its controls and highlights the first loose piece in Design.
 
 ## Draw and arrange
 
@@ -232,8 +232,9 @@ requires WebGL. GLB import supports uncompressed meshes.
 
 ## Fabrication
 
-Select a material layer and open **Connections** to check the piece count,
-suggest bridges, or draw a bridge with two points.
+Open **Connections** to check the piece count, suggest bridges, or draw a
+bridge with two points. Select a disconnected piece to show it on the canvas
+and activate the relevant material.
 Bridge ends extend into the material where there is room, so the sides stay
 parallel through the joint. Click a bridge in Design to change its width or
 endpoint coordinates in Properties. You can also drag either endpoint handle.
@@ -255,11 +256,11 @@ The hole stays clear through all intersecting sheets.
 New projects use a 2 mm hole and a 2 mm loop wall. The hole is cleared through
 any overlapping layers. Automatic placement uses the thickness-weighted center
 of the assembly and assumes the same density for each layer. For manual
-placement, drag the loop handle in Design. The 3D preview in **Review** rotates the model
+placement, drag the loop handle in Design. **3D preview** rotates the model
 about the hole to show its resting angle. Optional sway respects reduced-motion
 preferences. If automatic placement leaves a tilt, the editor reports it.
 
-**Design** and **Review** show the assembled stack. **Cut layout** places
+**Design** shows the assembled stack. **Cut layout** places
 all visible material layers with cut geometry side by side, with 10 mm between
 the sheet outlines. **Export SVG** downloads the entire layout as one SVG in
 millimetres, with named groups for the materials and separate cut, scored line,

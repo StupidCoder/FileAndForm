@@ -19,7 +19,7 @@ import type { ModelFiles, ModelSelection } from '../../shared/model-recipe';
 import type { TracedArtwork, VectorizationSettings } from '../../shared/TraceDialog';
 import type { ModelTrace } from './ModelTrace';
 import { ProjectToolbar } from './ProjectToolbar';
-import { CutLayoutControls, ReviewControls } from './WorkflowControls';
+import { ConnectionIssues, CutLayoutControls } from './WorkflowControls';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
 import { mountHeader } from '../../shared/header.js';
 import { mountFooter } from '../../shared/footer.js';
@@ -33,9 +33,9 @@ const recoveryKey = 'playground-ornament-v2';
 const recoveryDirtyKey = 'cutcharm.recoveryDirty';
 const defaultFrame = { x: -75, y: -75, w: 150, h: 150 };
 const defaultCamera = { zoom: 1, offset: { X: 0, Y: 0 } };
-const defaultCameras = { material: defaultCamera, review: defaultCamera, cut: defaultCamera };
+const defaultCameras = { material: defaultCamera, cut: defaultCamera };
 const workflow = [
-    { id: 'material', label: 'Design' }, { id: 'review', label: 'Review' }, { id: 'cut', label: 'Cut layout' },
+    { id: 'material', label: 'Design' }, { id: 'cut', label: 'Cut layout' },
 ] as const;
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 const arrows: Record<string, Point> = {
@@ -96,8 +96,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [selectedBridge, setSelectedBridge] = useState<string | null>(null);
     const [editingBridge, setEditingBridge] = useState(false);
     const [view, setView] = useState<View>('material');
-    const [reviewMode, setReviewMode] = useState<'2d' | '3d'>('3d');
-    const [reviewIssue, setReviewIssue] = useState<number>();
+    const [showPreview, setShowPreview] = useState(false);
+    const [selectedIssue, setSelectedIssue] = useState<number>();
     const [previewUnavailable, setPreviewUnavailable] = useState(false);
     const [sway, setSway] = useState(true);
     const [message, setMessage] = useState<string | { key: string; count: number }>('');
@@ -123,8 +123,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const svg = useRef<SVGSVGElement>(null);
     const canvasHost = useRef<HTMLDivElement>(null);
     const workspace = useRef<HTMLDivElement>(null);
-    const loopControls = useRef<HTMLDetailsElement>(null);
-    const properties = useRef<HTMLDetailsElement>(null);
+    const connections = useRef<HTMLDetailsElement>(null);
     const drag = useRef<Drag | null>(null);
     const panDrag = useRef<{ pointer: number; start: Point; offset: Point; units: number; deselectOnClick: boolean; moved: boolean } | null>(null);
     const fitPending = useRef(true);
@@ -144,14 +143,14 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const bridgeCount = p.woods.reduce((sum, wood) => sum + wood.bridges.length, 0);
     const { result: r, pending, error } = useGeometry(p);
     const layout = useMemo(() => r && cutLayout(p.woods, r), [p.woods, r]);
-    const viewport = view === 'cut' ? layout?.bounds ?? defaultFrame : view === 'review' ? r?.bounds ?? defaultFrame : frame;
+    const viewport = view === 'cut' ? layout?.bounds ?? defaultFrame : frame;
     const baseSpan = view !== 'material'
         ? Math.max(viewport.w / Math.max(1, canvasAspect), viewport.h / Math.max(1, 1 / canvasAspect), 24) * 1.22
         : Math.max(viewport.w, viewport.h, 24) * 1.22;
     const activeCut = r?.woods.find(wood => wood.id === activeWood.id);
     const wasteRelief = p.wasteRelief ?? DEFAULT_WASTE_RELIEF;
     const hanging = p.hanger ? r?.hanging : null;
-    const preview3d = view === 'review' && reviewMode === '3d' && !previewUnavailable;
+    const preview3d = view === 'material' && showPreview;
     const track = useMemo(() => hanging && perimeter(hanging.track), [hanging]);
     const loopPosition = p.hangerPosition ?? hanging?.position ?? 0;
     const showLoop = track && view === 'material' && p.hangerMode === 'manual' && !drawingBridge;
@@ -179,6 +178,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     function previewEdit(next: Project) {
         setP(next);
         setProposals([]);
+        setSelectedIssue(undefined);
     }
 
     function update(next: Project) {
@@ -203,12 +203,14 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         setSelected(wood?.id === id ? null : id);
         setSelectedBridge(null);
         setEditingBridge(false);
+        setSelectedIssue(undefined);
     }
 
     function selectBridge(id: string) {
         setSelected(null);
         setSelectedBridge(id);
         setEditingBridge(false);
+        setSelectedIssue(undefined);
     }
 
     function deleteBridge(id: string) {
@@ -336,7 +338,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                 return;
             }
             const delta = arrows[event.key];
-            if (!delta || !activeWood.visible || !chosen?.visible || view !== 'material' || drag.current || drawingBridge || event.altKey || event.ctrlKey || event.metaKey) return;
+            if (!delta || !activeWood.visible || !chosen?.visible || view !== 'material' || preview3d ||
+                drag.current || drawingBridge || event.altKey || event.ctrlKey || event.metaKey) return;
             event.preventDefault();
             const step = event.shiftKey ? 5 : .5;
             edit({ ...chosen, x: clamp(chosen.x + delta.X * step, -400, 400), y: clamp(chosen.y + delta.Y * step, -400, 400) });
@@ -360,6 +363,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     function selectView(next: View) {
         if (next === view) return;
         setView(next);
+        setShowPreview(false);
         setEditingBridge(false);
         setDrawingBridge(false);
         setBridgeStart(null);
@@ -367,31 +371,54 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
 
     const fallbackTo2d = useCallback(() => {
         setPreviewUnavailable(true);
-        setReviewMode('2d');
+        setShowPreview(false);
+        setMessage('3D preview needs WebGL.');
     }, []);
 
-    function focusDesignPanel(panel: HTMLDetailsElement | null) {
-        if (!panel) return;
-        panel.open = true;
-        panel.querySelector('summary')?.focus({ preventScroll: true });
-        panel.scrollIntoView({ block: 'nearest' });
+    function sharedIssueMaterial(index: number | undefined) {
+        const group = index === undefined ? undefined : r?.assembly[index];
+        return group?.materialIds.find(id =>
+            r?.assembly.some(neighbor => neighbor !== group && neighbor.materialIds.includes(id)));
     }
 
-    function reviewLoop() {
-        if (!p.hanger) patch({ hanger: true });
-        selectView('material');
-        requestAnimationFrame(() => focusDesignPanel(loopControls.current));
-    }
-
-    function editReviewedMaterial(id: string, drawBridge: boolean) {
-        selectLayer(id);
-        selectView('material');
+    function locateIssue(index: number) {
+        const group = r?.assembly[index];
+        if (!group) return;
+        selectLayer(sharedIssueMaterial(index) ?? group.materialIds[0]);
+        setDrawingBridge(false);
+        setBridgeStart(null);
+        setSelectedIssue(index);
+        setShowPreview(false);
         fitDesign();
-        if (drawBridge) {
-            setDrawingBridge(true);
-            setPanMode(false);
-            requestAnimationFrame(() => svg.current?.focus({ preventScroll: true }));
-        } else requestAnimationFrame(() => focusDesignPanel(properties.current));
+    }
+
+    function openConnections() {
+        selectView('material');
+        if (r && r.assembly.length > 1) locateIssue(selectedIssue ?? 1);
+        requestAnimationFrame(() => {
+            const panel = connections.current;
+            if (!panel) return;
+            panel.open = true;
+            panel.querySelector('summary')?.focus({ preventScroll: true });
+            panel.scrollIntoView({ block: 'nearest' });
+        });
+    }
+
+    function focusDrawing() {
+        requestAnimationFrame(() => {
+            svg.current?.focus({ preventScroll: true });
+            svg.current?.scrollIntoView({ block: 'nearest' });
+        });
+    }
+
+    function toggleBridgeDrawing() {
+        setDrawingBridge(!drawingBridge);
+        setBridgeStart(null);
+        setPanMode(false);
+        if (!drawingBridge) {
+            setShowPreview(false);
+            focusDrawing();
+        }
     }
 
     function newProject(next: Project) {
@@ -407,8 +434,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         setDrawingBridge(false);
         setBridgeStart(null);
         setCameras(defaultCameras);
-        setReviewMode(previewUnavailable ? '2d' : '3d');
-        setReviewIssue(undefined);
+        setShowPreview(false);
         selectView('material');
         setMessage('');
     }
@@ -732,6 +758,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
             setProposals(bridges);
             setDrawingBridge(false);
             setBridgeStart(null);
+            if (bridges.length && preview3d) setShowPreview(false);
             setMessage(bridges.length ? 'Review and accept the blue bridges.' : 'Draw a bridge to connect the remaining pieces.');
         } catch (error) {
             if (source === current.current && activeWoodRef.current === id) setMessage((error as Error).message);
@@ -749,16 +776,13 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const pieceCount = r?.parts.length ?? 0;
     const renderedWoods = (view === 'cut' ? layout?.sections : r?.woods) ?? [];
     const displayBounds = view === 'cut' ? layout?.bounds : pieceCount ? r?.bounds : undefined;
-    const selectedIssue = pieceCount > 1 && reviewIssue !== undefined ? Math.min(reviewIssue, pieceCount - 1) : undefined;
-    const loopStatus = !p.hanger ? t("No hanging loop") :
-        !hanging ? t("The selected layer needs visible material for the loop.") :
-        connected ? resting : t("Connect loose pieces to confirm the hanging angle.");
+    const separateMaterialIssue = selectedIssue !== undefined && !sharedIssueMaterial(selectedIssue);
+    const loopStatus = connected ? resting : t("Connect loose pieces to confirm the hanging angle.");
     let stageHint = chosen ? 'Drag to move · Arrow keys nudge 0.5 mm' : 'Select a shape to edit';
     if (showLoop) stageHint = 'Drag the loop along the outline';
     if (chosenBridge) stageHint = 'Drag the bridge ends · Delete to remove';
     if (view !== 'material' || panMode || spaceHeld || panning) stageHint = 'Drag to pan · Scroll to zoom';
     if (preview3d) stageHint = 'Drag to orbit · Scroll to zoom';
-    if (view === 'review' && previewUnavailable) stageHint = '3D preview needs WebGL.';
     if (drawingBridge) stageHint = bridgeStart ? 'Choose the second bridge endpoint' : 'Choose the first bridge endpoint';
 
     function exportLayout() {
@@ -837,7 +861,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                     onVisibility={setVisibility} onDrop={placeLayer} onAddWood={addWood} onAddShape={setPickerMaterialId}
                     onDuplicate={() => chosen && act(() => append({ ...chosen, id: uid(), name: t("{name} copy", { name: chosen.name }).slice(0, 80) }))}
                     onDelete={deleteSelection}/>
-                <details className="project-controls design-properties" open ref={properties}>
+                <details className="project-controls design-properties" open>
                     <summary>{t("Properties")}</summary>
                     <div role="region" aria-label={t("Properties")}>
                         {chosenBridge ? <BridgeControls key={chosenBridge.id} bridge={chosenBridge} index={activeWood.bridges.indexOf(chosenBridge)}
@@ -850,13 +874,16 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                             }}/> : <WoodProperties key={activeWood.id} wood={activeWood} onChange={patchWood}/>}
                     </div>
                 </details>
-                <details className="project-controls" ref={loopControls}>
+                <details className="project-controls">
                     <summary>{t("Hanging loop")}</summary>
                     <label className="check"><input type="checkbox" checked={p.hanger} onChange={e => patch({ hanger: e.currentTarget.checked })}/>{t("Add hanging loop")}</label>
                     {p.hanger && <>
                         <label className="field"><span>{t("Loop placement")}</span><select value={p.hangerMode} onChange={e => {
                             if (e.currentTarget.value === 'auto') patch({ hangerMode: 'auto' });
-                            else patch({ hangerMode: 'manual', hangerPosition: loopPosition });
+                            else {
+                                patch({ hangerMode: 'manual', hangerPosition: loopPosition });
+                                setShowPreview(false);
+                            }
                         }}><option value="auto">{t("Automatic")}</option><option value="manual">{t("Manual")}</option></select></label>
                         <label className="field"><span>{t("Loop material")}</span>
                             <select value={p.hangerLayerId ?? ''} onChange={e => patch({ hangerLayerId: e.currentTarget.value || undefined })}>
@@ -868,14 +895,19 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                         <Num label={t("Loop wall (mm)")} value={p.rim} min={1} max={10} step={.5} onChange={rim => patch({ rim })}/>
                         {p.hangerLayerId !== undefined && !pending && !hanging &&
                             <p className="hint">{t("The selected layer needs visible material for the loop.")}</p>}
-                        {hanging && !pending && <p className="hint">{connected ? resting : t("Connect loose pieces to confirm the hanging angle.")}</p>}
+                        {hanging && !pending && <p className="hint">{loopStatus}</p>}
                     </>}
                 </details>
-                <details className="project-controls">
+                <details className="project-controls" ref={connections}>
                     <summary>{t("Connections")} <span className={`connection-status ${connected ? 'good' : ''}`}>{connected ? t("Connected") : pieceCount ? t("{count} pieces", { count: pieceCount }) : ''}</span></summary>
-                    <div className="pair">
-                        <button disabled={pending || searchingBridges || (activeCut?.parts.length ?? 0) < 2 || bridgeCount >= 100} onClick={() => void findBridges()}>{t("Suggest bridges")}</button>
-                        <button disabled={!drawingBridge && (pending || !activeCut || bridgeCount >= 100)} onClick={() => { setDrawingBridge(!drawingBridge); setBridgeStart(null); setPanMode(false); }}>{drawingBridge ? t("Cancel bridge") : t("Draw bridge")}</button>
+                    <ConnectionIssues assembly={r?.assembly ?? []} woods={p.woods} pending={pending} selected={selectedIssue}
+                        onSelect={index => index === selectedIssue ? setSelectedIssue(undefined) : locateIssue(index)}/>
+                    {separateMaterialIssue && <p className="hint">{t("Move a shape so this piece overlaps its neighboring material.")}</p>}
+                    <div className="pair connection-actions">
+                        <button disabled={pending || searchingBridges || (activeCut?.parts.length ?? 0) < 2 || bridgeCount >= 100 || separateMaterialIssue}
+                            onClick={() => void findBridges()}>{t("Suggest bridges")}</button>
+                        <button disabled={!drawingBridge && (pending || !activeCut || bridgeCount >= 100 || separateMaterialIssue)}
+                            onClick={toggleBridgeDrawing}>{drawingBridge ? t("Cancel bridge") : t("Draw bridge")}</button>
                     </div>
                     {!!proposals.length && <div className="pair">
                         <button onClick={() => { patchWood({ bridges: [...activeWood.bridges, ...proposals.slice(0, 100 - bridgeCount)] }); setMessage(''); }}>{t("Accept {count}", { count: Math.min(proposals.length, 100 - bridgeCount) })}</button>
@@ -883,34 +915,26 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                     </div>}
                 </details>
             </aside>
-            {view === 'review' && <ReviewControls assembly={r?.assembly ?? []} woods={p.woods} pending={pending}
-                selected={reviewMode === '2d' ? selectedIssue : undefined} bridgeLimit={bridgeCount >= 100}
-                onSelect={index => {
-                    setReviewIssue(index);
-                    setReviewMode('2d');
-                    setCamera(defaultCamera);
-                }} onEditMaterial={editReviewedMaterial} hasLoop={p.hanger} loopStatus={loopStatus} onEditLoop={reviewLoop}/>}
             {view === 'cut' && <CutLayoutControls project={p} waste={wasteRelief} layout={layout} pending={pending} connected={connected}
                 geometryError={error} onChange={patch} onWasteChange={updateWasteRelief} onExport={exportLayout}
-                onReview={() => selectView('review')}/>}
+                onConnections={openConnections}/>}
             <div className="stage" role="region" aria-label={t("Drawing workspace")}>
                 <div className="viewbar">
-                    {view === 'review' ? <div className="review-modes" role="group" aria-label={t("Preview")}>
-                        <button type="button" aria-pressed={reviewMode === '3d'} disabled={previewUnavailable}
-                            onClick={() => setReviewMode('3d')}>{t("3D preview")}</button>
-                        <button type="button" aria-pressed={reviewMode === '2d'}
-                            onClick={() => setReviewMode('2d')}>{t("2D preview")}</button>
-                    </div> : <h2>{t(view === 'material' ? "Design canvas" : "Cut preview")}</h2>}
-                    {preview3d ? <label className="check"><input type="checkbox" checked={sway} onChange={e => setSway(e.currentTarget.checked)}/>{t("Sway")}</label> :
-                        <div className="zoom">
+                    <h2>{t(preview3d ? "3D preview" : view === 'material' ? "Design canvas" : "Cut preview")}</h2>
+                    <div className="stage-tools">
+                        {preview3d ? hanging && <label className="check"><input type="checkbox" checked={sway}
+                            onChange={e => setSway(e.currentTarget.checked)}/>{t("Sway")}</label> : <div className="zoom">
                             {view === 'material' && <button className="pan-tool" aria-pressed={panMode} title={t("Pan canvas (hold Space or drag with middle button)")} onClick={() => setPanMode(!panMode)}>{t("Pan")}</button>}
                             <button aria-label={t("Zoom out")} onClick={() => zoomBy(1 / 1.2)}>−</button>
                             <button onClick={fit}>{t("Fit")}</button>
                             <button aria-label={t("Zoom in")} onClick={() => zoomBy(1.2)}>+</button>
                         </div>}
+                        {view === 'material' && <button type="button" disabled={!preview3d && (!pieceCount || previewUnavailable || drawingBridge)}
+                            onClick={() => setShowPreview(!showPreview)}>{t(preview3d ? "Back to drawing" : "3D preview")}</button>}
+                    </div>
                 </div>
                 <div className="canvas" ref={canvasHost}>
-                    {preview3d && pieceCount > 0 && r ? <Preview result={r} sway={sway} onUnavailable={fallbackTo2d}/> :
+                    {preview3d ? pieceCount > 0 && r && <Preview result={r} sway={sway} onUnavailable={fallbackTo2d}/> :
                     <svg ref={svg} tabIndex={0} role="img" aria-label={t("Ornament design preview")}
                         className={panning ? 'panning' : panMode || spaceHeld || view !== 'material' ? 'can-pan' : drawingBridge ? 'drawing-bridge' : undefined}
                         viewBox={`${left} ${top} ${span} ${span}`} onPointerDown={pointerDown} onPointerMove={pointerMove}
@@ -940,7 +964,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                             </g>)}
                         </g>}
                         {view !== 'cut' && r?.parts.slice(1).map((part, i) => <path key={i} d={pathData(part)}
-                            className={view === 'review' && selectedIssue === i + 1 ? 'review-issue-path selected' : 'review-issue-path'}
+                            className={selectedIssue === i + 1 ? 'connection-issue-path selected' : 'connection-issue-path'}
                             fillRule="evenodd" vectorEffect="non-scaling-stroke" pointerEvents="none"/>)}
                         {view === 'material' && proposals.map(bridge => <path key={bridge.id} d={pathData([[bridge.a, bridge.b]], false)} stroke="#3a91c1" opacity=".8" strokeWidth={bridge.width}/>)}
                         {view === 'material' && visibleLayers.map(layer => <path key={layer.id}
@@ -989,9 +1013,11 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                     </svg>}
                     {!layerCount && <div className="empty-canvas">{t("Add a shape to start")}</div>}
                     {!!layerCount && view === 'cut' && !pending && !layout?.bounds && <div className="empty-canvas">{t("No cut paths in visible materials")}</div>}
+                    {!!layerCount && preview3d && !pending && !pieceCount && <div className="empty-canvas">{t("No cut paths in visible materials")}</div>}
                 </div>
                 <div className="stage-footer">
                     <span>{displayBounds ? `${displayBounds.w.toFixed(1)} × ${displayBounds.h.toFixed(1)} mm` : t("Millimetres")}</span>
+                    {preview3d && hanging && !pending && <span>{loopStatus}</span>}
                     <span>{t(stageHint)}</span>
                 </div>
                 <div className="notice" role="status" hidden={!pending && !error && !message}>{pending ? t("Updating geometry…") : (error && t(error)) || notice}</div>

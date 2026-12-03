@@ -123,17 +123,17 @@
 .design-properties > summary { font: 700 1.33rem/1.12 var(--display); }
 .design-properties .properties, .design-properties .bridge-properties { padding-top: 6px; }
 .issue-text { color: var(--caution); font-size: 13px; line-height: 1.45; margin: 8px 0; }
-.review-issues { display: grid; gap: 6px; list-style: none; margin: 12px 0; padding: 0; }
-.review-issues .suite-button {
+.connection-issues { display: grid; gap: 6px; list-style: none; margin: 10px 0; padding: 3px; margin-inline: -3px; max-height: 13rem; overflow: auto; }
+.connection-issues .suite-button {
     display: grid; gap: 3px; width: 100%; padding: 7px 10px; text-align: start;
     box-shadow: inset 3px 0 var(--caution);
 }
-.review-issues .suite-button:is([aria-pressed="true"], :hover, :focus-visible), .review-modes button[aria-pressed="true"] {
+.connection-issues .suite-button:is([aria-pressed="true"], :hover, :focus-visible) {
     background: var(--selected); border-color: var(--accent); color: var(--ink);
 }
-.review-issues small { color: var(--muted); overflow-wrap: anywhere; }
-.review-issue-path { fill: #df6848; fill-opacity: .48; }
-.review-issue-path.selected { fill-opacity: .72; stroke: var(--caution); stroke-width: 2; }
+.connection-issues small { color: var(--muted); overflow-wrap: anywhere; }
+.connection-issue-path { fill: #df6848; fill-opacity: .48; }
+.connection-issue-path.selected { fill-opacity: .72; stroke: var(--caution); stroke-width: 2; }
 .connection-status { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--caution); }
 .connection-status.good { color: var(--pine); }
 .project-controls > .check { margin-top: 9px; }
@@ -163,7 +163,8 @@
 .viewbar button { min-height: 32px; font-size: 13px; padding: 4px 8px; }
 .studio .add-shape { display: inline-flex; align-items: center; gap: 4px; min-height: 33px; white-space: nowrap; }
 .add-shape svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.review-modes, .zoom { display: flex; flex-wrap: wrap; gap: 4px; }
+.stage-tools, .zoom { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.stage-tools { justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
 .canvas { flex: 1; min-height: 190px; position: relative; overflow: hidden; }
 .cut-layout-guides { fill: none; stroke: var(--muted); stroke-width: 1.25; pointer-events: none; }
 .cut-layout-label > path { stroke-linecap: round; stroke-linejoin: round; }
@@ -211,7 +212,7 @@
     .bridge-hit { stroke-width: 28; }
 }
 .stage-footer, .notice { color: var(--muted); font-size: 12px; padding: 8px 12px; border-top: 1px solid var(--edge); }
-.stage-footer { display: flex; justify-content: space-between; gap: 12px; }
+.stage-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 .notice { position: absolute; bottom: 40px; right: 10px; max-width: calc(100% - 20px); border: 1px solid var(--edge); border-radius: 5px; background: var(--panel); pointer-events: none; }
 
 @media (max-width: 800px) {
