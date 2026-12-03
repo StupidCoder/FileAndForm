@@ -180,7 +180,7 @@ as one undoable edit.
 
 ## 3D model import
 
-To add a new model, choose **Add shape → Import → 3D model**. Open a self-contained GLB 2.0
+To add a new model trace, choose **Add shape → Import → Vector from 3D model**. Open a self-contained GLB 2.0
 file up to 512 MB, or a binary or ASCII STL or a polygonal OBJ up to
 160 MB. STL and OBJ open as static meshes. You can also choose a bundled
 sample or configure a procedural model. Click **Vectorize** to preview and

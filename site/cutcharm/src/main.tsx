@@ -806,7 +806,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                         id: kind, label: t(importOptions[kind].label), icon: shapeIcons[kind],
                         onChoose: () => chooseImport(kind, pickerMaterial.id),
                     })),
-                    { id: 'model', label: t("3D model"), icon: shapeIcons.model,
+                    { id: 'model', label: t("Vector from 3D model"), icon: shapeIcons.model,
                         onChoose: () => setModelImport({ materialId: pickerMaterial.id }) },
                 ] },
             ]}/>}

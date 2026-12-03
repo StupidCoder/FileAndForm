@@ -115,7 +115,7 @@ language, register its name in `preferences.js`, add the shared strings in
 ### 3D model import dialog
 
 Open the shared selector with **Select 3D model** in ChromaCarve and SliceStack,
-or **Add shape → Import → 3D model** in CutCharm. Choose a local GLB, STL, or
+or **Add shape → Import → Vector from 3D model** in CutCharm. Choose a local GLB, STL, or
 OBJ, a bundled sample, or a procedural model. Procedural models expose their
 shape parameters in the selector.
 Animated GLBs offer animation and pose controls. Orient the preview by orbiting
