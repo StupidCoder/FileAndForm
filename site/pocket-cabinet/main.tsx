@@ -6,26 +6,19 @@ import { useLanguage } from '../shared/locale';
 import { mountHeader } from '../shared/header.js';
 import { ProjectButton } from '../shared/ProjectButton';
 import { mountFooter } from '../shared/footer.js';
-import type { ArtworkId, ExtractionReply, ExtractionRequest } from './extraction.worker';
+import { games, randomHint, type Artwork, type ArtworkId, type GameId } from './games';
+import type { ExtractionReply, ExtractionRequest } from './extraction.worker';
 import { t } from './messages';
 import mark from './cabinet-mark.svg';
 import '../shared/editor-header.css';
 import '../shared/import-dialog.css';
 import './styles.css';
 
-const artworks: { id: ArtworkId; name: string; tone: string; motif: 'gem' | 'flower' | 'star' | 'moon' | 'wand' }[] = [
-    { id: 'kinopio', name: 'Captain Toad', tone: 'amber', motif: 'gem' },
-    { id: 'kinopico', name: 'Toadette', tone: 'pink', motif: 'flower' },
-    { id: 'goal-star', name: 'Goal Star', tone: 'mint', motif: 'star' },
-    { id: 'boo', name: 'Boo', tone: 'lilac', motif: 'moon' },
-    { id: 'magikoopa', name: 'Magikoopa', tone: 'blue', motif: 'wand' },
-];
-
 const errors = {
     unsupported: 'Nothing unlocked this time. Try another game image.',
     encrypted: 'This cartridge is still locked. Choose an already decrypted image.',
     damaged: 'This image looks incomplete. Try a fresh copy.',
-    extraction: 'This model got stuck in the cartridge. Try selecting it again.',
+    extraction: 'This model got stuck in the game. Try selecting it again.',
 };
 
 function CabinetIllustration({ searching }: { searching: boolean }) {
@@ -46,25 +39,32 @@ function CabinetIllustration({ searching }: { searching: boolean }) {
     </svg>;
 }
 
-function Motif({ name }: { name: (typeof artworks)[number]['motif'] }) {
+function Motif({ name }: { name: Artwork['motif'] }) {
     return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"
         strokeLinejoin="round" aria-hidden="true">
         {name === 'gem' && <path d="m3 9 4-5h10l4 5-9 11L3 9Zm0 0h18m-14-5 2 5 3 11 3-11 2-5"/>}
         {name === 'flower' && <><path d="M12 5c2-5 7-2 6 2 5 0 6 6 1 8 3 4-2 8-6 4-4 4-9 0-6-4-5-2-4-8 1-8-1-4 4-7 4-2Z"/><circle cx="12" cy="12" r="2"/></>}
         {name === 'moon' && <path d="M17.5 16.3 20 16a8.6 8.6 0 1 1-10-12.5c-1.6 6.8 2.4 12.1 7.5 12.8Z"/>}
         {name === 'wand' && <path d="m5 19 9-9 2 2-9 9-2-2Zm8-15v3m5-4v3m1 4h3m-3 5h3" strokeLinecap="round"/>}
+        {name === 'bolt' && <path d="m13 2-8 12h6l-1 8 9-12h-6z"/>}
+        {name === 'paw' && <><path d="M7 18c0-2 2-5 5-5s5 3 5 5c0 3-4 2-5 2s-5 1-5-2Z"/><circle cx="5" cy="10" r="2"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="6" r="2"/><circle cx="20" cy="11" r="2"/></>}
+        {name === 'flask' && <path d="M9 3h6m-5 0v7l-6 8a2 2 0 0 0 1.5 3h13a2 2 0 0 0 1.5-3l-6-8V3M7 15h10" strokeLinecap="round"/>}
         {name === 'star' && <path d="m12 3 2.5 6.5 7 .3-5.5 4.5 1.8 6.7-5.8-3.8L6.2 21 8 14.3 2.5 9.8l7-.3L12 3Z"/>}
     </svg>;
 }
 
 function Confetti() {
     return <span className="cabinet-confetti" aria-hidden="true">
-        {Array.from({ length: 16 }, (_, index) => {
-            const angle = (index / 16) * Math.PI * 2;
-            return <i key={index} style={{
-                '--x': `${Math.cos(angle) * (42 + (index % 4) * 17)}px`,
-                '--y': `${Math.sin(angle) * (40 + (index % 3) * 17) - 24}px`,
-                '--twist': `${index * 47}deg`,
+        {Array.from({ length: 84 }, (_, index) => {
+            const side = index % 2 === 0;
+            const fall = index >= 24;
+            return <i key={index} data-launch={fall ? 'top' : 'side'} style={{
+                '--left': fall ? `${(index * 37) % 101}%` : side ? '0%' : '100%',
+                '--drift': `${fall ? (index * 7) % 23 - 11 : (side ? 1 : -1) * (18 + index * 13 % 65)}vw`,
+                '--lift': `-${28 + index * 11 % 61}vh`,
+                '--spin': `${(side ? 1 : -1) * (170 + index * 89 % 690)}deg`,
+                '--delay': `${fall ? (index * 29 % 480) : index * 11}ms`,
+                '--duration': `${1350 + index * 59 % 850}ms`,
             } as CSSProperties}/>;
         })}
     </span>;
@@ -75,7 +75,8 @@ function PocketCabinet({ toolbar }: { toolbar: HTMLElement }) {
     const picker = useRef<HTMLInputElement>(null);
     const worker = useRef<Worker | null>(null);
     const timeout = useRef<ReturnType<typeof setTimeout>>(undefined);
-    const [optionalArtworks, setOptionalArtworks] = useState({ boo: false, magikoopa: false });
+    const [collection, setCollection] = useState<{ game: GameId; ids: ArtworkId[] }>();
+    const [hint, setHint] = useState<string>();
     const [stage, setStage] = useState<'empty' | 'scanning' | 'unlocked'>('empty');
     const [error, setError] = useState<keyof typeof errors>();
     const [selected, setSelected] = useState<ArtworkId>();
@@ -84,7 +85,9 @@ function PocketCabinet({ toolbar }: { toolbar: HTMLElement }) {
     const [previewError, setPreviewError] = useState(false);
     const readPreviewError = useCallback((message: string) => setPreviewError(!!message), []);
     const model = selected && models[selected];
-    const current = artworks.find(artwork => artwork.id === selected);
+    const collectionGame = collection && games[collection.game];
+    const discovered = collection ? games[collection.game].artworks.filter(artwork => collection.ids.includes(artwork.id)) : [];
+    const current = discovered.find(artwork => artwork.id === selected);
 
     useEffect(() => () => {
         worker.current?.terminate();
@@ -97,6 +100,7 @@ function PocketCabinet({ toolbar }: { toolbar: HTMLElement }) {
         const next = new Worker(new URL('./extraction.worker.ts', import.meta.url), { type: 'module' });
         worker.current = next;
         setStage('scanning');
+        setCollection(undefined);
         setError(undefined);
         setSelected(undefined);
         setPending(undefined);
@@ -119,15 +123,16 @@ function PocketCabinet({ toolbar }: { toolbar: HTMLElement }) {
             if (worker.current !== next) return;
             clearTimeout(timeout.current);
             if (data.type === 'scanned') {
-                setOptionalArtworks(data.optionalArtworks);
+                setCollection({ game: data.game, ids: data.ids });
                 setStage('unlocked');
-                requestModel('kinopio', next);
+                requestModel(data.ids[0], next);
             } else if (data.type === 'model') {
                 const artifact = new File([data.bytes], `${data.id}.glb`, { type: 'model/gltf-binary' });
                 setModels(previous => ({ ...previous, [data.id]: artifact }));
                 setPending(undefined);
             } else {
                 setError(data.reason);
+                if (data.reason === 'unsupported') setHint(previous => randomHint(previous));
                 setPending(undefined);
                 if (data.reason !== 'extraction') setStage('empty');
             }
@@ -169,13 +174,10 @@ function PocketCabinet({ toolbar }: { toolbar: HTMLElement }) {
         {t(stage === 'unlocked' || error ? 'Try another game image' : 'Open game image')}
     </button>;
 
-    const discovered = artworks.filter(({ id }) => !(id in optionalArtworks) ||
-        optionalArtworks[id as keyof typeof optionalArtworks]);
-
     return <div className="page-width cabinet-workspace">
         {createPortal(<div className="project-toolbar"><ProjectButton icon="exit" label={t('Back to File & Form')}
             onClick={() => window.location.assign('/')}/></div>, toolbar)}
-        <input ref={picker} type="file" accept=".cci,.3ds" hidden
+        <input ref={picker} type="file" hidden
             onChange={event => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = '';
@@ -183,19 +185,21 @@ function PocketCabinet({ toolbar }: { toolbar: HTMLElement }) {
             }}/>
         {stage !== 'unlocked' ? <section className="cabinet-intro">
             <CabinetIllustration searching={stage === 'scanning'}/>
-            <h2>{t('What’s in the cartridge?')}</h2>
+            <h2>{t('What’s hiding in here?')}</h2>
             <p>{t('Open a game image to see what’s hiding inside.')}</p>
             {openButton}
             <p className="cabinet-note">{t('Game files stay on this device.')}</p>
             <div className="cabinet-status" aria-live="polite">
-                {stage === 'scanning' && t('Checking the cartridge…')}
-                {error && <span className="cabinet-error">{t(errors[error])}</span>}
+                {stage === 'scanning' && t('Checking the game image…')}
+                {error && <p className="cabinet-error">{t(errors[error])}</p>}
+                {error === 'unsupported' && hint && <p className="cabinet-hint">{t(hint)}</p>}
             </div>
         </section> : <>
+            <Confetti/>
             <div className="cabinet-heading">
                 <div>
-                    <p className="cabinet-unlocked" role="status"><Confetti/>{t('Cartridge unlocked!')}</p>
-                    <h2>{t('Treasure Tracker Collection')}</h2>
+                    <p className="cabinet-unlocked" role="status">{t('Game unlocked!')}</p>
+                    <h2>{collectionGame && t(collectionGame.title)}</h2>
                 </div>
                 {openButton}
             </div>

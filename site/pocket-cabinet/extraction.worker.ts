@@ -1,15 +1,32 @@
 import './wasm_exec.js';
 import wasmUrl from './characters.wasm?url';
-import { CartridgeError, openCartridge, type Cartridge, type CartridgeErrorCode } from './cartridge';
+import { CartridgeError, openCartridge, type CartridgeErrorCode } from './cartridge';
+import { openJakDisc } from './disc';
+import { games, type ArtworkId, type GameId } from './games';
 
-export type ArtworkId = 'kinopio' | 'kinopico' | 'goal-star' | keyof Cartridge['optionalArtworks'];
+type ArchiveReader = (name: string) => Promise<Uint8Array<ArrayBuffer>>;
+type GameImage = { game: GameId; ids: ArtworkId[]; read: ArchiveReader };
+
 export type ExtractionRequest = { type: 'scan'; file: File } | { type: 'extract'; id: ArtworkId };
-export type ExtractionReply = { type: 'scanned'; optionalArtworks: Cartridge['optionalArtworks'] } |
+export type ExtractionReply = { type: 'scanned'; game: GameId; ids: ArtworkId[] } |
     { type: 'model'; id: ArtworkId; bytes: Uint8Array<ArrayBuffer> } |
     { type: 'error'; reason: CartridgeErrorCode | 'extraction' };
 
-type Extract = (id: ArtworkId, read: Cartridge['readArchive'],
+type Extract = (id: ArtworkId, read: ArchiveReader,
     complete: (error: string | null, bytes: Uint8Array<ArrayBuffer>) => void) => void;
+
+async function openImage(file: File): Promise<GameImage> {
+    try {
+        const { readArchive, optionalArtworks } = await openCartridge(file);
+        const ids = games.treasure.artworks.map(({ id }) => id)
+            .filter(id => id !== 'boo' && id !== 'magikoopa' || optionalArtworks[id]);
+        return { game: 'treasure', ids, read: readArchive };
+    } catch (error) {
+        if (!(error instanceof CartridgeError) || error.code !== 'unsupported') throw error;
+    }
+    const read = await openJakDisc(file);
+    return { game: 'precursor', ids: games.precursor.artworks.map(({ id }) => id), read };
+}
 
 const scope = self as unknown as {
     Go: new () => { importObject: WebAssembly.Imports; run(instance: WebAssembly.Instance): Promise<void> };
@@ -18,17 +35,17 @@ const scope = self as unknown as {
     postMessage: (message: ExtractionReply, transfer?: Transferable[]) => void;
 };
 
-let cartridge: Cartridge | undefined;
+let image: GameImage | undefined;
 let converter: Promise<Extract> | undefined;
 let active = false;
 
 async function startConverter() {
     const response = await fetch(wasmUrl);
-    if (!response.ok) throw Error('Cannot load the cartridge decoder.');
+    if (!response.ok) throw Error('Cannot load the game image decoder.');
     const go = new scope.Go();
     const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
     void go.run(instance).catch(error => console.error(error));
-    if (!scope.extractCabinetCharacter) throw Error('The cartridge decoder did not start.');
+    if (!scope.extractCabinetCharacter) throw Error('The game image decoder did not start.');
     return scope.extractCabinetCharacter;
 }
 
@@ -37,17 +54,17 @@ scope.onmessage = async ({ data }) => {
     active = true;
     try {
         if (data.type === 'scan') {
-            cartridge = undefined;
-            cartridge = await openCartridge(data.file);
-            scope.postMessage({ type: 'scanned', optionalArtworks: cartridge.optionalArtworks });
+            image = undefined;
+            image = await openImage(data.file);
+            scope.postMessage({ type: 'scanned', game: image.game, ids: image.ids });
         } else {
-            if (!cartridge) throw Error('Choose a cartridge image first.');
+            if (!image?.ids.includes(data.id)) throw Error('Choose an available model.');
             converter ??= startConverter().catch(error => {
                 converter = undefined;
                 throw error;
             });
             const extract = await converter;
-            const read = cartridge.readArchive;
+            const read = image.read;
             const bytes = await new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
                 extract(data.id, read, (error, output) => error ? reject(Error(error)) : resolve(output));
             });

@@ -4,6 +4,7 @@ import { chromium, devices, expect } from '@playwright/test';
 
 const origin = process.argv[2] || 'http://127.0.0.1:4185';
 const cartridge = process.env.POCKET_CABINET_TEST_CARTRIDGE;
+const disc = process.env.POCKET_CABINET_TEST_JAK_DISC;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const out = 'test-results';
 const unknown = { name: 'another-game.3ds', mimeType: 'application/octet-stream', buffer: Buffer.alloc(512) };
@@ -33,7 +34,12 @@ function checkGLB(bytes, clips) {
     assert.ok(json.skins.length > 0);
     assert.ok(json.textures.length > 0);
     assert.ok(json.images.every(image => Number.isInteger(image.bufferView) && !image.uri));
-    assert.deepEqual(json.animations.map(animation => animation.name), clips);
+    const names = json.animations.map(animation => animation.name);
+    if (Array.isArray(clips)) assert.deepEqual(names, clips);
+    else {
+        assert.equal(names.length, clips.count);
+        assert.ok(names.includes(clips.pose));
+    }
 }
 
 try {
@@ -52,33 +58,70 @@ try {
     await expect(secret).toHaveAttribute('href', '/pocket-cabinet/');
     assert.equal(await secret.locator('svg').count(), 1);
     await secret.click();
-    await expect(page.getByRole('heading', { name: 'What’s in the cartridge?' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'What’s hiding in here?' })).toBeVisible();
+    await expect(page.locator('input[type="file"]')).not.toHaveAttribute('accept', /./);
     await page.screenshot({ path: `${out}/pocket-cabinet-desktop.png` });
 
     const open = page.getByRole('button', { name: /game image$/ });
     await choose(page, open, unknown);
     await expect(page.getByText('Nothing unlocked this time.', { exact: false })).toBeVisible();
+    const hint = page.locator('.cabinet-hint');
+    const hints = new Set([await hint.innerText()]);
+    for (let index = 0; index < 6; index++) {
+        const previous = await hint.innerText();
+        // Sweep across the available choices without probabilistic test failures.
+        await page.evaluate(value => { Math.random = () => value; }, index / 6);
+        await choose(page, open, { ...unknown, name: 'anything.txt' });
+        await expect(hint).not.toHaveText(previous);
+        hints.add(await hint.innerText());
+    }
+    assert.ok(hints.size >= 5);
+    assert.ok([...hints].some(line => /headlamp|headlamp missed|jump button|backpack/.test(line)));
+    assert.ok([...hints].some(line => /orange fur|stilts|green stuff/.test(line)));
     await choose(page, open, fixture(true));
     await expect(page.getByText('This cartridge is still locked.', { exact: false })).toBeVisible();
     await choose(page, open, fixture());
     await expect(page.getByText('This image looks incomplete.', { exact: false })).toBeVisible();
 
-    if (cartridge) {
-        await choose(page, open, cartridge);
-        await expect(page.getByText('Cartridge unlocked!')).toBeVisible({ timeout });
-        const artwork = [
-            ['Captain Toad', 'kinopio', ['CourseInRove', 'Wait', 'Walk', 'WaitRove', 'GoalPose']],
-            ['Toadette', 'kinopico', ['KinopicoWaitRove', 'KinopicoDemoOpeningSeason1', 'KinopicoGoalPose']],
-            ['Goal Star', 'goal-star', ['DemoOpeningSeason1', 'GoalPose', 'Land']],
-            ['Boo', 'boo', ['Appear', 'Down', 'Reaction', 'ReactionAppear', 'ShyEndSign']],
-            ['Magikoopa', 'magikoopa', ['AttackHit', 'Move', 'PressDown']],
-        ];
+    const cases = [
+        {
+            file: cartridge, heading: 'Treasure Tracker Collection', tag: 'treasure',
+            artworks: [
+                ['Captain Toad', 'kinopio', ['CourseInRove', 'Wait', 'Walk', 'WaitRove', 'GoalPose']],
+                ['Toadette', 'kinopico', ['KinopicoWaitRove', 'KinopicoDemoOpeningSeason1', 'KinopicoGoalPose']],
+                ['Goal Star', 'goal-star', ['DemoOpeningSeason1', 'GoalPose', 'Land']],
+                ['Boo', 'boo', ['Appear', 'Down', 'Reaction', 'ReactionAppear', 'ShyEndSign']],
+                ['Magikoopa', 'magikoopa', ['AttackHit', 'Move', 'PressDown']],
+            ],
+        },
+        {
+            file: disc, heading: 'The Precursor Legacy', tag: 'precursor',
+            artworks: [
+                ['Jak', 'jak', { count: 96, pose: 'eichar-ndi-intro' }],
+                ['Daxter', 'daxter', { count: 81, pose: 'sidekick-free-run' }],
+                ['Gol', 'gol', { count: 3, pose: 'evilbro-sidekick-human-intro-sequence-b' }],
+                ['Maia', 'maia', { count: 3, pose: 'evilsis-sidekick-human-intro-sequence-b' }],
+            ],
+        },
+    ];
+
+    for (const { file, heading, tag, artworks } of cases) {
+        if (!file) continue;
+        await choose(page, open, file);
+        await expect(page.getByText('Game unlocked!')).toBeVisible({ timeout });
+        await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+        const confetti = page.locator('.cabinet-confetti');
+        await expect(confetti.locator('i')).toHaveCount(84);
+        assert.deepEqual(await confetti.boundingBox(), { x: 0, y: 0, width: 1440, height: 980 });
+        await page.getByRole('button', { name: 'Try another game image' }).hover();
+        await page.waitForTimeout(500);
+        await page.screenshot({ path: `${out}/pocket-cabinet-${tag}-confetti.png` });
         const canvas = page.locator('.model-sheet canvas');
         let exportFile;
-        for (const [name, id, clips] of artwork) {
+        for (const [name, id, clips] of artworks) {
             await page.getByRole('button', { name, exact: true }).click({ timeout });
             await expect(page.getByRole('combobox', { name: 'Animation', exact: true })).toBeVisible({ timeout });
-            await page.getByRole('combobox', { name: 'Animation', exact: true }).selectOption({ label: clips[0] });
+            await page.getByRole('combobox', { name: 'Animation', exact: true }).selectOption({ label: clips.pose ?? clips[0] });
             const scrub = page.getByRole('slider', { name: 'Pose time' });
             await expect(scrub).toBeVisible();
             const before = await canvas.screenshot();
@@ -93,14 +136,10 @@ try {
                 page.getByRole('button', { name: 'Download GLB' }).click(),
             ]);
             assert.equal(download.suggestedFilename(), `${id}.glb`);
-            const file = await download.path();
-            checkGLB(await readFile(file), clips);
-            if (id === 'kinopio') {
-                exportFile = file;
-                await page.screenshot({ path: `${out}/pocket-cabinet-unlocked.png` });
-            } else {
-                await page.screenshot({ path: `${out}/pocket-cabinet-${id}.png` });
-            }
+            const asset = await download.path();
+            checkGLB(await readFile(asset), clips);
+            if (!exportFile) exportFile = { path: asset, name: `${id}.glb`, clip: clips.pose ?? clips[0] };
+            await page.screenshot({ path: `${out}/pocket-cabinet-${id}.png` });
         }
 
         // Exercise the same import used by the other tools with a fresh export.
@@ -109,10 +148,10 @@ try {
         await relief.getByRole('button', { name: 'Select 3D model', exact: true }).click();
         const dialog = relief.getByRole('dialog', { name: 'Select 3D model' });
         await dialog.locator('input[type="file"]').first().setInputFiles({
-            name: 'kinopio.glb', mimeType: 'model/gltf-binary', buffer: await readFile(exportFile),
+            name: exportFile.name, mimeType: 'model/gltf-binary', buffer: await readFile(exportFile.path),
         });
         await expect(dialog.getByRole('button', { name: 'Use model', exact: true })).toBeEnabled({ timeout });
-        await dialog.getByRole('combobox', { name: 'Animation', exact: true }).selectOption({ label: 'GoalPose' });
+        await dialog.getByRole('combobox', { name: 'Animation', exact: true }).selectOption({ label: exportFile.clip });
         await dialog.getByRole('button', { name: 'Use model', exact: true }).click();
         await expect(dialog).toBeHidden();
         await relief.close();
@@ -129,14 +168,14 @@ try {
     await mobile.getByLabel('Dunkelmodus').check();
     await mobile.getByRole('button', { name: 'Schließen' }).click();
     await expect(mobile.getByRole('button', { name: 'Spielabbild öffnen' })).toBeVisible();
-    if (cartridge) {
-        await choose(mobile, mobile.getByRole('button', { name: 'Spielabbild öffnen' }), cartridge);
+    if (disc || cartridge) {
+        await choose(mobile, mobile.getByRole('button', { name: 'Spielabbild öffnen' }), disc || cartridge);
         await expect(mobile.getByRole('button', { name: 'GLB herunterladen' })).toBeVisible({ timeout });
         await expect(mobile.locator('.cabinet-confetti')).toBeHidden();
     }
     assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     await mobile.screenshot({ path: `${out}/pocket-cabinet-mobile.png`, fullPage: true });
-    console.log(`Pocket Cabinet passed ${cartridge ? 'with the local cartridge' : 'without a cartridge fixture'}.`);
+    console.log(`Pocket Cabinet passed with ${cases.filter(({ file }) => file).length} local game image(s).`);
 } finally {
     await browser.close();
 }

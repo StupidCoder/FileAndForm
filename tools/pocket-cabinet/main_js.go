@@ -5,6 +5,8 @@ package main
 import (
 	"fmt"
 	"syscall/js"
+
+	"fileandform.app/pocket-cabinet/jak"
 )
 
 // The worker supplies an async reader for individual cartridge archives.
@@ -19,7 +21,11 @@ func main() {
 					complete.Invoke(fmt.Sprintf("Invalid artwork data: %v", problem), js.Null())
 				}
 			}()
-			data, err := exportCharacter(func(name string) ([]byte, error) {
+			converter := exportCharacter
+			if jak.Supports(id) {
+				converter = jak.Export
+			}
+			data, err := converter(func(name string) ([]byte, error) {
 				return readJSArchive(read, name)
 			}, id)
 			if err != nil {

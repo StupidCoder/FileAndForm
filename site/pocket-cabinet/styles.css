@@ -116,36 +116,59 @@
 }
 
 .cabinet-unlocked {
-    position: relative;
     margin: 0 0 .45rem;
     color: var(--cabinet-purple);
     font-weight: 600;
 }
 
+.cabinet-hint {
+    margin-top: .55rem;
+    color: var(--muted);
+    font-style: italic;
+    max-width: 35rem;
+}
+
 .cabinet-confetti {
-    position: absolute;
-    top: .7rem;
-    left: 3rem;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    overflow: hidden;
     pointer-events: none;
 }
 
 .cabinet-confetti i {
     position: absolute;
-    width: .3rem;
-    height: .55rem;
+    top: -1rem;
+    left: var(--left);
+    width: .43rem;
+    height: .7rem;
     border-radius: 2px;
     background: #8657cb;
-    animation: cabinet-celebrate 1.1s ease-out both;
+    animation: cabinet-rain var(--duration) cubic-bezier(.27, .18, .77, .87) var(--delay) both;
 }
 
-.cabinet-confetti i:nth-child(3n) { background: #db6a93; }
-.cabinet-confetti i:nth-child(3n + 1) { background: #d59a2c; }
+.cabinet-confetti i[data-launch="side"] {
+    top: 87%;
+    animation-name: cabinet-cannon;
+}
 
-@keyframes cabinet-celebrate {
-    0% { opacity: 0; transform: translate(0, 0); }
-    18% { opacity: 1; }
-    78% { opacity: 1; }
-    100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--twist)); }
+.cabinet-confetti i:nth-child(5n + 1) { background: #e46c9a; }
+.cabinet-confetti i:nth-child(5n + 2) { background: #d29a21; }
+.cabinet-confetti i:nth-child(5n + 3) { background: #3ab38c; }
+.cabinet-confetti i:nth-child(5n + 4) { background: #54a6e2; }
+.cabinet-confetti i:nth-child(3n) { height: .43rem; border-radius: 50%; }
+
+@keyframes cabinet-rain {
+    0% { opacity: 0; transform: translate(0, 0) rotate(0); }
+    12%, 76% { opacity: .94; }
+    100% { opacity: 0; transform: translate(var(--drift), 110vh) rotate(var(--spin)); }
+}
+
+@keyframes cabinet-cannon {
+    0% { opacity: 0; transform: translate(0, 0) rotate(0); }
+    10%, 70% { opacity: .94; }
+    42% { transform: translate(calc(var(--drift) * .67), var(--lift)) rotate(calc(var(--spin) * .55)); }
+    100% { opacity: 0; transform: translate(var(--drift), 20vh) rotate(var(--spin)); }
 }
 
 .cabinet-layout {

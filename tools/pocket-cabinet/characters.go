@@ -32,7 +32,7 @@ type objectArchive struct {
 	BCHs     []*n3ds.BCH
 }
 
-type objectReader func(string) ([]byte, error)
+type objectReader = func(string) ([]byte, error)
 
 func readObject(read objectReader, name string, textureOnly bool) (*objectArchive, error) {
 	raw, err := read(name)
