@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ProceduralShapeFields } from '../../cutcharm/src/EditorControls';
 import { bounds, components } from '../../cutcharm/src/geometry';
@@ -6,6 +6,7 @@ import { importSvgRegions } from '../../cutcharm/src/import';
 import { label, shapeLayer, SHAPES, type ShapeLayer } from '../../cutcharm/src/model';
 import { NumberField } from '../../shared/NumberField';
 import { ProjectButton } from '../../shared/ProjectButton';
+import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
 import { SampleModelPicker } from '../../shared/SampleModelPicker';
 import { ShapePicker } from '../../shared/ShapePicker';
 import { isModelFile, isOBJMaterialFile, modelAccept } from '../../shared/model-files';
@@ -126,15 +127,6 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   function go(next: View) {
     setView(next); setMessage('');
     if (window.matchMedia('(max-width: 760px)').matches) window.scrollTo(0, 0);
-  }
-  function tabKeys(event: KeyboardEvent<HTMLElement>) {
-    const index = views.findIndex(([id]) => id === view);
-    const target = event.key === 'ArrowRight' ? (index + 1) % views.length :
-      event.key === 'ArrowLeft' ? (index + views.length - 1) % views.length :
-      event.key === 'Home' ? 0 : event.key === 'End' ? views.length - 1 : -1;
-    if (target < 0) return;
-    event.preventDefault();
-    go(views[target][0]); event.currentTarget.querySelectorAll('button')[target].focus();
   }
   function updateStock(id: string, patch: Partial<Stock>) {
     commit(id === project.base.id ? { ...project, base: { ...project.base, ...patch } } :
@@ -294,12 +286,10 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     </div>, toolbar)}
     <input type="file" ref={fileInput} hidden onChange={event => void filesPicked(event)}/>
     <div className="inlay-workbench">
-      <nav className="inlay-tabs" role="tablist" aria-label={t('InlayFit workflow')} onKeyDown={tabKeys}>
-        {views.map(([id, title]) => <button type="button" key={id} role="tab" id={`tab-${id}`}
-          aria-controls="inlay-content" aria-selected={view === id} tabIndex={view === id ? 0 : -1} onClick={() => go(id)}>{t(title)}</button>)}
-      </nav>
-      {!loaded ? <p className="inlay-opening" role="status">{t('Opening InlayFit…')}</p> : <div id="inlay-content" role="tabpanel"
-        aria-labelledby={`tab-${view}`} className={`inlay-layout inlay-layout--${view}`}>
+      <WorkspaceTabs prefix="inlay" label={t('InlayFit workflow')} active={view} onSelect={go}
+        tabs={views.map(([id, title]) => ({ id, label: t(title) }))}/>
+      {!loaded ? <p className="inlay-opening" role="status">{t('Opening InlayFit…')}</p> : <div id="inlay-panel" role="tabpanel"
+        aria-labelledby={`inlay-tab-${view}`} className={`inlay-layout inlay-layout--${view}`}>
         {view === 'fit' ? <FitTest project={project} stock={active.id === project.base.id ? project.stocks[0] : active}
           profiles={profiles} onStock={setStockId} onApply={applyProfile} onSave={profile => setProfiles(current => [profile, ...current.filter(item => item.name !== profile.name)].slice(0, 30))}/> :
           <>

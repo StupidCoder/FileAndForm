@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { renderPreviewComposite } from '../../pipeline/composite';
 import { outputResolution, previewProject, useProjectStore } from '../../state/store';
 import { t } from '../../i18n';
-import { NumberField, Toggle } from '../controls';
+import { NumberField, Panel, Toggle } from '../controls';
+import { exportColorPng, exportDepthPng, maxExportTextureSize } from '../../io/exportPng';
 
 /** Write composite color (rgba float, bottom-up) into a top-down ImageData. */
 function drawColor(ctx: CanvasRenderingContext2D, buf: Float32Array, w: number, h: number) {
@@ -43,10 +44,11 @@ function drawDepth(
 }
 
 /** The Depth + Color map canvases, redrawn from the preview composite. */
-function MapCanvases() {
+export function MapCanvases() {
   const project = useProjectStore((s) => s.project);
   const assetVersion = useProjectStore((s) => s.assetVersion);
   const reliefVersion = useProjectStore((s) => s.reliefVersion);
+  const { width, height } = outputResolution(previewProject(project).output);
   const depthRef = useRef<HTMLCanvasElement>(null);
   const colorRef = useRef<HTMLCanvasElement>(null);
 
@@ -72,37 +74,77 @@ function MapCanvases() {
 
   return (
     <div className="map-grid">
-      <div className="preview-tile">
-        <div className="preview-label">{t("Depth map")}</div>
+      <figure className="preview-tile">
+        <figcaption>{t("Depth map")}</figcaption>
         <canvas ref={depthRef} role="img" aria-label={t("Depth map")} className="preview-canvas" />
-      </div>
-      <div className="preview-tile">
-        <div className="preview-label">{t("Color map")}</div>
+      </figure>
+      <figure className="preview-tile">
+        <figcaption>{t("Color map")}</figcaption>
         <canvas ref={colorRef} role="img" aria-label={t("Color map")} className="preview-canvas" />
-      </div>
+      </figure>
+      <p className="muted map-size">{t("Preview: {width} × {height} px", { width, height })}</p>
     </div>
   );
 }
 
-export function PreviewPanel({ showMaps }: { showMaps: boolean }) {
-  const project = useProjectStore((s) => s.project);
-  const output = project.output;
-  const update = useProjectStore((s) => s.update);
-  const res = outputResolution(previewProject(project).output);
+export function PreviewSettings({ lighting = false }: { lighting?: boolean }) {
+  const output = useProjectStore(s => s.project.output);
+  const update = useProjectStore(s => s.update);
+  return <>
+    <NumberField label="Preview max depth (mm)" value={output.previewMaxDepthMm} min={.1} step={.5}
+      onChange={v => { if (v >= .1) update(p => { p.output.previewMaxDepthMm = v; }); }}/>
+    <NumberField label="Preview resolution (px / mm)" value={output.previewPixelsPerMm} min={.1} step={.5}
+      onChange={v => { if (v >= .1) update(p => { p.output.previewPixelsPerMm = v; }); }}/>
+    {lighting && <Toggle label="Rotate light source" checked={output.rotateLight ?? true}
+      onChange={v => update(p => { p.output.rotateLight = v; })}/>}
+    <p className="muted">{t('These settings only affect the preview.')}</p>
+  </>;
+}
 
-  return <aside className="relief-panel relief-maps" aria-label={t('Preview maps')}>
-    <h2>{t('Preview maps')}</h2>
-    <div className="relief-panel-body">
-      <div className="tab-body">
-        <NumberField label="Preview max depth (mm)" value={output.previewMaxDepthMm} min={0.1} step={0.5}
-          onChange={(v) => update((p) => void (p.output.previewMaxDepthMm = v))}/>
-        <NumberField label="Preview resolution (px / mm)" value={output.previewPixelsPerMm} min={1} step={1}
-          onChange={(v) => update((p) => void (p.output.previewPixelsPerMm = v))}/>
-        <p className="muted">{t('Preview: {width} × {height} px', res)}</p>
-        <Toggle label="Rotate light source" checked={output.rotateLight ?? true}
-          onChange={(v) => update((p) => void (p.output.rotateLight = v))}/>
-        {showMaps && <MapCanvases/>}
+export function OutputControls({ webgl, hasArtwork }: { webgl: boolean; hasArtwork: boolean }) {
+  const project = useProjectStore(s => s.project);
+  const update = useProjectStore(s => s.update);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState('');
+  const { output } = project;
+  const res = outputResolution(output);
+  const maxTex = webgl ? maxExportTextureSize() : 0;
+  const maxDensity = maxTex / Math.max(output.widthMm, output.heightMm);
+  const overCap = webgl && Math.max(res.width, res.height) > maxTex;
+  const disabled = !webgl || !hasArtwork || downloading;
+
+  async function download(save: typeof exportDepthPng) {
+    setDownloading(true); setError('');
+    try {
+      await save(project);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  return <aside className="relief-sidebar" aria-label={t('Export settings')}>
+    <section className="output-fields">
+      <h2>{t('Export PNG maps')}</h2>
+      <NumberField label="Resolution (px / mm)" value={output.pixelsPerMm} min={.1} step={.5}
+        onChange={v => { if (v >= .1) update(p => { p.output.pixelsPerMm = v; }); }}/>
+      <dl className="output-summary">
+        <div><dt>{t('Relief size')}</dt><dd>{output.widthMm} × {output.heightMm} mm</dd></div>
+        <div><dt>{t('Image size')}</dt><dd>{res.width} × {res.height} px</dd></div>
+      </dl>
+      {overCap && <p className="warn">{t('Use {density} px/mm or less for this size on your device.', {
+        density: Math.floor(maxDensity * 100) / 100,
+      })}</p>}
+      <div className="button-stack">
+        <button className="suite-button relief-primary" type="button" disabled={disabled}
+          onClick={() => void download(exportDepthPng)}>{t('Download depth PNG (16-bit)')}</button>
+        <button className="suite-button" type="button" disabled={disabled}
+          onClick={() => void download(exportColorPng)}>{t('Download color PNG')}</button>
       </div>
-    </div>
+      <p className="muted">{t('Set the physical size and cutting or printing depth in your fabrication software.')}</p>
+      {error && <p className="warn" role="alert">{t(error)}</p>}
+    </section>
+    <Panel title="Map preview" summary={t('Display depth and resolution')}><PreviewSettings/></Panel>
   </aside>;
 }

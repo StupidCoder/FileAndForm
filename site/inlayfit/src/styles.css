@@ -20,13 +20,7 @@
 }
 .inlayfit #root { flex: 1; min-height: 0; }
 .inlay-workbench { height: 100%; display: flex; flex-direction: column; }
-.inlay-tabs { display: flex; flex: none; gap: 8px; padding-inline: 14px; background: var(--label); border-bottom: 1px solid var(--frame); }
-.inlay-tabs button {
-  appearance: none; background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent;
-  cursor: pointer; min-width: 100px; min-height: 43px; padding: 5px 13px; font: 700 1.12rem/1.1 var(--display);
-}
-.inlay-tabs button[aria-selected="true"] { border-color: var(--inlay-accent); color: var(--ink); }
-.inlay-tabs button:hover { color: var(--ink); background: var(--control); }
+.inlay-workbench { --workspace-accent: var(--inlay-accent); }
 .inlay-layout { display: grid; grid-template-columns: minmax(272px, 320px) minmax(0, 1fr); flex: 1; min-height: 0; }
 .inlay-sidebar {
   background: var(--label); border-inline-end: 1px solid var(--frame); padding: 14px;
@@ -138,8 +132,6 @@
   .inlay-layout { display: flex; flex-direction: column-reverse; }
   .inlay-sidebar { overflow: visible; border-inline-end: 0; }
   .inlay-stage { min-height: min(62dvh, 590px); }
-  .inlay-tabs { gap: 3px; padding-inline: 5px; }
-  .inlay-tabs button { flex: 1; min-width: 0; padding-inline: 3px; }
   .inlay-stage-bar, .inlay-stage-footer { padding-inline: 10px; }
   .inlayfit .field :is(input, select, textarea) { font-size: 16px; }
   .fit-sheets { align-content: start; padding: 10px; gap: 6px; }

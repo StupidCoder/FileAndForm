@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { NumberField as SharedNumberField } from '../../../shared/NumberField';
 import { t } from '../i18n';
 import {
@@ -18,14 +18,18 @@ import {
   type WoodParams,
 } from '../state/store';
 
-export function Panel({ title, children, defaultOpen = true }: {
+export function Panel({ title, summary, children, defaultOpen = false }: {
   title: string;
+  summary?: string;
   children: ReactNode;
   defaultOpen?: boolean;
 }) {
-  return <details className="panel" open={defaultOpen}>
-    <summary className="panel__header">{t(title)}</summary>
-    <div className="panel__body">{children}</div>
+  const [open, setOpen] = useState(defaultOpen);
+  return <details className="panel" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="panel__header">
+      <span>{t(title)}</span>{summary && <span className="panel__summary">{summary}</span>}
+    </summary>
+    {open && <div className="panel__body">{children}</div>}
   </details>;
 }
 
@@ -722,7 +726,7 @@ export function FillEditor({
       )}
 
       {(fill.type === 'wood' || fill.type === 'stone' || fill.type === 'pattern') && (
-        <Panel title="Advanced settings" defaultOpen={false}>
+        <Panel title="Customize material">
           {fill.type === 'wood' ? (
             <WoodEditor fill={fill} onChange={onChange} />
           ) : fill.type === 'stone' ? (

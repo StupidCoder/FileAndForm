@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ModelPoseControls } from '../../shared/ModelPoseControls';
 import { ProjectButton } from '../../shared/ProjectButton';
+import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
 import { SampleModelPicker } from '../../shared/SampleModelPicker';
 import { useLanguage } from '../../shared/locale';
 import { isModelFile, isOBJMaterialFile, modelAccept } from '../../shared/model-files';
@@ -116,21 +117,9 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
     </div>, toolbar)}
     <input ref={fileInput} type="file" accept={modelAccept} multiple hidden onChange={event => selectFiles(event.currentTarget)}/>
     <div className="slice-workbench">
-      <nav className="workbench-tabs" role="tablist" aria-label={t('SliceStack workflow')} onKeyDown={event => {
-        if (!asset) return;
-        const index = views.findIndex(([id]) => id === view);
-        const next = event.key === 'ArrowLeft' ? (index + views.length - 1) % views.length :
-          event.key === 'ArrowRight' ? (index + 1) % views.length :
-          event.key === 'Home' ? 0 : event.key === 'End' ? views.length - 1 : -1;
-        if (next < 0) return;
-        event.preventDefault();
-        go(views[next][0]); event.currentTarget.querySelectorAll('button')[next]?.focus();
-      }}>
-        {views.map(([id, label]) => <button key={id} role="tab" id={`workbench-${id}`} type="button"
-          aria-selected={view === id} aria-controls="workbench-content" tabIndex={view === id ? 0 : -1}
-          disabled={!asset && id !== 'model'} onClick={() => go(id)}>{t(label)}</button>)}
-      </nav>
-      <div className="slices-layout" role="tabpanel" id="workbench-content" aria-labelledby={`workbench-${view}`}>
+      <WorkspaceTabs prefix="slices" label={t('SliceStack workflow')} active={view} onSelect={go}
+        tabs={views.map(([id, label]) => ({ id, label: t(label), disabled: !asset && id !== 'model' }))}/>
+      <div className="slices-layout" role="tabpanel" id="slices-panel" aria-labelledby={`slices-tab-${view}`}>
         {(view === 'model' || !asset || !document) && <>
           {modelControls}
           <section className="slices-preview model-stage" aria-label={t('Model preview')} aria-busy={busy}>

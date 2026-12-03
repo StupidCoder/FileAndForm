@@ -8,6 +8,7 @@ import { VIEWER_FRAG, VIEWER_VERT } from './viewerShaders';
 
 const MIN_SEG = 256; // minimum plane subdivisions per axis
 const MAX_SEG = 768; // cap so the per-frame mesh stays fast
+const fitDistance = (aspect: number) => 3.2 / Math.min(1, aspect);
 
 /** Mesh subdivisions scaled to the composite resolution so higher preview
  * resolution yields a higher-resolution displacement mesh (capped). */
@@ -33,7 +34,7 @@ function makeDataTexture(w: number, h: number, data: Float32Array) {
  * context) and tracks resizes via a `ResizeObserver`, keeping the renderer and
  * camera aspect in sync so the preview can occupy the whole viewport.
  */
-export function Viewer3D() {
+export function Viewer3D({ active, fit }: { active: boolean; fit: number }) {
   const project = useProjectStore((s) => s.project);
   const assetVersion = useProjectStore((s) => s.assetVersion);
   const reliefVersion = useProjectStore((s) => s.reliefVersion);
@@ -41,6 +42,8 @@ export function Viewer3D() {
   // Live-read inside the animation loop (set up once) without restarting it.
   const rotateLightRef = useRef(true);
   rotateLightRef.current = project.output.rotateLight ?? true;
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   const engine = useRef<{
     renderer: THREE.WebGLRenderer;
@@ -79,8 +82,7 @@ export function Viewer3D() {
     // Look straight down onto the XY plane (+Z is toward the camera). Up is +Y so
     // the top of the canvas is the top of the relief.
     camera.up.set(0, 1, 0);
-    const distance = (aspect: number) => 3.2 / Math.min(1, aspect);
-    camera.position.set(0, 0, distance(camera.aspect));
+    camera.position.set(0, 0, fitDistance(camera.aspect));
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0, 0, 0);
@@ -122,10 +124,10 @@ export function Viewer3D() {
 
     // Keep the renderer + camera in sync with the mount box (full-viewport).
     const resize = () => {
-      const w = Math.max(1, mount.clientWidth);
-      const h = Math.max(1, mount.clientHeight);
+      const { clientWidth: w, clientHeight: h } = mount;
+      if (!w || !h) return;
       renderer.setSize(w, h, false);
-      camera.position.sub(controls.target).multiplyScalar(distance(w / h) / distance(camera.aspect)).add(controls.target);
+      camera.position.sub(controls.target).multiplyScalar(fitDistance(w / h) / fitDistance(camera.aspect)).add(controls.target);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
     };
@@ -141,6 +143,8 @@ export function Viewer3D() {
       const now = performance.now();
       const dt = (now - lastT) / 1000;
       lastT = now;
+      raf = requestAnimationFrame(loop);
+      if (!activeRef.current) return;
       if (rotateLightRef.current) lightAngle += dt * 0.8;
       material.uniforms.uLightPos.value.set(
         Math.cos(lightAngle) * 1.4,
@@ -150,7 +154,6 @@ export function Viewer3D() {
       material.uniforms.uCamPos.value.copy(camera.position);
       controls.update();
       renderer.render(scene, camera);
-      raf = requestAnimationFrame(loop);
     };
     loop();
 
@@ -171,10 +174,18 @@ export function Viewer3D() {
     };
   }, []);
 
-  // Pull the preview composite and update the mesh.
   useEffect(() => {
     const e = engine.current;
     if (!e) return;
+    e.controls.target.set(0, 0, 0);
+    e.camera.position.set(0, 0, fitDistance(e.camera.aspect));
+    e.controls.update();
+  }, [fit]);
+
+  // Pull the preview composite and update the mesh.
+  useEffect(() => {
+    const e = engine.current;
+    if (!e || !active) return;
     const { depth: depthBuf, color: colorBuf, width: w, height: h, displayMax } =
       renderPreviewComposite(project);
 
@@ -215,7 +226,7 @@ export function Viewer3D() {
     // Normals are sampled at the mesh vertex spacing (1/seg), not the texel size.
     u.uStepUv.value.set(1 / seg, 1 / seg);
     u.uStepWorld.value.set(pw / seg, ph / seg);
-  }, [project, assetVersion, reliefVersion]);
+  }, [active, project, assetVersion, reliefVersion]);
 
   return <div ref={mountRef} title={t('Drag to orbit')} className="viewer3d" />;
 }

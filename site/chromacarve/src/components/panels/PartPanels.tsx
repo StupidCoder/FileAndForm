@@ -2,13 +2,13 @@ import { useId, useRef, useState } from 'react';
 import { isModelFile, isOBJMaterialFile, modelAccept } from '../../../../shared/model-files';
 import { SampleModelPicker } from '../../../../shared/SampleModelPicker';
 import { sampleModels } from '../../../../shared/sample-models';
-import { getSourceModel, getModelInput, setImageAsset } from '../../assets/assetStore';
+import { getSourceModel, getModelInput, getImageAsset, setImageAsset } from '../../assets/assetStore';
 import { t } from '../../i18n';
 import { BitmapImport } from '../BitmapImport';
 import { ModelImport, type ModelInput } from '../ModelImport';
 import { resolveModel } from '../../obj/modelSource';
 import { smoothingSegments } from '../../../../shared/model-smoothing';
-import { useProjectStore, type ModelSettings, type ModelSource } from '../../state/store';
+import { useProjectStore, type BackgroundSettings, type ModelSettings, type ModelSource } from '../../state/store';
 import { ObjRotationViewport } from '../ObjRotationViewport';
 import { ModelPoseControls } from '../../../../shared/ModelPoseControls';
 import { SplineEditor } from '../SplineEditor';
@@ -31,7 +31,19 @@ const PRIMITIVE_OPTIONS: { value: ModelSource; label: string }[] = [
 
 type SetModel = (mut: (m: ModelSettings) => void) => void;
 
-/** Model source selector (OBJ upload or procedural primitive) + rotation gizmo. */
+const sampleLabel = (source: ModelSource) => sampleModels.find(({ id }) => id.replaceAll('-', '_') === source)?.label;
+export const hasModel = (model: ModelSettings) => model.source !== 'obj' || !!getSourceModel(model.assetRef);
+export const hasBackground = (background: BackgroundSettings) => background.type === 'solid' ||
+  (background.type === 'image' ? !!getImageAsset(background.image.assetRef) : hasModel(background.model));
+
+export function describeModel(model: ModelSettings) {
+  if (model.source === 'obj') {
+    if (!model.assetRef) return t('No model selected');
+    return hasModel(model) ? model.assetRef : t('Model needs reopening');
+  }
+  return t(PRIMITIVE_OPTIONS.find(option => option.value === model.source)?.label ?? sampleLabel(model.source) ?? 'Model');
+}
+
 function ModelSourcePicker({
   model,
   setModel,
@@ -41,29 +53,33 @@ function ModelSourcePicker({
   setModel: SetModel;
   bumpAssets: () => void;
 }) {
-  // Size the orbit gizmo to the output aspect so its orthographic framing matches
-  // the depth/color maps exactly (same projection, same zoom — "what you see…").
   const output = useProjectStore((s) => s.project.output);
   useProjectStore((s) => s.assetVersion);
-  const gltf = model.source === 'obj' ? getSourceModel(model.assetRef) : undefined;
   const sourceId = useId();
   const localInput = useRef<HTMLInputElement>(null);
   const [dialog, setDialog] = useState<ModelInput>();
   const [samplePicker, setSamplePicker] = useState(false);
   const [error, setError] = useState('');
   const existing = model.source === 'obj' ? getModelInput(model.assetRef) : undefined;
-  const legacy = sampleModels.find(({ id }) => id.replaceAll('-', '_') === model.source);
-  const outAspect = Math.max(0.4, Math.min(2.5, output.widthMm / output.heightMm));
-  const MAX_W = 248;
-  const MAX_H = 220;
-  let gizmoW = MAX_W;
-  let gizmoH = MAX_W / outAspect;
-  if (gizmoH > MAX_H) {
-    gizmoH = MAX_H;
-    gizmoW = MAX_H * outAspect;
-  }
+  const legacy = sampleLabel(model.source);
   return (
     <>
+      <div className="asset-controls">
+        <input ref={localInput} type="file" accept={modelAccept} multiple hidden onChange={event => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = '';
+          if (!files.length) return;
+          const primary = files.filter(isModelFile);
+          if (primary.length !== 1) {
+            setError('Choose one GLB, STL or OBJ model, with any MTL and textures for an OBJ.');
+            return;
+          }
+          setError('');
+          setDialog({ file: primary[0], materialFiles: files.filter(isOBJMaterialFile) });
+        }}/>
+        <button className="suite-button relief-primary" type="button" onClick={() => localInput.current?.click()}>{t("Open 3D model")}</button>
+        <button className="suite-button" type="button" onClick={() => { setError(''); setSamplePicker(true); }}>{t("3D model samples")}</button>
+      </div>
       <div className="field">
         <label className="field__label" htmlFor={sourceId}>{t("Model source")}</label>
         <select
@@ -85,27 +101,10 @@ function ModelSourcePicker({
               <option key={o.value} value={o.value}>{t(o.label)}</option>
             ))}
           </optgroup>
-          {legacy && <option value={model.source}>{t(legacy.label)}</option>}
+          {legacy && <option value={model.source}>{t(legacy)}</option>}
         </select>
       </div>
-      <div className="asset-controls">
-        <input ref={localInput} type="file" accept={modelAccept} multiple hidden onChange={event => {
-          const files = Array.from(event.currentTarget.files ?? []);
-          event.currentTarget.value = '';
-          if (!files.length) return;
-          const primary = files.filter(isModelFile);
-          if (primary.length !== 1) {
-            setError('Choose one GLB, STL or OBJ model, with any MTL and textures for an OBJ.');
-            return;
-          }
-          setError('');
-          setDialog({ file: primary[0], materialFiles: files.filter(isOBJMaterialFile) });
-        }}/>
-        <button type="button" onClick={() => localInput.current?.click()}>{t("Open 3D model")}</button>
-        <button type="button" onClick={() => { setError(''); setSamplePicker(true); }}>{t("3D model samples")}</button>
-      </div>
-      {model.source === 'obj' && model.assetRef && <p className="muted">{model.assetRef}</p>}
-      {model.source === 'obj' && model.assetRef && !existing && <p className="muted">{t("Reopen the referenced model to restore it.")}</p>}
+      {model.source === 'obj' && model.assetRef && !existing && <p className="muted">{t('Reopen {file} to restore the model.', { file: model.assetRef })}</p>}
       {existing && <button type="button" onClick={() => setDialog(existing)}>{t("Pose and framing…")}</button>}
       {error && <p className="warn" role="alert">{t(error)}</p>}
       {samplePicker && <SampleModelPicker t={t} onClose={() => setSamplePicker(false)} onSelect={(file, id) => {
@@ -118,29 +117,27 @@ function ModelSourcePicker({
           bumpAssets();
           setDialog(undefined);
         }}/>}
+    </>
+  );
+}
+
+function ModelPose({ model, setModel }: { model: ModelSettings; setModel: SetModel }) {
+  const aspect = useProjectStore(s => Math.max(.4, Math.min(2.5, s.project.output.widthMm / s.project.output.heightMm)));
+  useProjectStore(s => s.assetVersion);
+  const gltf = model.source === 'obj' ? getSourceModel(model.assetRef) : undefined;
+  const width = Math.min(248, 220 * aspect);
+  const height = Math.min(220, width / aspect);
+  return (
+    <>
       {gltf && <ModelPoseControls animations={gltf.animations}
         pose={{ index: model.animationIndex ?? -1, seconds: model.animationTime ?? 0 }} t={t}
         onChange={(animationIndex, animationTime) => setModel(m => Object.assign(m, { animationIndex, animationTime }))}/>}
-      {(model.source !== 'obj' || existing) && (
-        <>
-          <ObjRotationViewport
-            model={model}
-            onQuat={(q) => setModel((m) => void (m.rotationQuat = q))}
-            onScale={(s) => setModel((m) => void (m.scale = s))}
-            width={Math.round(gizmoW)}
-            height={Math.round(gizmoH)}
-          />
-          <Slider
-            label="Roll"
-            value={model.roll ?? 0}
-            min={-180}
-            max={180}
-            step={1}
-            format={(v) => `${Math.round(v)}°`}
-            onChange={(v) => setModel((m) => void (m.roll = v))}
-          />
-        </>
-      )}
+      <ObjRotationViewport model={model}
+        onQuat={q => setModel(m => void (m.rotationQuat = q))}
+        onScale={scale => setModel(m => void (m.scale = scale))}
+        width={Math.round(width)} height={Math.round(height)}/>
+      <Slider label="Roll" value={model.roll ?? 0} min={-180} max={180} step={1}
+        format={v => `${Math.round(v)}°`} onChange={v => setModel(m => void (m.roll = v))}/>
       {(model.source === 'torus' || model.source === 'torusknot') && (
         <Slider
           label="Tube thickness"
@@ -211,7 +208,7 @@ function ModelSourcePicker({
  */
 function ShadingSection({ model, setModel }: { model: ModelSettings; setModel: SetModel }) {
   return (
-    <Panel title="Shading">
+    <Panel title="Surface shading" summary={t("Shadows and surface detail")}>
       <Slider
         label="AO shading"
         value={model.aoStrength}
@@ -292,392 +289,163 @@ function GeometrySmoothing({ model, setModel }: { model: ModelSettings; setModel
   );
 }
 
-export function ForegroundTab() {
-  const fg = useProjectStore((s) => s.project.foreground);
-  const update = useProjectStore((s) => s.update);
-  const bumpAssets = useProjectStore((s) => s.bumpAssets);
-  const setModel: SetModel = (mut) => update((p) => mut(p.foreground.model));
-  const m = fg.model;
-  const modelColors = m.source === 'obj' ? getSourceModel(m.assetRef) : undefined;
-  useProjectStore(s => s.assetVersion);
-  return (
-    <div className="tab-body">
-      <EnableRow
-        label="Enable foreground"
-        checked={fg.enabled}
-        onChange={(v) => update((p) => void (p.foreground.enabled = v))}
-      />
-
-      <Panel title="Model">
-        <ModelSourcePicker model={m} setModel={setModel} bumpAssets={bumpAssets} />
-        <GeometrySmoothing model={m} setModel={setModel} />
-        <Slider
-          label="Scale"
-          value={m.scale}
-          min={0.1}
-          max={5}
-          step={0.05}
-          onChange={(v) => setModel((d) => void (d.scale = v))}
-        />
-        <div className="row">
-          <NumberField
-            label="Offset X (mm)"
-            value={m.offsetXmm}
-            step={1}
-            onChange={(v) => update((p) => void (p.foreground.model.offsetXmm = v))}
-          />
-          <NumberField
-            label="Offset Y (mm)"
-            value={m.offsetYmm}
-            step={1}
-            onChange={(v) => update((p) => void (p.foreground.model.offsetYmm = v))}
-          />
-        </div>
-        <Select
-          label="Geometry mode"
-          value={m.basRelief ? 'relief' : 'raw'}
-          options={[
-            { value: 'relief', label: 'Bas-relief' },
-            { value: 'raw', label: 'Pure depth' },
-          ]}
-          onChange={(v) => setModel((d) => void (d.basRelief = v === 'relief'))}
-        />
-        {m.basRelief && (
-          <>
-            <Slider
-              label="Compression / detail (β)"
-              value={m.reliefBeta}
-              min={0.2}
-              max={0.95}
-              step={0.01}
-              onChange={(v) => setModel((d) => void (d.reliefBeta = v))}
-            />
-            <Slider
-              label="Detail level (α)"
-              value={m.reliefAlphaFactor}
-              min={0.05}
-              max={0.4}
-              step={0.01}
-              onChange={(v) => setModel((d) => void (d.reliefAlphaFactor = v))}
-            />
-            <NumberField
-              label="Edge emergence (mm)"
-              value={m.reliefEmergeMm}
-              min={0}
-              step={0.5}
-              onChange={(v) => setModel((d) => void (d.reliefEmergeMm = v))}
-            />
-          </>
-        )}
-      </Panel>
-
-      <Panel title="Depth">
-        <DepthRangeField
-          min={m.depth.min}
-          max={m.depth.max}
-          onChange={(r) => setModel((d) => void (d.depth = r))}
-        />
-        <Toggle
-          label="Maximize depth range"
-          checked={m.normalizeDepth}
-          onChange={(v) => setModel((d) => void (d.normalizeDepth = v))}
-        />
-        <Slider
-          label="Detail (unsharp)"
-          value={m.detail}
-          min={0}
-          max={1}
-          step={0.05}
-          onChange={(v) => setModel((d) => void (d.detail = v))}
-        />
-        <Slider
-          label="Depth curve (γ)"
-          value={m.gamma}
-          min={0.3}
-          max={3}
-          step={0.05}
-          onChange={(v) => setModel((d) => void (d.gamma = v))}
-        />
-        <Toggle
-          label="Supersample (2×)"
-          checked={m.supersample}
-          onChange={(v) => setModel((d) => void (d.supersample = v))}
-        />
-        {!m.basRelief && (
-          <NumberField
-            label="Edge falloff (mm)"
-            value={m.edgeFalloffMm}
-            min={0}
-            step={0.5}
-            onChange={(v) => setModel((d) => void (d.edgeFalloffMm = v))}
-          />
-        )}
-      </Panel>
-
-      <Panel title="Color">
-        {modelColors?.hasModelColors && (
-          <Toggle label="Use model colors" checked={m.useModelColors !== false}
-            onChange={(v) => setModel((d) => { d.useModelColors = v; })} />
-        )}
-        {modelColors?.hasPbrMaterials && m.useModelColors !== false && (
-          <>
-            <Toggle label="Studio lighting" checked={m.studioLighting !== false}
-              onChange={(v) => setModel((d) => { d.studioLighting = v; })} />
-            {m.studioLighting !== false && (
-              <Slider label="Studio intensity" value={m.studioIntensity ?? 1}
-                min={0.1} max={3} step={0.05} format={(v) => `${v.toFixed(2)}×`}
-                onChange={(v) => setModel((d) => { d.studioIntensity = v; })} />
-            )}
-            <p className="muted">{t("Studio reflections appear in the exported color map.")}</p>
-          </>
-        )}
-        {!(modelColors?.hasModelColors && m.useModelColors !== false) && (
-          <FillEditor label="Fill" fill={m.fill}
-            onChange={(f) => setModel((d) => void (d.fill = f))} />
-        )}
-      </Panel>
-
-      <ShadingSection model={m} setModel={setModel} />
-    </div>
-  );
+function ModelDepth({ model, setModel, edgeFalloff }: {
+  model: ModelSettings; setModel: SetModel; edgeFalloff: boolean;
+}) {
+  return <>
+    <DepthRangeField min={model.depth.min} max={model.depth.max} onChange={depth => setModel(m => { m.depth = depth; })}/>
+    <Panel title="Fine depth adjustments">
+      <Toggle label="Maximize depth range" checked={model.normalizeDepth} onChange={v => setModel(m => { m.normalizeDepth = v; })}/>
+      <Slider label="Detail (unsharp)" value={model.detail} min={0} max={1} step={.05} onChange={v => setModel(m => { m.detail = v; })}/>
+      <Slider label="Depth curve (γ)" value={model.gamma} min={.3} max={3} step={.05} onChange={v => setModel(m => { m.gamma = v; })}/>
+      <Toggle label="Supersample (2×)" checked={model.supersample} onChange={v => setModel(m => { m.supersample = v; })}/>
+      {edgeFalloff && <NumberField label="Edge falloff (mm)" value={model.edgeFalloffMm} min={0} step={.5}
+        onChange={v => setModel(m => { m.edgeFalloffMm = v; })}/>}
+    </Panel>
+  </>;
 }
 
-export function BackgroundTab() {
-  const bg = useProjectStore((s) => s.project.background);
-  const update = useProjectStore((s) => s.update);
-  const bumpAssets = useProjectStore((s) => s.bumpAssets);
-  const setModel: SetModel = (mut) => update((p) => mut(p.background.model));
+export function ForegroundControls() {
+  const { foreground: { enabled, model } } = useProjectStore(s => s.project);
+  const update = useProjectStore(s => s.update);
+  const bumpAssets = useProjectStore(s => s.bumpAssets);
+  useProjectStore(s => s.assetVersion);
+  const setModel: SetModel = mutate => update(project => mutate(project.foreground.model));
+  const modelColors = model.source === 'obj' ? getSourceModel(model.assetRef) : undefined;
+  const usesColors = !!modelColors?.hasModelColors && model.useModelColors !== false;
+
+  return <div className="part-fields">
+    <EnableRow label="Enable foreground" checked={enabled} onChange={v => update(p => { p.foreground.enabled = v; })}/>
+    {enabled && <>
+      <ModelSourcePicker model={model} setModel={setModel} bumpAssets={bumpAssets}/>
+      {hasModel(model) && <>
+        <Panel title="Pose and placement" summary={t('Orientation, size and position')}>
+          <ModelPose model={model} setModel={setModel}/>
+          <Slider label="Scale" value={model.scale} min={.1} max={5} step={.05} onChange={v => setModel(m => { m.scale = v; })}/>
+          <div className="row">
+            <NumberField label="Offset X (mm)" value={model.offsetXmm} step={1} onChange={v => update(p => { p.foreground.model.offsetXmm = v; })}/>
+            <NumberField label="Offset Y (mm)" value={model.offsetYmm} step={1} onChange={v => update(p => { p.foreground.model.offsetYmm = v; })}/>
+          </div>
+          <GeometrySmoothing model={model} setModel={setModel}/>
+        </Panel>
+        <Panel title="Depth and relief" summary={t(model.basRelief ? 'Bas-relief' : 'Pure depth')}>
+          <Select label="Geometry mode" value={model.basRelief ? 'relief' : 'raw'}
+            options={[{ value: 'relief', label: 'Bas-relief' }, { value: 'raw', label: 'Pure depth' }]}
+            onChange={v => setModel(m => { m.basRelief = v === 'relief'; })}/>
+          <p className="muted">{t(model.basRelief ? 'Compress the model into a shallow relief while retaining detail.' :
+            'Use the depth of the model from the selected viewpoint.')}</p>
+          <ModelDepth model={model} setModel={setModel} edgeFalloff={!model.basRelief}/>
+          {model.basRelief && <Panel title="Bas-relief detail">
+            <Slider label="Compression / detail (β)" value={model.reliefBeta} min={.2} max={.95} step={.01}
+              onChange={v => setModel(m => { m.reliefBeta = v; })}/>
+            <Slider label="Detail level (α)" value={model.reliefAlphaFactor} min={.05} max={.4} step={.01}
+              onChange={v => setModel(m => { m.reliefAlphaFactor = v; })}/>
+            <NumberField label="Edge emergence (mm)" value={model.reliefEmergeMm} min={0} step={.5}
+              onChange={v => setModel(m => { m.reliefEmergeMm = v; })}/>
+          </Panel>}
+        </Panel>
+        <Panel title="Color and material" summary={t(usesColors ? 'Model colors' : 'Fill and material presets')}>
+          {modelColors?.hasModelColors && <Toggle label="Use model colors" checked={usesColors}
+            onChange={v => setModel(m => { m.useModelColors = v; })}/>}
+          {modelColors?.hasPbrMaterials && usesColors && <Panel title="Studio lighting">
+            <Toggle label="Use studio lighting" checked={model.studioLighting !== false}
+              onChange={v => setModel(m => { m.studioLighting = v; })}/>
+            {model.studioLighting !== false && <Slider label="Studio intensity" value={model.studioIntensity ?? 1}
+              min={.1} max={3} step={.05} format={v => `${v.toFixed(2)}×`}
+              onChange={v => setModel(m => { m.studioIntensity = v; })}/>}
+            <p className="muted">{t('Studio reflections appear in the exported color map.')}</p>
+          </Panel>}
+          {!usesColors && <FillEditor label="Fill" fill={model.fill} onChange={fill => setModel(m => { m.fill = fill; })}/>}
+        </Panel>
+        <ShadingSection model={model} setModel={setModel}/>
+      </>}
+    </>}
+  </div>;
+}
+
+export function BackgroundControls() {
+  const { background: bg, output } = useProjectStore(s => s.project);
+  const update = useProjectStore(s => s.update);
+  const bumpAssets = useProjectStore(s => s.bumpAssets);
+  useProjectStore(s => s.assetVersion);
+  const setModel: SetModel = mutate => update(project => mutate(project.background.model));
   const imageInput = useRef<HTMLInputElement>(null);
   const [bitmap, setBitmap] = useState<File>();
-  const aspect = useProjectStore(s => s.project.output.widthMm / Math.max(1, s.project.output.heightMm));
+  const { image, model } = bg;
 
-
-  return (
-    <div className="tab-body">
-      <EnableRow
-        label="Enable background"
-        checked={bg.enabled}
-        onChange={(v) => update((p) => void (p.background.enabled = v))}
-      />
-
-      <Panel title="Model">
-        <Select
-          label="Source"
-          value={bg.type}
-          options={[
-            { value: 'image', label: 'Image' },
-            { value: 'model', label: 'Model (tiled)' },
-            { value: 'solid', label: 'Solid color' },
-          ]}
-          onChange={(v) => update((p) => void (p.background.type = v))}
-        />
-        {bg.type === 'image' && <>
-          <input ref={imageInput} type="file" accept="image/*" hidden onChange={event => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = '';
-            if (file) setBitmap(file);
-          }}/>
-          <button type="button" onClick={() => imageInput.current?.click()}>{t("Open bitmap")}</button>
-          {bg.image.assetRef && <p className="muted">{bg.image.assetRef}</p>}
-          {bitmap && <BitmapImport file={bitmap} initial={bg.image} aspect={aspect} onClose={() => setBitmap(undefined)}
-            onImport={(image, adjustments) => {
-              setImageAsset(bitmap.name, image);
-              update(p => Object.assign(p.background.image, adjustments, { assetRef: bitmap.name }));
-              bumpAssets();
-              setBitmap(undefined);
-            }}/>}
-        </>}
-        {bg.type === 'model' && (
-          <>
-            <ModelSourcePicker model={bg.model} setModel={setModel} bumpAssets={bumpAssets} />
-            <Slider
-              label="Tile zoom"
-              value={bg.model.scale}
-              min={0.1}
-              max={5}
-              step={0.05}
-              onChange={(v) => setModel((d) => void (d.scale = v))}
-            />
-            <NumberField
-              label="Tile size (mm)"
-              value={bg.model.tileSizeMm}
-              min={0.5}
-              step={1}
-              onChange={(v) => update((p) => void (p.background.model.tileSizeMm = v))}
-            />
-            <div className="row">
-              <NumberField
-                label="Interval X (mm)"
-                value={bg.model.intervalXmm}
-                min={0.5}
-                step={1}
-                onChange={(v) => update((p) => void (p.background.model.intervalXmm = v))}
-              />
-              <NumberField
-                label="Interval Y (mm)"
-                value={bg.model.intervalYmm}
-                min={0.5}
-                step={1}
-                onChange={(v) => update((p) => void (p.background.model.intervalYmm = v))}
-              />
-            </div>
-          </>
-        )}
-      </Panel>
-
-      <Panel title="Depth">
-        {bg.type === 'solid' && (
-          <NumberField
-            label="Depth (constant)"
-            value={bg.solidDepth}
-            step={0.01}
-            onChange={(v) => update((p) => void (p.background.solidDepth = v))}
-          />
-        )}
-        {bg.type === 'image' && (
-          <NumberField
-            label="Depth (constant)"
-            value={bg.image.depth.min}
-            step={0.01}
-            onChange={(v) =>
-              update((p) => void (p.background.image.depth = { min: v, max: v }))
-            }
-          />
-        )}
-        {bg.type === 'model' && (
-          <>
-            <DepthRangeField
-              min={bg.model.depth.min}
-              max={bg.model.depth.max}
-              onChange={(r) => setModel((d) => void (d.depth = r))}
-            />
-            <Toggle
-              label="Maximize depth range"
-              checked={bg.model.normalizeDepth}
-              onChange={(v) => setModel((d) => void (d.normalizeDepth = v))}
-            />
-            <Slider
-              label="Detail (unsharp)"
-              value={bg.model.detail}
-              min={0}
-              max={1}
-              step={0.05}
-              onChange={(v) => setModel((d) => void (d.detail = v))}
-            />
-            <Slider
-              label="Depth curve (γ)"
-              value={bg.model.gamma}
-              min={0.3}
-              max={3}
-              step={0.05}
-              onChange={(v) => setModel((d) => void (d.gamma = v))}
-            />
-            <Toggle
-              label="Supersample (2×)"
-              checked={bg.model.supersample}
-              onChange={(v) => setModel((d) => void (d.supersample = v))}
-            />
-            <NumberField
-              label="Edge falloff (mm)"
-              value={bg.model.edgeFalloffMm}
-              min={0}
-              step={0.5}
-              onChange={(v) => setModel((d) => void (d.edgeFalloffMm = v))}
-            />
-          </>
-        )}
-      </Panel>
-
-      <Panel title="Color">
-        {bg.type === 'solid' && (
-          <FillEditor
-            label="Fill"
-            fill={bg.solidFill}
-            onChange={(f) => update((p) => void (p.background.solidFill = f))}
-          />
-        )}
-        {bg.type === 'image' && (
-          <>
-            <Slider
-              label="Blur (% of size)"
-              value={bg.image.blur}
-              min={0}
-              max={0.1}
-              step={0.002}
-              format={(v) => `${(v * 100).toFixed(1)}%`}
-              onChange={(v) => update((p) => void (p.background.image.blur = v))}
-            />
-            <Slider
-              label="Brightness"
-              value={bg.image.brightness}
-              min={-1}
-              max={1}
-              onChange={(v) => update((p) => void (p.background.image.brightness = v))}
-            />
-            <Slider
-              label="Contrast"
-              value={bg.image.contrast}
-              min={-1}
-              max={1}
-              onChange={(v) => update((p) => void (p.background.image.contrast = v))}
-            />
-            <Slider
-              label="Desaturation"
-              value={bg.image.desaturation}
-              min={0}
-              max={1}
-              onChange={(v) => update((p) => void (p.background.image.desaturation = v))}
-            />
-          </>
-        )}
-        {bg.type === 'model' && (
-          <FillEditor
-            label="Fill"
-            fill={bg.model.fill}
-            onChange={(f) => setModel((d) => void (d.fill = f))}
-          />
-        )}
-      </Panel>
-
-      {bg.type === 'model' && <ShadingSection model={bg.model} setModel={setModel} />}
-    </div>
-  );
+  return <div className="part-fields">
+    <EnableRow label="Enable background" checked={bg.enabled} onChange={v => update(p => { p.background.enabled = v; })}/>
+    {bg.enabled && <>
+      <Select label="Source" value={bg.type}
+        options={[{ value: 'image', label: 'Image' }, { value: 'model', label: 'Model (tiled)' }, { value: 'solid', label: 'Color or material' }]}
+        onChange={v => update(p => { p.background.type = v; })}/>
+      {bg.type === 'image' && <>
+        <input ref={imageInput} type="file" accept="image/*" hidden onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) setBitmap(file);
+        }}/>
+        <button className="suite-button relief-primary" type="button" onClick={() => imageInput.current?.click()}>{t('Open bitmap')}</button>
+        {image.assetRef && !getImageAsset(image.assetRef) && <p className="muted">{t('Reopen {file} to restore the background image.', { file: image.assetRef })}</p>}
+        {bitmap && <BitmapImport file={bitmap} initial={image} aspect={output.widthMm / output.heightMm} onClose={() => setBitmap(undefined)}
+          onImport={(asset, adjustments) => {
+            setImageAsset(bitmap.name, asset);
+            update(p => Object.assign(p.background.image, adjustments, { assetRef: bitmap.name }));
+            bumpAssets();
+            setBitmap(undefined);
+          }}/>}
+      </>}
+      {bg.type === 'model' && <ModelSourcePicker model={model} setModel={setModel} bumpAssets={bumpAssets}/>}
+      {bg.type === 'model' && hasModel(model) && <Panel title="Pose and tiling" summary={t('Orientation, size and spacing')}>
+        <ModelPose model={model} setModel={setModel}/>
+        <Slider label="Tile zoom" value={model.scale} min={.1} max={5} step={.05} onChange={v => setModel(m => { m.scale = v; })}/>
+        <NumberField label="Tile size (mm)" value={model.tileSizeMm} min={.5} step={1}
+          onChange={v => update(p => { p.background.model.tileSizeMm = v; })}/>
+        <div className="row">
+          <NumberField label="Interval X (mm)" value={model.intervalXmm} min={.5} step={1} onChange={v => update(p => { p.background.model.intervalXmm = v; })}/>
+          <NumberField label="Interval Y (mm)" value={model.intervalYmm} min={.5} step={1} onChange={v => update(p => { p.background.model.intervalYmm = v; })}/>
+        </div>
+      </Panel>}
+      {hasBackground(bg) && <>
+        <Panel title="Depth and relief" key={`depth-${bg.type}`}>
+          {bg.type === 'solid' && <NumberField label="Depth (constant)" value={bg.solidDepth} step={.01} onChange={v => update(p => { p.background.solidDepth = v; })}/>}
+          {bg.type === 'image' && <NumberField label="Depth (constant)" value={image.depth.min} step={.01}
+            onChange={v => update(p => { p.background.image.depth = { min: v, max: v }; })}/>}
+          {bg.type === 'model' && <ModelDepth model={model} setModel={setModel} edgeFalloff/>}
+        </Panel>
+        <Panel title={bg.type === 'image' ? 'Image adjustments' : 'Color and material'} key={`appearance-${bg.type}`}
+          summary={t(bg.type === 'image' ? 'Blur, brightness and contrast' : 'Fill and material presets')} defaultOpen={bg.type === 'solid'}>
+          {bg.type === 'solid' && <FillEditor label="Fill" fill={bg.solidFill} onChange={fill => update(p => { p.background.solidFill = fill; })}/>}
+          {bg.type === 'image' && <>
+            <Slider label="Blur (% of size)" value={image.blur} min={0} max={.1} step={.002} format={v => `${(v * 100).toFixed(1)}%`}
+              onChange={v => update(p => { p.background.image.blur = v; })}/>
+            <Slider label="Brightness" value={image.brightness} min={-1} max={1} onChange={v => update(p => { p.background.image.brightness = v; })}/>
+            <Slider label="Contrast" value={image.contrast} min={-1} max={1} onChange={v => update(p => { p.background.image.contrast = v; })}/>
+            <Slider label="Desaturation" value={image.desaturation} min={0} max={1} onChange={v => update(p => { p.background.image.desaturation = v; })}/>
+          </>}
+          {bg.type === 'model' && <FillEditor label="Fill" fill={model.fill} onChange={fill => setModel(m => { m.fill = fill; })}/>}
+        </Panel>
+        {bg.type === 'model' && <ShadingSection model={model} setModel={setModel}/>}
+      </>}
+    </>}
+  </div>;
 }
 
-export function FrameTab() {
-  const border = useProjectStore((s) => s.project.border);
-  const update = useProjectStore((s) => s.update);
-  return (
-    <div className="tab-body">
-      <EnableRow
-        label="Enable frame"
-        checked={border.enabled}
-        onChange={(v) => update((p) => void (p.border.enabled = v))}
-      />
-      <div className="field__label">
-        <span>{t("Profile (outer → inner edge)")}</span>
-      </div>
-      <SplineEditor
-        points={border.profilePoints}
-        onChange={(pts) => update((p) => void (p.border.profilePoints = pts))}
-      />
-      <NumberField
-        label="Border width (mm)"
-        value={border.widthMm}
-        min={0.5}
-        step={1}
-        onChange={(v) => update((p) => void (p.border.widthMm = v))}
-      />
-      <FillEditor
-        label="Fill"
-        fill={border.fill}
-        onChange={(f) => update((p) => void (p.border.fill = f))}
-      />
-      <DepthRangeField
-        min={border.depth.min}
-        max={border.depth.max}
-        onChange={(r) => update((p) => void (p.border.depth = r))}
-      />
-    </div>
-  );
+export function FrameControls() {
+  const border = useProjectStore(s => s.project.border);
+  const update = useProjectStore(s => s.update);
+  return <div className="part-fields">
+    <EnableRow label="Enable frame" checked={border.enabled} onChange={v => update(p => { p.border.enabled = v; })}/>
+    {border.enabled && <>
+      <Panel title="Frame profile" summary={t('Width and cross-section')} defaultOpen>
+        <NumberField label="Border width (mm)" value={border.widthMm} min={.5} step={1} onChange={v => update(p => { p.border.widthMm = v; })}/>
+        <div className="field__label">{t('Profile (outer → inner edge)')}</div>
+        <SplineEditor points={border.profilePoints} onChange={points => update(p => { p.border.profilePoints = points; })}/>
+        <DepthRangeField min={border.depth.min} max={border.depth.max} onChange={depth => update(p => { p.border.depth = depth; })}/>
+      </Panel>
+      <Panel title="Color and material" summary={t('Fill and material presets')}>
+        <FillEditor label="Fill" fill={border.fill} onChange={fill => update(p => { p.border.fill = fill; })}/>
+      </Panel>
+    </>}
+  </div>;
 }

@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLanguage } from '../../shared/locale';
 import { ProjectButton } from '../../shared/ProjectButton';
-import { getSourceModel, getImageAsset, setAssetLoadedCallback } from './assets/assetStore';
-import { PreviewPanel } from './components/panels/PreviewPanel';
-import { SettingsPanel, type EditorTab } from './components/panels/SettingsPanel';
+import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
+import { setAssetLoadedCallback } from './assets/assetStore';
+import { Panel } from './components/controls';
+import { hasBackground, hasModel } from './components/panels/PartPanels';
+import { MapCanvases, OutputControls, PreviewSettings } from './components/panels/PreviewPanel';
+import { SettingsPanel, type ReliefPart } from './components/panels/SettingsPanel';
 import { ProgressBar } from './components/ProgressBar';
 import { t } from './i18n';
 import { exportProjectJson, importProjectJson } from './io/projectJson';
@@ -12,6 +15,9 @@ import { getPipeline } from './pipeline/Pipeline';
 import { updateReliefPreview } from './relief/reliefController';
 import { useProjectStore } from './state/store';
 import { Viewer3D } from './three/Viewer3D';
+
+const views = [{ id: 'design', label: 'Design' }, { id: 'output', label: 'Output' }] as const;
+type View = typeof views[number]['id'];
 
 function canRender() {
   try {
@@ -26,19 +32,17 @@ export default function App({ toolbar }: { toolbar: Element }) {
   const project = useProjectStore((s) => s.project);
   const assetVersion = useProjectStore((s) => s.assetVersion);
   const fileInput = useRef<HTMLInputElement>(null);
-  const settings = useRef<HTMLElement>(null);
-  const [tab, setTab] = useState<EditorTab>('project');
+  const [view, setView] = useState<View>('design');
+  const [part, setPart] = useState<ReliefPart>('foreground');
+  const [fit, setFit] = useState(0);
   const [webgl] = useState(canRender);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(project);
   const [pendingAction, setPendingAction] = useState<'new' | 'open' | 'exit'>();
   const confirmDialog = useRef<HTMLDialogElement>(null);
   const { foreground, background, border } = project;
-  const hasArtwork = border.enabled ||
-    (foreground.enabled && (foreground.model.source !== 'obj' || !!getSourceModel(foreground.model.assetRef))) ||
-    (background.enabled && (background.type === 'solid' ||
-      (background.type === 'image' ? !!getImageAsset(background.image.assetRef) :
-        background.model.source !== 'obj' || !!getSourceModel(background.model.assetRef))));
+  const hasArtwork = border.enabled || (foreground.enabled && hasModel(foreground.model)) ||
+    (background.enabled && hasBackground(background));
   const changed = saved !== project;
 
   useEffect(() => {
@@ -59,9 +63,21 @@ export default function App({ toolbar }: { toolbar: Element }) {
     else confirmDialog.current?.close();
   }, [pendingAction]);
 
-  function selectTab(next: EditorTab) {
-    setTab(next);
-    settings.current?.scrollIntoView({ block: 'nearest' });
+  function go(next: View) {
+    setView(next);
+    if (window.matchMedia('(max-width: 760px)').matches) window.scrollTo(0, 0);
+  }
+
+  function showPart(next: ReliefPart) {
+    setPart(next);
+    document.getElementById(`relief-part-${next}`)?.focus();
+  }
+
+  function resetWorkspace() {
+    setError('');
+    setPart('foreground');
+    setFit(current => current + 1);
+    go('design');
   }
 
   function run(action: 'new' | 'open' | 'exit') {
@@ -72,8 +88,7 @@ export default function App({ toolbar }: { toolbar: Element }) {
     if (action === 'new') {
       useProjectStore.getState().reset();
       setSaved(useProjectStore.getState().project);
-      setError('');
-      setTab('project');
+      resetWorkspace();
     }
   }
 
@@ -86,8 +101,7 @@ export default function App({ toolbar }: { toolbar: Element }) {
     try {
       useProjectStore.getState().setProject(await importProjectJson(file));
       setSaved(useProjectStore.getState().project);
-      setError('');
-      setTab('project');
+      resetWorkspace();
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     }
@@ -99,7 +113,7 @@ export default function App({ toolbar }: { toolbar: Element }) {
         <ProjectButton icon="new" label={t('New')} onClick={() => request('new')}/>
         <ProjectButton icon="open" label={t('Open')} onClick={() => request('open')}/>
         <ProjectButton icon="save" label={t('Save project')} onClick={() => { exportProjectJson(project); setSaved(project); }}/>
-        <ProjectButton icon="export" label={t('Export options')} onClick={() => selectTab('export')}/>
+        <ProjectButton icon="export" label={t('Export options')} onClick={() => go('output')}/>
       </div>
       <div className="project-tools project-exit">
         <ProjectButton icon="exit" label={t('Exit ChromaCarve')} onClick={() => request('exit')}/>
@@ -111,24 +125,54 @@ export default function App({ toolbar }: { toolbar: Element }) {
       if (file) void open(file);
     }}/>
     <div className="relief-workbench">
-      <SettingsPanel active={tab} onSelect={setTab} panelRef={settings} webgl={webgl}/>
-      <section className="stage" aria-label={t('3D preview')}>
-        {webgl && hasArtwork ? <Viewer3D/> : <div className="stage-empty">
-          <div className="empty-mark" aria-hidden="true"/>
-          <h2>{t(webgl ? '3D preview' : 'WebGL is unavailable')}</h2>
-          <p>{t(webgl ? 'Choose a foreground model or a background image to start.' :
-            'This browser needs WebGL 2 with floating-point rendering to preview and export reliefs.')}</p>
-          {webgl && <div>
-            <button type="button" className="suite-button" onClick={() => selectTab('foreground')}>{t('Foreground')}</button>
-            <button type="button" className="suite-button" onClick={() => selectTab('background')}>{t('Background')}</button>
-          </div>}
-        </div>}
+      <WorkspaceTabs prefix="relief" label={t('ChromaCarve workflow')} active={view} onSelect={go}
+        tabs={views.map(({ id, label }) => ({ id, label: t(label) }))}/>
+      <div id="relief-panel" className="relief-content" role="tabpanel" aria-labelledby={`relief-tab-${view}`}>
         {error && <div className="workbench-error" role="alert">
           <span>{t(error)}</span><button type="button" className="suite-button" onClick={() => setError('')}>{t('Dismiss')}</button>
         </div>}
-        <ProgressBar/>
-      </section>
-      <PreviewPanel showMaps={webgl && hasArtwork}/>
+        <div className="relief-layout" hidden={view !== 'design'}>
+          <SettingsPanel part={part} onSelect={setPart}/>
+          <section className="relief-stage" aria-label={t('3D preview')}>
+            <header className="relief-stage-bar">
+              <h2>{t('3D preview')}</h2>
+              {webgl && hasArtwork && <div className="relief-stage-tools">
+                <button className="suite-button" type="button" onClick={() => setFit(current => current + 1)}>{t('Fit')}</button>
+                <div className="preview-options">
+                  <Panel title="Preview settings"><PreviewSettings lighting/></Panel>
+                </div>
+              </div>}
+            </header>
+            <div className="stage">
+              {webgl && hasArtwork ? <Viewer3D active={view === 'design'} fit={fit}/> : <div className="stage-empty">
+                <div className="empty-mark" aria-hidden="true"/>
+                <h3>{t(webgl ? 'Start a relief' : 'WebGL is unavailable')}</h3>
+                <p>{t(webgl ? 'Choose a foreground model or a background image to start.' :
+                  'This browser needs WebGL 2 with floating-point rendering to preview and export reliefs.')}</p>
+                {webgl && <div className="stage-empty-actions">
+                  <button type="button" className="suite-button relief-primary" onClick={() => showPart('foreground')}>{t('Set up foreground')}</button>
+                  <button type="button" className="suite-button" onClick={() => showPart('background')}>{t('Set up background')}</button>
+                </div>}
+              </div>}
+              {view === 'design' && <ProgressBar/>}
+            </div>
+            {webgl && hasArtwork && <div className="relief-stage-footer">{t('Drag to orbit. Scroll or pinch to zoom.')}</div>}
+          </section>
+        </div>
+        <div className="relief-layout" hidden={view !== 'output'}>
+          <OutputControls webgl={webgl} hasArtwork={hasArtwork}/>
+          <section className="relief-stage" aria-label={t('Preview maps')}>
+            <header className="relief-stage-bar"><h2>{t('Preview maps')}</h2></header>
+            <div className="stage maps-stage">
+              {view === 'output' && (webgl && hasArtwork ? <MapCanvases/> : <div className="stage-empty">
+                <h3>{t(webgl ? 'Add artwork to preview the maps' : 'WebGL is unavailable')}</h3>
+                <button type="button" className="suite-button" onClick={() => go('design')}>{t('Back to Design')}</button>
+              </div>)}
+              {view === 'output' && <ProgressBar/>}
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
     <dialog ref={confirmDialog} className="suite-dialog relief-confirm" aria-labelledby="discard-title"
       onCancel={event => { event.preventDefault(); setPendingAction(undefined); }}>

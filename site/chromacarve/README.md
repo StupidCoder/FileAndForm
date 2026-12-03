@@ -1,17 +1,22 @@
 # ChromaCarve
 
 ChromaCarve generates a 16-bit grayscale depth PNG and an 8-bit RGBA color PNG
-for UV printing and CNC carving. Set the physical size in **Project** and the
-pixel density in **Export**. The map dimensions are in pixels. Set the depth
-and physical scale in the fabrication software.
+for UV printing and CNC carving.
 
-- **Foreground** uses a posed GLB, OBJ, STL, sample, or procedural primitive.
-  Orbit the model and set its scale and roll. Choose bas-relief for gradient
-  compression or pure depth for an orthographic height map.
-- **Background** can be a bitmap, a tiled model, or a solid or procedural fill.
-- **Frame** uses an editable spline for the border's cross-section.
-- **Preview maps** shows the color and depth images alongside the 3D relief.
-  The preview depth and resolution controls affect the preview only.
+- In **Design**, enter the physical dimensions under **Relief size**. Select
+  **Foreground**, **Background**, or **Frame** to see its settings while the
+  relief stays visible. Foreground accepts a posed GLB, OBJ, STL, sample, or
+  procedural primitive. Background can use a bitmap, tiled model, or material
+  preset. Enable Frame to edit its cross-section and material.
+- After choosing a source, open **Pose and placement**, **Depth and relief**,
+  or **Color and material** to refine it. For the foreground, choose bas-relief
+  for gradient compression or pure depth for an orthographic height map.
+  Choose a material preset first, then open **Customize material** for the
+  individual texture settings.
+- In **Output**, compare the depth and color maps, set the pixel density,
+  and download the PNGs. **Map preview** and the 3D view’s **Preview
+  settings** affect how the relief is displayed. Set the physical size and
+  cutting or printing depth in the fabrication software.
 
 All processing takes place in the browser. The relief renderer needs WebGL 2
 with floating-point color buffers. The shared model importer supports
