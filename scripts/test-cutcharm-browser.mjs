@@ -54,7 +54,7 @@ async function importAsset(page, option, name, source, mimeType) {
   if (option === 'Vector from 3D model') {
     await pickShape(page, option);
     const dialog = page.getByRole('dialog', { name: 'Select 3D model', exact: true });
-    await dialog.getByRole('button', { name: 'Open a file', exact: true }).click();
+    await dialog.getByRole('tab', { name: 'File', exact: true }).click();
     await fileAction(page, dialog.getByRole('button', { name: 'Choose model files…', exact: true }), name, source, mimeType);
   } else {
     const picker = await openShapePicker(page);
@@ -1248,7 +1248,26 @@ try {
   await expect(button('Select 3D model')).toHaveCount(0);
   await pickShape(page, 'Vector from 3D model');
   const samplePicker = page.getByRole('dialog', { name: 'Select 3D model', exact: true });
-  await samplePicker.getByRole('button', { name: 'Sample models', exact: true }).click();
+  const fileTab = samplePicker.getByRole('tab', { name: 'File', exact: true });
+  const samplesTab = samplePicker.getByRole('tab', { name: 'Samples', exact: true });
+  const proceduralTab = samplePicker.getByRole('tab', { name: 'Procedural', exact: true });
+  const pickerSize = await samplePicker.boundingBox();
+  const emptyModel = samplePicker.locator('.model-picker-3d .bitmap-sheet');
+  await expect(emptyModel).toBeVisible();
+  const previewSize = await emptyModel.boundingBox();
+  await fileTab.press('ArrowRight');
+  await expect(samplesTab).toBeFocused();
+  await samplesTab.press('ArrowRight');
+  await expect(proceduralTab).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => samplePicker.locator('img').evaluateAll(images =>
+    images.length === 4 && images.every(image => image.complete && image.naturalWidth))).toBe(true);
+  assert.deepEqual(await samplePicker.boundingBox(), pickerSize);
+  assert.deepEqual(await emptyModel.boundingBox(), previewSize);
+  await samplesTab.click();
+  const modelStrip = samplePicker.locator('.model-sample-list');
+  await samplePicker.getByRole('button', { name: 'More models', exact: true }).click();
+  await expect.poll(() => modelStrip.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+  await samplePicker.getByRole('button', { name: 'Previous models', exact: true }).click();
   const oscarThumbnail = samplePicker.getByRole('button', { name: 'Oscar statue', exact: true }).locator('img');
   await expect(oscarThumbnail).toBeVisible();
   await expect.poll(() => samplePicker.locator('img').evaluateAll(images => images.every(image => image.complete && image.naturalWidth))).toBe(true);
@@ -1265,6 +1284,7 @@ try {
   await samplePicker.getByRole('button', { name: 'Rose', exact: true }).click();
   const sampleImport = page.getByRole('dialog', { name: 'Select 3D model', exact: true });
   await sampleImport.getByRole('button', { name: 'Vectorize', exact: true }).click();
+  assert.deepEqual(await sampleImport.boundingBox(), pickerSize);
   await expect(sampleImport.getByRole('img', { name: 'Traced paths' })).toBeVisible({ timeout: 15_000 });
   assert.deepEqual(sampleRequests, ['/sample-models/rose.glb']);
   await sampleImport.getByRole('combobox', { name: 'Details', exact: true }).selectOption('none');
@@ -1285,11 +1305,11 @@ try {
   assert.equal(editedRose.woods[0].layers[0].id, roseId);
   assert.equal(editedRose.woods[0].layers[0].size, 85);
   await pickShape(page, 'Vector from 3D model');
-  await expect(samplePicker.getByRole('button', { name: 'Open a file', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(samplePicker.getByRole('tab', { name: 'File', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(samplePicker.getByRole('button', { name: 'Vectorize', exact: true })).toBeDisabled();
-  await samplePicker.getByRole('button', { name: 'Procedural models', exact: true }).click();
-  await samplePicker.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('torus');
-  await samplePicker.getByRole('spinbutton', { name: 'Tube thickness' }).fill('0.2');
+  await samplePicker.getByRole('tab', { name: 'Procedural', exact: true }).click();
+  await samplePicker.getByRole('button', { name: 'Torus', exact: true }).click();
+  await samplePicker.getByRole('slider', { name: 'Tube thickness' }).press('ArrowRight');
   await samplePicker.getByRole('button', { name: 'Vectorize', exact: true }).click();
   await expect(samplePicker.getByRole('checkbox', { name: 'Update the existing traced layers' })).toHaveCount(0);
   await samplePicker.getByRole('combobox', { name: 'Details', exact: true }).selectOption('none');
@@ -1300,7 +1320,7 @@ try {
   await fileAction(page, button('Open'), 'models.ornament.json', savedModels, 'application/json');
   await expect(stack).toHaveCount(2);
   await editModel.click();
-  await expect(samplePicker.getByRole('spinbutton', { name: 'Tube thickness' })).toHaveValue('0.2');
+  await expect(samplePicker.getByRole('slider', { name: 'Tube thickness' })).toHaveValue('0.14');
   await samplePicker.getByRole('button', { name: 'Cancel', exact: true }).click();
   page.off('request', sampleRequest);
 
@@ -1646,8 +1666,8 @@ try {
   await woodRow('Back').click({ button: 'right' });
   await page.getByRole('menu', { name: 'Actions for Back' }).getByRole('menuitem', { name: 'Add shape…' }).click();
   await backPicker.getByRole('button', { name: 'Vector from 3D model', exact: true }).click();
-  await samplePicker.getByRole('button', { name: 'Procedural models', exact: true }).click();
-  await samplePicker.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('torus');
+  await samplePicker.getByRole('tab', { name: 'Procedural', exact: true }).click();
+  await samplePicker.getByRole('button', { name: 'Torus', exact: true }).click();
   await samplePicker.getByRole('button', { name: 'Vectorize', exact: true }).click();
   await samplePicker.getByRole('button', { name: 'Add layer', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Shapes in Back' })).toContainText('Torus silhouette');
@@ -1714,6 +1734,16 @@ try {
   await expect(mobileGLB.getByRole('combobox', { name: 'Subdivision' })).toBeVisible();
   await mobileGLB.getByRole('button', { name: 'Vectorize', exact: true }).tap();
   await expect(mobileGLB.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
+  const mobileVector = mobileGLB.getByRole('img', { name: 'Traced paths', exact: true });
+  const mobileModel = mobileGLB.locator('.model-sheet canvas');
+  await expect(mobileVector).toBeVisible();
+  await expect(mobileModel).toBeHidden();
+  const previews = mobileGLB.getByRole('group', { name: 'Preview', exact: true });
+  await previews.getByRole('button', { name: '3D preview', exact: true }).tap();
+  await expect(mobileModel).toBeVisible();
+  await expect(mobileVector).toBeHidden();
+  await previews.getByRole('button', { name: 'Vector preview', exact: true }).tap();
+  await expect(mobileVector).toBeVisible();
   assert(await mobileGLB.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
   await mobile.screenshot({ path: 'test-results/ornament-glb-mobile.png' });
   await mobileGLB.getByRole('button', { name: 'Cancel' }).tap();

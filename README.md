@@ -116,8 +116,9 @@ language, register its name in `preferences.js`, add the shared strings in
 
 Open the shared selector with **Select 3D model** in ChromaCarve and SliceStack,
 or **Add shape → Import → Vector from 3D model** in CutCharm. Choose a local GLB, STL, or
-OBJ, a bundled sample, or a procedural model. Procedural models expose their
-shape parameters in the selector.
+OBJ under **File**, or pick a thumbnail under **Samples** or **Procedural**.
+Use the controls beside the preview to shape a procedural model. Torus-knot
+windings, tube thickness, and sphere squash use sliders.
 Animated GLBs offer animation and pose controls. Orient the preview by orbiting
 the model and optionally smooth the mesh before applying the selection. For
 OBJ, select MTL and textures with the model or attach them in the dialog.

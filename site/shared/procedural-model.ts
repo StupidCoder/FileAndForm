@@ -2,8 +2,8 @@ import { BoxGeometry, SphereGeometry, TorusGeometry, TorusKnotGeometry } from 't
 
 export const primitiveModels = [
   { id: 'torus', label: 'Torus' },
-  { id: 'sphere', label: 'Sphere' },
   { id: 'torusknot', label: 'Torus knot' },
+  { id: 'sphere', label: 'Sphere' },
   { id: 'cube', label: 'Cube' },
 ] as const;
 export type Primitive = typeof primitiveModels[number]['id'];

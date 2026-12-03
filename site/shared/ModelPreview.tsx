@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Vector3, AnimationClip } from 'three';
 import type { BitmapPixels } from './bitmap-pixels';
 import { ModelPoseControls } from './ModelPoseControls';
@@ -16,12 +17,13 @@ export type ModelView = {
     materialFiles: File[];
 };
 
-export default function ModelPreview({ file, source, materialFiles, initialView, onPixels, onPending, onError, t }: {
+export default function ModelPreview({ file, source, materialFiles, initialView, onPixels, onPending, onError, controlsHost, t }: {
     file?: File;
     source?: ModelSource;
     materialFiles?: File[];
     t: (key: string, values?: Record<string, string | number>) => string;
     initialView?: Omit<ModelView, 'materialFiles'>;
+    controlsHost?: HTMLElement | null;
     onPixels: (pixels: BitmapPixels, view: ModelView, takeModel: () => PosedModel) => void;
     onPending: () => void;
     onError: (message: string) => void;
@@ -128,9 +130,7 @@ export default function ModelPreview({ file, source, materialFiles, initialView,
         setResources([...byName.values()]);
     }
 
-    return <figure>
-        <figcaption className="model-caption"><span>{t("Model")}</span><span className="hint">{t("Drag to rotate")}</span></figcaption>
-        <div className="bitmap-sheet model-sheet" ref={host}/>
+    const controls = <>
         {obj && <div className="model-material-files">
             <input ref={materialInput} type="file" accept={objMaterialAccept} multiple hidden
                 onChange={event => attachMaterials(event.currentTarget)}/>
@@ -166,5 +166,11 @@ export default function ModelPreview({ file, source, materialFiles, initialView,
                     </p>}
             </>}
         </div>
+    </>;
+
+    return <figure>
+        <figcaption className="model-caption"><span>{t("Model")}</span><span className="hint">{t("Drag to rotate")}</span></figcaption>
+        <div className="bitmap-sheet model-sheet" ref={host}/>
+        {controlsHost === undefined ? controls : controlsHost && createPortal(controls, controlsHost)}
     </figure>;
 }

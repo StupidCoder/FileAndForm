@@ -94,7 +94,7 @@ try {
   const modelDialog = dialog('Select 3D model');
   const pickModels = async files => {
     await button('Select 3D model').click();
-    await modelDialog.getByRole('button', { name: 'Open a file', exact: true }).click();
+    await modelDialog.getByRole('tab', { name: 'File', exact: true }).click();
     await pickFile(page, modelDialog.getByRole('button', { name: 'Choose model files…', exact: true }), files);
   };
   console.log('Importing and posing a GLB in the shared dialog');
@@ -306,7 +306,7 @@ try {
 
   await button('Foreground').click();
   await button('Select 3D model').click();
-  await modelDialog.getByRole('button', { name: 'Sample models', exact: true }).click();
+  await modelDialog.getByRole('tab', { name: 'Samples', exact: true }).click();
   const toyRobot = modelDialog.getByRole('button', { name: 'Toy Robot', exact: true });
   await expect.poll(() => toyRobot.locator('img').evaluate(image => image.naturalWidth)).toBe(300);
   await toyRobot.click();
@@ -376,8 +376,8 @@ try {
   await expect(constantDepth).toHaveAttribute('aria-valuetext', '99%');
   await backgroundSource.selectOption('model');
   await button('Select 3D model').click();
-  await modelDialog.getByRole('button', { name: 'Procedural models' }).click();
-  await modelDialog.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('sphere');
+  await modelDialog.getByRole('tab', { name: 'Procedural' }).click();
+  await modelDialog.getByRole('button', { name: 'Sphere', exact: true }).click();
   await button('Use model').click();
   await page.getByText('Depth and relief', { exact: true }).click();
   await checkDepthSliders(50);
@@ -385,9 +385,13 @@ try {
   console.log('Reopening procedural model parameters from a saved project');
   await button('Foreground').click();
   await button('Select 3D model').click();
-  await modelDialog.getByRole('button', { name: 'Procedural models' }).click();
-  await modelDialog.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('torusknot');
-  await modelDialog.getByRole('spinbutton', { name: 'Winding p' }).fill('3');
+  await modelDialog.getByRole('tab', { name: 'Procedural' }).click();
+  await modelDialog.getByRole('button', { name: 'Torus knot', exact: true }).click();
+  const windings = modelDialog.getByRole('slider', { name: 'Winding p' });
+  await windings.press('ArrowRight');
+  await modelDialog.getByRole('tab', { name: 'File', exact: true }).click();
+  await expect(windings).toHaveValue('3');
+  await expect(modelDialog.locator('.model-sheet canvas')).toBeVisible();
   await button('Use model').click({ timeout: 20000 });
   await expect(page.getByText('Torus knot', { exact: true })).toBeVisible();
   const proceduralProject = await download(page, button('Save project'));
@@ -402,7 +406,7 @@ try {
     { name: 'procedural.json', mimeType: 'application/json', buffer: proceduralProject });
   await expect(reopened.getByText('Torus knot', { exact: true })).toBeVisible();
   await reopened.getByRole('button', { name: 'Select 3D model', exact: true }).click();
-  await expect(reopened.getByRole('spinbutton', { name: 'Winding p' })).toHaveValue('3');
+  await expect(reopened.getByRole('slider', { name: 'Winding p' })).toHaveValue('3');
   await reopened.close();
   await button('Frame').click();
   await page.getByRole('spinbutton', { name: 'Border width (mm)' }).fill('8');

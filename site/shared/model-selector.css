@@ -1,16 +1,77 @@
-.bitmap-dialog.suite-dialog:has(.model-selector):not(:has(.vector-sheet)) { width: min(44rem, calc(100vw - 16px)); }
-.model-selector, .model-source-controls, .model-parameters { display: grid; align-content: start; gap: 9px; min-width: 0; }
-.model-source-tabs, .model-file-choice, .model-parameter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.model-parameter-row > .field { flex: 1 1 110px; }
-.model-file-choice .hint { margin: 0; }
-.model-source-tabs button[aria-pressed="true"], .model-sample-list button[aria-pressed="true"] {
-    border-color: var(--focus);
-    color: var(--ink);
-    background: var(--label);
+.bitmap-dialog.model-picker-dialog[open] {
+    display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+    width: min(57rem, calc(100vw - 24px)); height: min(40rem, calc(100dvh - 24px));
+    max-height: none; overflow: hidden;
 }
-.model-sample-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); gap: 5px; }
-.model-sample-list .suite-button { display: grid; justify-items: center; gap: 3px; padding: 5px; min-width: 0; }
-.model-sample-list img { display: block; width: min(100%, 64px); aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
-.model-sample-list span { overflow-wrap: anywhere; }
-.model-selector .field { display: grid; gap: 4px; min-width: 0; }
-.model-selector .field :is(select, input) { width: 100%; }
+.model-picker-dialog .bitmap-header { padding: 10px 14px; }
+.model-picker-dialog .bitmap-header .hint { line-height: 1.2; min-height: 1.2em; }
+.model-picker-dialog .bitmap-footer { min-height: 58px; padding: 9px 14px; gap: 8px; }
+.model-picker-dialog .bitmap-footer p { max-height: 3em; overflow-y: auto; font-size: .86rem; }
+.model-picker-dialog .bitmap-footer > div { flex-shrink: 0; }
+.model-picker-dialog .bitmap-footer :is(.model-picker-apply, .primary):not(:disabled) {
+    background: var(--focus); color: var(--paper); border-color: var(--focus);
+}
+.model-picker-dialog .bitmap-footer :is(.model-picker-apply, .primary):not(:disabled):hover { filter: brightness(1.12); }
+.model-picker-body { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.model-source-controls { flex: none; border-bottom: 1px solid var(--edge, var(--frame)); }
+.model-source-panel { height: 108px; min-width: 0; padding: 7px 12px; }
+.model-file-choice {
+    display: flex; min-height: 100%; align-content: center; align-items: center; flex-wrap: wrap; gap: 6px 12px;
+}
+.model-file-choice .hint { margin: 0; }
+.model-strip { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.model-strip .model-strip-arrow { width: 31px; min-height: 34px; padding: 0; font-size: 1.4rem; }
+.model-strip-arrow:disabled { visibility: hidden; }
+.model-sample-list { display: flex; gap: 6px; overflow-x: auto; min-width: 0; padding: 2px 3px 4px; scrollbar-width: thin; }
+.model-sample-list .suite-button {
+    display: grid; justify-items: center; align-content: start; gap: 2px; padding: 4px;
+    flex: 0 0 104px; height: 82px; min-width: 0; font-size: .85rem;
+}
+.model-sample-list img { display: block; width: 70px; height: 42px; object-fit: contain; }
+.model-sample-list span { overflow-wrap: anywhere; line-height: 1.05; }
+.model-sample-list button[aria-pressed="true"], .model-picker-preview-switch button[aria-pressed="true"] {
+    border-color: var(--focus); color: var(--ink); background: var(--label);
+    box-shadow: inset 0 0 0 1px var(--focus);
+}
+.model-picker-workspace {
+    flex: 1; min-height: 0; display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 232px);
+    padding: 10px 12px; gap: 10px; background: var(--paper);
+}
+.model-picker-workspace[data-tracing="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 232px); }
+.model-picker-pane { min-width: 0; min-height: 0; }
+.model-picker-pane figure { display: grid; height: 100%; grid-template-rows: auto minmax(0, 1fr); margin: 0; }
+.model-picker-pane figcaption { margin: 0 0 5px; font-size: .9rem; font-weight: 600; }
+.model-picker-pane .bitmap-sheet { height: auto; min-height: 0; padding: 6px; }
+.model-picker-pane .hint { text-align: center; }
+.model-picker-inspector { min-width: 0; overflow-y: auto; padding: 3px 9px; border-left: 1px solid var(--edge, var(--frame)); }
+.model-picker-inspector .field { display: grid; gap: 4px; }
+.model-picker-inspector .field :is(select, input) { width: 100%; max-width: none; }
+.model-picker-inspector .model-time { padding-inline: 1px; }
+.model-picker-inspector .model-time input { margin-top: 0; }
+.model-parameters { display: grid; gap: 6px; }
+.model-parameter-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.model-parameter-row > .field { flex: 1 1 68px; min-width: 0; }
+.model-picker-preview-switch { display: none; }
+
+@media (max-width: 760px) {
+    .bitmap-dialog.model-picker-dialog[open] { width: calc(100vw - 12px); height: min(42rem, calc(100dvh - 12px)); }
+    .model-picker-dialog .bitmap-header { padding: 7px 10px; }
+    .model-picker-dialog .bitmap-footer { position: static; padding: 7px 10px; align-content: center; }
+    .model-picker-dialog .bitmap-footer > div { flex-shrink: 1; }
+    .model-source-panel { height: 100px; padding-inline: 7px; }
+    .model-file-choice .hint { font-size: .85rem; }
+    .model-strip { display: block; }
+    .model-strip .model-strip-arrow { display: none; }
+    .model-sample-list .suite-button { flex-basis: 89px; }
+    .model-picker-workspace, .model-picker-workspace[data-tracing="true"] {
+        display: block; overflow-y: auto; padding: 7px 10px;
+    }
+    .model-picker-pane { height: clamp(165px, 30dvh, 295px); }
+    .model-picker-workspace[data-tracing="true"] .model-picker-pane figure { grid-template-rows: minmax(0, 1fr); }
+    .model-picker-workspace[data-tracing="true"] .model-picker-pane figcaption { display: none; }
+    .model-picker-inspector { overflow: visible; border: 0; padding: 8px 0 3px; }
+    .model-picker-preview-switch { display: flex; gap: 5px; padding: 6px 10px; }
+    .model-picker-workspace[data-tracing="true"][data-mobile-preview="vector"] .model-picker-3d,
+    .model-picker-workspace[data-tracing="true"][data-mobile-preview="model"] .model-picker-vector { display: none; }
+}

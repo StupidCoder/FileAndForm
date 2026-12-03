@@ -124,7 +124,7 @@ try {
   await expect(dialog.getByRole('button', { name: 'Use model', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await button('Select 3D model').click();
-  await dialog.getByRole('button', { name: 'Sample models', exact: true }).click();
+  await dialog.getByRole('tab', { name: 'Samples', exact: true }).click();
   await dialog.getByRole('button', { name: 'Rose', exact: true }).click();
   await expect(button('Use model')).toBeEnabled({ timeout: 15000 });
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -151,7 +151,7 @@ try {
   console.log('Previewing, applying and undoing local branch repairs on the Roman bust at 5 mm');
   await tab('Model').click();
   await button('Select 3D model').click();
-  await dialog.getByRole('button', { name: 'Sample models', exact: true }).click();
+  await dialog.getByRole('tab', { name: 'Samples', exact: true }).click();
   await dialog.getByRole('button', { name: 'Roman bust', exact: true }).click();
   await button('Use model').click({ timeout: 30000 });
   await expect(dialog).toHaveCount(0, { timeout: 30000 });
@@ -257,8 +257,8 @@ try {
   console.log('Restoring and editing a procedural model using the same selector');
   await tab('Model').click();
   await button('Select 3D model').click();
-  await dialog.getByRole('button', { name: 'Procedural models' }).click();
-  await dialog.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('cube');
+  await dialog.getByRole('tab', { name: 'Procedural' }).click();
+  await dialog.getByRole('button', { name: 'Cube', exact: true }).click();
   await dialog.getByRole('spinbutton', { name: 'Width', exact: true }).fill('1.5');
   await dialog.getByRole('button', { name: 'Use model', exact: true }).click({ timeout: 15000 });
   await expect(page.getByText('Cube', { exact: true })).toBeVisible();

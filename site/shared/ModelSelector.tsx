@@ -3,11 +3,12 @@ import { Quaternion, Vector3 } from 'three';
 import { ImportDialog } from './ImportDialog';
 import { NumberField } from './NumberField';
 import { useTraceControls, type TracedArtwork, type VectorizationSettings } from './TraceDialog';
+import { WorkspaceTabs } from './WorkspaceTabs';
 import { isModelFile, isOBJMaterialFile, modelAccept } from './model-files';
 import { cameraQuaternion } from './model-preview';
 import { defaultPose, defaultSmoothing, loadModelSelection, modelSourceName, prepareModel,
   type ModelFiles, type ModelRecipe, type ModelSelection, type ModelSource, type PreparedModel } from './model-selection';
-import { primitiveDefaults, primitiveModels, type Primitive, type PrimitiveParameters } from './procedural-model';
+import { primitiveDefaults, primitiveModels, type PrimitiveParameters } from './procedural-model';
 import { sampleModels, sampleModelThumbnail } from './sample-models';
 import type { ModelView } from './ModelPreview';
 import type { BitmapPixels } from './bitmap-pixels';
@@ -17,7 +18,8 @@ import './model-selector.css';
 
 const ModelPreview = lazy(() => import('./ModelPreview'));
 const webglMessage = 'Model import needs WebGL. You can still import a bitmap.';
-const sources = [['file', 'Open a file'], ['sample', 'Sample models'], ['procedural', 'Procedural models']] as const;
+const sources = [{ id: 'file', label: 'File' }, { id: 'sample', label: 'Samples' }, { id: 'procedural', label: 'Procedural' }] as const;
+const primitiveThumbnailRoot = `${import.meta.env.BASE_URL}procedural-models/`;
 
 type VectorTarget = {
   slots: number;
@@ -35,19 +37,75 @@ function PrimitiveControls({ primitive, onChange, t }: {
   t: ReturnType<typeof createTranslator>;
 }) {
   const { id, parameters } = primitive;
+  const slider = (key: keyof PrimitiveParameters, label: string, min: number, max: number, step: number) =>
+    <label className="model-time">
+      <span>{t(label)}</span><output aria-hidden="true">{parameters[key]}</output>
+      <input type="range" aria-label={t(label)} value={parameters[key]} min={min} max={max} step={step}
+        onChange={event => onChange({ ...parameters, [key]: event.currentTarget.valueAsNumber })}/>
+    </label>;
   const field = (key: keyof PrimitiveParameters, label: string, min: number, max: number, step: number) =>
     <NumberField label={t(label)} value={parameters[key]} min={min} max={max} step={step} onChange={value => {
       if (value >= min && value <= max) onChange({ ...parameters, [key]: value });
     }}/>;
   return <div className="model-parameters">
-    {(id === 'torus' || id === 'torusknot') && field('procTube', 'Tube thickness', .02, .4, .01)}
-    {id === 'torusknot' && <div className="model-parameter-row">
-      {field('procP', 'Winding p', 1, 12, 1)}{field('procQ', 'Winding q', 1, 12, 1)}
-    </div>}
-    {id === 'sphere' && field('procSquash', 'Squash', .2, 3, .05)}
+    {(id === 'torus' || id === 'torusknot') && slider('procTube', 'Tube thickness', .02, .4, .01)}
+    {id === 'torusknot' && <>{slider('procP', 'Winding p', 1, 12, 1)}{slider('procQ', 'Winding q', 1, 12, 1)}</>}
+    {id === 'sphere' && slider('procSquash', 'Squash', .2, 3, .05)}
     {id === 'cube' && <div className="model-parameter-row">
       {field('procBoxW', 'Width', .1, 5, .1)}{field('procBoxD', 'Depth', .1, 5, .1)}
     </div>}
+  </div>;
+}
+
+function ModelStrip({ choices, selected, t }: {
+  choices: { id: string; label: string; thumbnail: string; select: () => void }[];
+  selected?: string;
+  t: ReturnType<typeof createTranslator>;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [back, setBack] = useState(false);
+  const [forward, setForward] = useState(false);
+  const checkScroll = useCallback(() => {
+    const node = list.current!;
+    setBack(node.scrollLeft > 1);
+    setForward(node.scrollLeft + node.clientWidth < node.scrollWidth - 1);
+  }, []);
+
+  useEffect(() => {
+    const node = list.current!;
+    checkScroll();
+    const observer = new ResizeObserver(checkScroll);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [checkScroll]);
+
+  useEffect(() => {
+    const node = list.current!;
+    const active = node.querySelector('[aria-pressed="true"]');
+    if (!active) return;
+    const viewport = node.getBoundingClientRect();
+    const card = active.getBoundingClientRect();
+    if (card.left < viewport.left) node.scrollLeft += card.left - viewport.left;
+    if (card.right > viewport.right) node.scrollLeft += card.right - viewport.right;
+    checkScroll();
+  }, [checkScroll, selected]);
+
+  const scroll = (direction: number) => {
+    const node = list.current!;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    node.scrollBy({ left: direction * node.clientWidth * .72, behavior: reduced ? 'instant' : 'smooth' });
+  };
+  return <div className="model-strip">
+    <button type="button" className="suite-button model-strip-arrow" disabled={!back}
+      aria-label={t('Previous models')} onClick={() => scroll(-1)}>‹</button>
+    <div className="model-sample-list" ref={list} onScroll={checkScroll}>
+      {choices.map(choice => <button key={choice.id} type="button" className="suite-button"
+        aria-pressed={selected === choice.id} onClick={choice.select}>
+        <img src={choice.thumbnail} alt=""/><span>{t(choice.label)}</span>
+      </button>)}
+    </div>
+    <button type="button" className="suite-button model-strip-arrow" disabled={!forward}
+      aria-label={t('More models')} onClick={() => scroll(1)}>›</button>
   </div>;
 }
 
@@ -59,6 +117,7 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
 }) {
   const [tab, setTab] = useState(initial?.recipe.source.kind ?? 'file');
   const [source, setSource] = useState(initial?.recipe.source);
+  const [previewSource, setPreviewSource] = useState(source);
   const [files, setFiles] = useState(initial?.files);
   const [revision, setRevision] = useState(0);
   const [restoreView, setRestoreView] = useState(true);
@@ -68,11 +127,24 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
   const [pending, setPending] = useState(!!initial && (initial.recipe.source.kind !== 'file' || !!initial.files));
   const [error, setError] = useState('');
   const [tracing, setTracing] = useState(false);
+  const [mobilePreview, setMobilePreview] = useState<'model' | 'vector'>('vector');
+  const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null);
   const [replace, setReplace] = useState(!!target.vector?.replaceSlots);
   const [applying, setApplying] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const vectorPane = useRef<HTMLDivElement>(null);
+  const vectorizeButton = useRef<HTMLButtonElement>(null);
   const fallbackRequest = useRef<AbortController>(undefined);
   useEffect(() => () => fallbackRequest.current?.abort(), []);
+  useEffect(() => {
+    if (source === previewSource) return;
+    // Let slider drags update the value immediately without rebuilding a WebGL scene at every step.
+    const timer = window.setTimeout(() => {
+      setPending(true);
+      setPreviewSource(source);
+    }, 90);
+    return () => window.clearTimeout(timer);
+  }, [source, previewSource]);
   const initialView = restoreView && initial ? {
     direction: new Vector3(0, 0, 1).applyQuaternion(new Quaternion(...initial.recipe.orientation)),
     pose: initial.recipe.pose, smoothing: initial.recipe.smoothing,
@@ -89,11 +161,12 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
   }, []);
   const name = source ? modelSourceName(source, t) : '';
   const fallback = target.allowWithoutPreview && error === webglMessage;
-  const ready = !!source && !pending && !applying && (!!preparedView && !error || fallback);
+  const ready = !!source && source === previewSource && !pending && !applying && (!!preparedView && !error || fallback);
   const needsFile = source?.kind === 'file' && !files;
 
   function select(next: ModelSource, nextFiles?: ModelFiles, restore = false) {
     setSource(next);
+    setPreviewSource(next);
     setFiles(nextFiles);
     setPending(true);
     setPreparedView(undefined);
@@ -158,65 +231,77 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
     slots: (target.vector?.slots ?? 0) + (replace ? target.vector?.replaceSlots ?? 0 : 0),
     output: 'scoring', t, pending, readError: error, initial: target.vector?.configuration, onClose,
     applyLabel: replace ? 'Update traced layers' : undefined,
-    onBack: () => setTracing(false),
+    onBack: () => {
+      setTracing(false);
+      requestAnimationFrame(() => vectorizeButton.current?.focus({ preventScroll: true }));
+    },
     onImport: (artwork, configuration) => target.vector?.onApply(selection(), artwork, configuration, replace),
   });
 
+  const emptyPreview = (message: string) => <figure>
+    <figcaption>{t('Model')}</figcaption>
+    <div className="bitmap-sheet model-sheet"><p className="hint">{t(message)}</p></div>
+  </figure>;
+
   return <ImportDialog title={t('Select 3D model')} fileName={name} closeLabel={t('Close')} onClose={onClose}
-    source={<div className="model-selector">
-      <div hidden={tracing} className="model-source-controls">
-        <div className="model-source-tabs" role="group" aria-label={t('Model source')}>
-          {sources.map(([id, label]) => <button key={id} type="button" className="suite-button"
-            aria-pressed={tab === id} onClick={() => setTab(id)}>{t(label)}</button>)}
+    className="model-picker-dialog" body={<div className="model-picker-body">
+      {!tracing && <div className="model-source-controls">
+        <WorkspaceTabs prefix="model-source" label={t('Model source')} active={tab} onSelect={setTab}
+          tabs={sources.map(({ id, label }) => ({ id, label: t(label) }))}/>
+        <div className="model-source-panel" id="model-source-panel" role="tabpanel" aria-labelledby={`model-source-tab-${tab}`}>
+          {tab === 'file' ? <div className="model-file-choice">
+            <input ref={inputRef} type="file" accept={modelAccept} multiple hidden onChange={event => selectFile(event.currentTarget)}/>
+            <button type="button" className="suite-button" onClick={() => inputRef.current?.click()}>{t('Choose model files…')}</button>
+            <p className="hint">{t(needsFile ? 'Choose the original model file to restore this selection.' :
+              'GLB, STL or OBJ. For OBJ, include any MTL and texture files.')}</p>
+          </div> : <ModelStrip key={tab} selected={source?.kind === tab ? source.id : undefined} t={t}
+            choices={tab === 'sample' ? sampleModels.map(model => ({
+              id: model.id, label: model.label, thumbnail: sampleModelThumbnail(model),
+              select: () => select({ kind: 'sample', id: model.id }),
+            })) : primitiveModels.map(model => ({
+              id: model.id, label: model.label, thumbnail: `${primitiveThumbnailRoot}${model.id}.webp`,
+              select: () => select({ kind: 'procedural', id: model.id, parameters: { ...primitiveDefaults } }),
+            }))}/>}
         </div>
-        {tab === 'file' && <div className="model-file-choice">
-          <input ref={inputRef} type="file" accept={modelAccept} multiple hidden onChange={event => selectFile(event.currentTarget)}/>
-          <button type="button" className="suite-button" onClick={() => inputRef.current?.click()}>{t('Choose model files…')}</button>
-          <p className="hint">{t(needsFile ? 'Choose the original model file to restore this selection.' :
-            'GLB, STL or OBJ. For OBJ, include any MTL and texture files.')}</p>
-        </div>}
-        {tab === 'sample' && <div className="model-sample-list">
-          {sampleModels.map(model => <button key={model.id} type="button" className="suite-button"
-            aria-pressed={source?.kind === 'sample' && source.id === model.id}
-            onClick={() => select({ kind: 'sample', id: model.id })}>
-            <img src={sampleModelThumbnail(model)} alt=""/><span>{t(model.label)}</span>
-          </button>)}
-        </div>}
-        {tab === 'procedural' && <>
-          <label className="field"><span>{t('Shape')}</span>
-            <select value={source?.kind === 'procedural' ? source.id : ''} onChange={event => {
-              const id = event.currentTarget.value as Primitive;
-              select({ kind: 'procedural', id, parameters: { ...primitiveDefaults } });
-            }}>
-              <option value="" disabled>{t('Choose a procedural model')}</option>
-              {primitiveModels.map(({ id, label }) => <option key={id} value={id}>{t(label)}</option>)}
-            </select>
-          </label>
-          {source?.kind === 'procedural' && <PrimitiveControls primitive={source} t={t}
-            onChange={parameters => {
-              setPending(true);
-              setSource({ ...source, parameters });
-            }}/>}
-        </>}
+      </div>}
+      {tracing && <div className="model-picker-preview-switch" role="group" aria-label={t('Preview')}>
+        <button type="button" className="suite-button" aria-pressed={mobilePreview === 'model'}
+          onClick={() => setMobilePreview('model')}>{t('3D preview')}</button>
+        <button type="button" className="suite-button" aria-pressed={mobilePreview === 'vector'}
+          onClick={() => setMobilePreview('vector')}>{t('Vector preview')}</button>
+      </div>}
+      <div className="model-picker-workspace" data-tracing={tracing} data-mobile-preview={mobilePreview}>
+        <div className="model-picker-pane model-picker-3d">
+          {previewSource && !needsFile ? <Suspense fallback={emptyPreview('Opening model…')}>
+            <ModelPreview key={revision} source={previewSource} file={files?.file} materialFiles={files?.materialFiles}
+              initialView={initialView} onPixels={onPixels} onPending={onPending} onError={onError} controlsHost={controlsHost} t={t}/>
+          </Suspense> : emptyPreview(needsFile ? 'Choose the original model file to restore this selection.' : 'Choose a model to preview it here.')}
+        </div>
+        {tracing && <div className="model-picker-pane model-picker-vector" ref={vectorPane} tabIndex={-1}>{trace.output}</div>}
+        <div className="model-picker-inspector">
+          {tracing && <div className="model-vector-settings">
+            {!!target.vector?.replaceSlots && <label className="check"><input type="checkbox" checked={replace}
+              onChange={event => setReplace(event.currentTarget.checked)}/>{t('Update the existing traced layers')}</label>}
+            {trace.settings}
+          </div>}
+          {!tracing && source?.kind === 'procedural' && <PrimitiveControls primitive={source} t={t}
+            onChange={parameters => setSource({ ...source, parameters })}/>}
+          <div className="model-preview-controls" ref={setControlsHost}/>
+        </div>
       </div>
-      {source && !needsFile && <Suspense fallback={<div className="bitmap-sheet" aria-busy="true"/>}>
-        <ModelPreview key={revision} source={source} file={files?.file} materialFiles={files?.materialFiles}
-          initialView={initialView} onPixels={onPixels} onPending={onPending} onError={onError} t={t}/>
-      </Suspense>}
     </div>}
-    output={tracing ? trace.output : undefined}
-    settings={tracing ? <>
-      {!!target.vector?.replaceSlots && <label className="check"><input type="checkbox" checked={replace}
-        onChange={event => setReplace(event.currentTarget.checked)}/>{t('Update the existing traced layers')}</label>}
-      {trace.settings}
-    </> : undefined}
     footer={tracing ? trace.footer : <>
       <p role="status">{t(fallback ? '3D preview needs WebGL. You can still generate cross-sections.' :
         error || (applying || pending ? 'Opening model…' : ''))}</p>
       <div>
         <button type="button" className="suite-button" onClick={onClose}>{t('Cancel')}</button>
-        <button type="button" className="suite-button" disabled={!ready}
-          onClick={() => target.vector ? setTracing(true) : void apply()}>{t(target.vector ? 'Vectorize' : 'Use model')}</button>
+        <button type="button" className="suite-button model-picker-apply" disabled={!ready} ref={vectorizeButton}
+          onClick={() => {
+            if (!target.vector) { void apply(); return; }
+            setMobilePreview('vector');
+            setTracing(true);
+            requestAnimationFrame(() => vectorPane.current?.focus({ preventScroll: true }));
+          }}>{t(target.vector ? 'Vectorize' : 'Use model')}</button>
       </div>
     </>}/>;
 }
