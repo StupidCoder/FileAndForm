@@ -6,10 +6,11 @@ import { ProjectButton } from '../../shared/ProjectButton';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
 import { useLanguage } from '../../shared/locale';
 import type { ModelAsset } from '../../shared/posed-model';
+import { AssemblyReview } from './AssemblyReview';
 import { CuttingSheets } from './CuttingSheets';
 import { ModelViewport } from './ModelViewport';
 import { PhysicalSetup } from './PhysicalSetup';
-import { StackReview, type Selection } from './StackReview';
+import { SliceReview, type Selection } from './SliceReview';
 import type { StackCamera } from './StackViewport';
 import { DEFAULT_MARKINGS } from './geometry/markingSettings';
 import { omitPieces } from './geometry/omissions';
@@ -22,7 +23,7 @@ import { useSlicing } from './useSlicing';
 import { workbenchPlan } from './workbench-plan';
 
 const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
-const views = [['model', 'Model'], ['stack', 'Stack'], ['cut', 'Cut layout']] as const;
+const views = [['model', 'Model'], ['slice', 'Slice'], ['stack', 'Stack'], ['cut', 'Cut layout']] as const;
 type View = typeof views[number][0];
 
 export default function SlicesApp({ toolbar }: { toolbar: Element }) {
@@ -31,6 +32,7 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
   const [showColors, setShowColors] = useState(true);
   const [view, setView] = useState<View>('model');
   const [selection, select] = useState<Selection>();
+  const [assemblyPiece, selectAssemblyPiece] = useState<string>();
   const [importing, setImporting] = useState(false);
   const source = document ? selectionFromDocument(document) : undefined;
   const sourceName = source ? modelSourceName(source.recipe.source, t) : '';
@@ -48,7 +50,9 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
   const retained = useMemo(() => original && omitPieces(original, document?.omittedPieceIds ?? []),
     [original, document?.omittedPieceIds]);
   const pending = computation.status === 'running' || computation.status === 'queued';
-  const canCut = !!computation.result?.valid && !!retained?.pieceCount && !!retained.assembly && !retained.assembly.error;
+  const assembly = computation.result?.valid ? retained?.assembly : undefined;
+  const canStack = !!assembly && !assembly.error;
+  const canCut = canStack && !!retained?.pieceCount;
   const plan = useMemo(() => asset && workbenchPlan(asset, setup, computation.result), [asset, setup, computation.result]);
 
   function go(next: View) {
@@ -59,7 +63,7 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
   function reviewIssues() {
     const first = original?.layers.find(layer => !layer.valid);
     if (first) select({ layer: first.index });
-    go('stack');
+    go('slice');
   }
 
   const modelControls = <aside className="slices-sidebar" aria-label={t('Model settings')}>
@@ -90,7 +94,7 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
     <div className="slice-workbench">
       <WorkspaceTabs prefix="slices" label={t('SliceStack workflow')} active={view} onSelect={go}
         tabs={views.map(([id, label]) => ({ id, label: t(label), disabled: !asset && id !== 'model' }))}/>
-      <div className="slices-layout" role="tabpanel" id="slices-panel" aria-labelledby={`slices-tab-${view}`}>
+      <div className="slices-layout" data-view={view} role="tabpanel" id="slices-panel" aria-labelledby={`slices-tab-${view}`}>
         {(view === 'model' || !asset || !document) && <>
           {modelControls}
           <section className="slices-preview model-stage" aria-label={t('Model preview')} aria-busy={busy}>
@@ -106,12 +110,12 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
             {busy && <div className="slices-busy" role="status">{t('Opening model…')}</div>}
           </section>
         </>}
-        {view === 'stack' && asset && document && (
-          preview && retained && original ? <StackReview asset={asset} document={document} setup={preview.setup}
-            original={original} result={retained} selection={selection} select={select} camera={camera}
+        {view === 'slice' && asset && document && (
+          preview && original ? <SliceReview asset={asset} document={document} setup={preview.setup}
+            result={original} selection={selection} select={select} camera={camera}
             updating={pending} computationError={computation.error} onRetry={computation.retry}/>
             : <section className="slices-empty workbench-message">
-              <h2>{t(pending ? 'Preparing stack…' : 'Stack needs attention')}</h2>
+              <h2>{t(pending ? 'Preparing cross-sections…' : 'Slices need attention')}</h2>
               <p role="status">{t(computation.error ?? computation.progress?.phase ??
                 (computation.status === 'cancelled' ? 'Slicing cancelled.' : 'Preparing cross-sections…'))}</p>
               {pending ? <><progress aria-label={t('Slicing progress')} max={1} value={computation.progress?.fraction ?? 0}/>
@@ -119,16 +123,29 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
                 <button className="suite-button" onClick={computation.retry}>{t('Retry slicing')}</button>}
             </section>
         )}
+        {view === 'stack' && asset && document && (
+          canStack && preview && original && retained && assembly ? <AssemblyReview asset={asset} document={document}
+            setup={preview.setup} original={original} result={retained} analysis={assembly}
+            piece={assemblyPiece} onPiece={selectAssemblyPiece} camera={camera}/>
+            : <section className="slices-empty workbench-message">
+              <h2>{t(pending ? 'Preparing stack…' : assembly?.error ? 'Stack needs attention' : 'Review your slices first')}</h2>
+              <p>{t(assembly?.error ?? (pending ? 'The assembly order will be available when slicing finishes.' :
+                'Resolve the remaining slice issues to plan the assembly order.'))}</p>
+              <button className="suite-button" onClick={reviewIssues}>{t('Review slices')}</button>
+            </section>
+        )}
         {view === 'cut' && asset && document && (
           canCut && retained ? <CuttingSheets result={retained} settings={document.sheetSettings ?? DEFAULT_SHEETS}
             markingSettings={document.markingSettings ?? DEFAULT_MARKINGS} onSettingsChange={setSheetSettings}
             exportContext={{ sourceName, setup, omittedIds: document.omittedPieceIds ?? [] }}
-            onLocatePiece={(piece, layer) => { select({ piece, layer }); go('stack'); }}/>
+            onLocatePiece={piece => { selectAssemblyPiece(piece); go('stack'); }}/>
             : <section className="slices-empty workbench-message">
-              <h2>{t(pending ? 'Preparing stack…' : 'Review your stack first')}</h2>
+              <h2>{t(pending ? 'Preparing stack…' : assembly ? 'Review your stack first' : 'Review your slices first')}</h2>
               <p>{t(pending ? 'The cut layout will be available when slicing finishes.' :
-                'Resolve the remaining stack issues to prepare cutting sheets.')}</p>
-              <button className="suite-button" onClick={reviewIssues}>{t('Review stack')}</button>
+                assembly?.error ?? (canStack ? 'Restore pieces in Stack to prepare cutting sheets.' :
+                  'Resolve the remaining slice issues to prepare cutting sheets.'))}</p>
+              {canStack ? <button className="suite-button" onClick={() => go('stack')}>{t('Review stack')}</button> :
+                <button className="suite-button" onClick={reviewIssues}>{t('Review slices')}</button>}
             </section>
         )}
       </div>
@@ -139,6 +156,7 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
         void applySelectedModel(prepared, document);
         camera.current = undefined;
         select(undefined);
+        selectAssemblyPiece(undefined);
         setImporting(false);
         go('model');
       }}/></Suspense>}

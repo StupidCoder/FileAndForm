@@ -58,7 +58,7 @@ export function createSheetLayout(result: SliceResult, settings: SheetSettings, 
   progress: (message: string)=>void = ()=>{}): SheetLayout {
   if(!validSheetSettings(settings)) throw new Error('Invalid sheet dimensions, margins, gap or kerf.');
   if(!result.valid || !result.assembly || result.assembly.error) throw new Error('Resolve section and assembly errors before arranging cutting sheets.');
-  if(!result.pieceCount) throw new Error('No retained pieces to cut. Restore pieces in Assembly.');
+  if(!result.pieceCount) throw new Error('No retained pieces to cut. Restore pieces in Stack.');
   if(result.pieceCount>2000) throw new Error('Sheet packing supports up to 2,000 pieces. Increase layer thickness or simplify the model.');
   progress('Preparing hidden markings');
   const markings=generateMarkings(result,markingSettings);

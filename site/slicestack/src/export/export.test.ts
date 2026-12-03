@@ -54,6 +54,9 @@ describe('laser and assembly exports',()=>{
     const summary=JSON.parse(files.get('project-summary.json')!);
     expect(summary.pieceCount).toBe(2);expect(summary.omittedPieceIds).toEqual(['18.1']);
     expect(summary.inventory.map((p:{id:string})=>p.id)).toEqual(['1.1','2.1']);
+    expect(summary.assemblySteps).toEqual(r.assembly!.steps);
+    expect(files.get('assembly-guide.html')).toContain('Step 2 · Piece 2.1');
+    expect(files.get('assembly-guide.html')).toContain('Glue on top of piece 1.1');
     expect(files.get('assembly-guide.html')).toContain('No hidden number on this top face.');
   });
   it('escapes source names in the guide and refuses stale inventories or out-of-bounds paths',()=>{

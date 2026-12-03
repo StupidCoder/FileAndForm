@@ -9,10 +9,9 @@ parameters before slicing.
 1. **Model** sets the longest side, measured stock thickness, and slicing
    direction. The preview shows the sampling planes and the estimated layer
    count. Orbiting the preview leaves the cutting orientation intact.
-2. **Stack** lets you switch between the source and the stock at the same
+2. **Slice** lets you switch between the source and the stock at the same
    scale. Scrub the layers from the bottom up or spread them apart. Select a
-   slab or piece to inspect its cross-section, assembly contacts, and optional
-   hidden markings. SliceStack tries local contour repair when exact slicing
+   slab or piece to inspect its cross-section. SliceStack tries local contour repair when exact slicing
    fails. Unresolved slots stay open and have amber markers. Select a marker
    to inspect the failed contours. Scroll or pinch to zoom, drag to pan, and
    use **Fit** to restore the full view. Each layer opens fitted. Select a red
@@ -25,7 +24,13 @@ parameters before slicing.
    contain a disk of that diameter. It can round sharp tips or split thin necks.
    Set it to 0 to disable filtering, or use **Show outline before width filter**
    to compare. SliceStack applies it to repaired contours as well.
-3. **Cut layout** packs verified pieces onto the stock dimensions you specify.
+3. **Stack** shows an assembly order with one piece per step. Scrub or use
+   the step buttons to see each addition and its overlap with pieces already
+   in place. The order follows glue faces and can build downward from a joint
+   to reach a hanging limb. Review small glue areas, narrow pieces and
+   disconnected groups using the issue buttons. You can skip pieces and
+   restore them. The printable guide uses the same order.
+4. **Cut layout** packs verified pieces onto the stock dimensions you specify.
    Set margin and part spacing, and open the grain and kerf settings when
    needed. Select a cut piece to locate it in Stack. Export the entire ZIP
    with SVGs, a printable assembly guide, and job settings, or download a

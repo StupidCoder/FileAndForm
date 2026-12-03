@@ -67,7 +67,9 @@ it.skipIf(!filename)('repairs the supplied Captain Toad rest pose without losing
     const assembly = analyzeAssembly(repaired);
     expect(assembly.groups).toBe(3);
     expect(assembly.pieces.filter(piece => !piece.grounded).map(piece => piece.id)).toEqual(['18.2', '18.7']);
-    expect(assembly.pieces.filter(piece => piece.warnings.length)).toHaveLength(17);
+    expect(assembly.pieces.filter(piece => piece.warnings.length)).toHaveLength(14);
+    expect(assembly.steps).toHaveLength(repaired.pieceCount);
+    expect(assembly.steps.some(step => step.connections.some(connection => connection.face === 'top'))).toBe(true);
     repaired.assembly = assembly;
     expect(suggestedOmissions(repaired)).toEqual(['18.1', '18.8']);
     const retained = omitPieces(repaired, suggestedOmissions(repaired));

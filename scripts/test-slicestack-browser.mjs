@@ -73,7 +73,7 @@ try {
   await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Source model', 'Model setup']);
   await expect(button('Review stack')).toHaveCount(0);
   await page.screenshot({ path: 'test-results/slicestack-model.png' });
-  await tab('Stack').click();
+  await tab('Slice').click();
   await expect(page.getByRole('status').filter({ hasText: '6 of 6 layers ready' })).toBeVisible({ timeout: 15000 });
   await expect(button('Arrange cut layout')).toHaveCount(0);
   await expect(button('Adjust model setup')).toHaveCount(0);
@@ -86,14 +86,25 @@ try {
   await page.getByRole('slider', { name: 'Layers shown' }).press('Home');
   await expect(page.getByRole('img', { name: /Layer 1 cross-section/ })).toBeVisible();
   await page.locator('.layer-review .slice-piece').first().click();
-  await expect(page.getByRole('heading', { name: 'Piece 1.1', exact: true })).toBeVisible();
-  await button('Above 2.1').click();
-  await expect(page.getByRole('img', { name: /Layer 2 cross-section/ })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Inspect piece' })).toHaveValue('1.1');
   await page.getByRole('slider', { name: 'Exploded gap' }).press('ArrowRight');
-  await page.getByText('Assembly · 0 warnings', { exact: true }).click();
+  await tab('Stack').click();
+  const assemblyStep = page.getByRole('slider', { name: 'Assembly step' });
+  await expect(assemblyStep).toHaveAttribute('aria-valuetext', 'Step 1 of 6, piece 1.1');
+  await button('Next step').click();
+  await expect(assemblyStep).toHaveAttribute('aria-valuetext', 'Step 2 of 6, piece 2.1');
+  await expect(page.locator('.stack-canvas canvas')).toBeVisible();
+  await expect(page.getByText('Glue on top of piece 1.1', { exact: true })).toBeVisible();
+  await expect(page.locator('.slice-glue-contact[data-face="bottom"]')).toBeVisible();
   await page.getByRole('checkbox', { name: 'Show hidden markings' }).check();
   await expect(page.locator('.slice-markings')).not.toHaveCount(0);
   await page.screenshot({ path: 'test-results/slicestack-stack.png' });
+  await button('Skip piece').click();
+  await expect(page.getByText('Skipping pieces created one additional separate group.')).toBeVisible();
+  await button('Next issue').click();
+  await expect(page.getByText('No connection to the base', { exact: true })).toBeVisible();
+  await button('Restore all pieces').click();
+  await expect(assemblyStep).toHaveAttribute('max', '6');
 
   console.log('Exporting cutting sheets and verifying the restored working copy');
   await tab('Cut layout').click();
@@ -136,7 +147,7 @@ try {
   await expect(dialog).toHaveCount(0, { timeout: 15000 });
   await expect(field('Stock thickness (mm)')).toHaveValue('5');
   await field('Longest side (mm)').fill('60');
-  await tab('Stack').click();
+  await tab('Slice').click();
   await expect(page.getByRole('status').filter({ hasText: '5 of 6 layers ready' })).toBeVisible({ timeout: 15000 });
   await expect(page.locator('.stack-canvas canvas')).toBeVisible();
   await button('Review layer 4').click();
@@ -144,9 +155,9 @@ try {
   await expect(page.locator('.slice-fault rect')).toHaveCount(2);
   await page.screenshot({ path: 'test-results/slicestack-partial.png' });
   await tab('Cut layout').click();
-  await expect(page.getByRole('heading', { name: 'Review your stack first', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Review your slices first', exact: true })).toBeVisible();
   await expect(button('Download all (ZIP)')).toHaveCount(0);
-  await button('Review stack').click();
+  await button('Review slices').click();
   await expect(page.getByRole('img', { name: 'Layer 4 cross-section' })).toBeVisible();
   console.log('Previewing, applying and undoing local branch repairs on the Roman bust at 5 mm');
   await tab('Model').click();
@@ -156,7 +167,7 @@ try {
   await button('Use model').click({ timeout: 30000 });
   await expect(dialog).toHaveCount(0, { timeout: 30000 });
   await expect(field('Stock thickness (mm)')).toHaveValue('5');
-  await tab('Stack').click();
+  await tab('Slice').click();
   await button('Review layer 11').click({ timeout: 30000 });
   await expect(page.getByText('Branching paths need manual repair or a different sampling offset.', { exact: true })).toBeVisible();
   const junction = page.locator('.slice-fault').filter({ hasText: 'Branching junction' });
@@ -245,7 +256,7 @@ try {
   await expect(page.getByText('Project saved in this browser.', { exact: true })).toBeVisible();
   await page.reload();
   await expect(field('Stock thickness (mm)')).toHaveValue('5');
-  await tab('Stack').click();
+  await tab('Slice').click();
   await expect(page.getByRole('status').filter({ hasText: '30 of 30 layers ready' })).toBeVisible();
   await expect(field('Minimum cut feature (mm)')).toHaveValue('0.5');
   await tab('Cut layout').click();
@@ -269,6 +280,38 @@ try {
   await expect(dialog.getByRole('spinbutton', { name: 'Width', exact: true })).toHaveValue('1.5');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 
+  console.log('Following a downward assembly step on the waving Toy Robot');
+  await button('Select 3D model').click();
+  await dialog.getByRole('tab', { name: 'Samples', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Toy Robot', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Animation', exact: true }).selectOption({ label: 'Waving' });
+  const pose = dialog.getByRole('slider', { name: 'Pose time', exact: true });
+  for (let i = 0; i < 3; i++) await pose.press('PageUp');
+  await button('Use model').click({ timeout: 20000 });
+  await field('Longest side (mm)').fill('150');
+  await field('Stock thickness (mm)').fill('3');
+  await tab('Slice').click();
+  await expect(page.getByRole('status').filter({ hasText: '50 of 50 layers ready' })).toBeVisible({ timeout: 30000 });
+  await tab('Cut layout').click();
+  await expect(button('Assembly guide')).toBeEnabled({ timeout: 30000 });
+  const guide = (await download(page, button('Assembly guide'))).data.toString();
+  const descending = guide.split('<article ').map(article =>
+    article.match(/<h3>Step (\d+) · Piece ([\d.]+)<\/h3>.*?Glue to the underside of piece ([\d.]+)/s)).find(Boolean);
+  assert(descending, 'The guide should include a downward attachment');
+  const [, step, piece, neighbor] = descending;
+  assert(Number(piece.split('.')[0]) < Number(neighbor.split('.')[0]));
+  await tab('Stack').click();
+  await assemblyStep.press('Home');
+  for (let i = 1; i < Number(step); i++) await assemblyStep.press('ArrowRight');
+  await expect(assemblyStep).toHaveValue(step);
+  await expect(page.getByRole('heading', { name: `Piece ${piece}`, exact: true })).toBeVisible();
+  await expect(page.getByText(`Glue to the underside of piece ${neighbor}`, { exact: true })).toBeVisible();
+  await expect(page.getByText('Support this piece while the glue sets.', { exact: true })).toBeVisible();
+  await expect(page.locator('.slice-glue-contact[data-face="top"]')).toBeVisible();
+  await expect(page.locator('.stack-canvas canvas')).toBeVisible();
+  await page.screenshot({ path: 'test-results/slicestack-robot-assembly.png' });
+  assert.deepEqual(errors, [], 'Browser errors');
+
   const localModel = process.env.SLICES_CAPTAIN_TOAD_GLB;
   if (localModel) {
     console.log('Applying a proposed repair to a single layer of the supplied local GLB');
@@ -279,7 +322,7 @@ try {
     const [chooser] = await Promise.all([local.waitForEvent('filechooser'), localButton('Choose model files…').click()]);
     await chooser.setFiles(localModel);
     await localButton('Use model').click({ timeout: 15000 });
-    await local.getByRole('tab', { name: 'Stack', exact: true }).click({ timeout: 15000 });
+    await local.getByRole('tab', { name: 'Slice', exact: true }).click({ timeout: 15000 });
     await expect(local.getByRole('status').filter({ hasText: '49 of 50 layers ready' })).toBeVisible({ timeout: 15000 });
     await localButton('Review layer 26').click();
     await expect(local.locator('.slice-suggestion').first()).toBeVisible();
@@ -288,7 +331,7 @@ try {
     await expect(local.getByRole('status').filter({ hasText: '50 of 50 layers ready' })).toBeVisible({ timeout: 15000 });
     await expect(local.locator('.stack-canvas canvas')).toBeVisible();
     await local.reload();
-    await local.getByRole('tab', { name: 'Stack', exact: true }).click({ timeout: 15000 });
+    await local.getByRole('tab', { name: 'Slice', exact: true }).click({ timeout: 15000 });
     await expect(local.getByRole('status').filter({ hasText: '50 of 50 layers ready' })).toBeVisible({ timeout: 15000 });
     await local.close();
   }
@@ -309,7 +352,7 @@ try {
   await useModel(mobile, choose, apply, model, 'Modelldateien auswählen …');
   await apply.click();
   await expect(mobile.getByRole('spinbutton', { name: 'Materialdicke (mm)', exact: true })).toBeVisible();
-  await mobile.getByRole('tab', { name: 'Stapel', exact: true }).click();
+  await mobile.getByRole('tab', { name: 'Schichten', exact: true }).click();
   await expect(mobile.locator('.stack-canvas canvas')).toBeVisible({ timeout: 15000 });
   await mobile.getByRole('spinbutton', { name: 'Schicht prüfen', exact: true }).fill('1');
   const mobileSection = mobile.getByRole('img', { name: 'Querschnitt von Schicht 1', exact: true });
@@ -327,6 +370,14 @@ try {
   await expect.poll(async () => (await readViewBox(mobileSection))[2]).toBeLessThan(mobileFull[2] * .7);
   await mobile.getByRole('button', { name: 'Ganzen Querschnitt einpassen', exact: true }).click();
   assert.deepEqual(await readViewBox(mobileSection), mobileFull);
+  await mobile.getByRole('tab', { name: 'Stapel', exact: true }).click();
+  const mobileStep = mobile.getByRole('slider', { name: 'Montageschritt' });
+  await expect(mobileStep).toBeVisible();
+  await mobile.getByRole('button', { name: 'Nächster Schritt', exact: true }).click();
+  await expect(mobileStep).toHaveValue('2');
+  const mobileCanvas = mobile.locator('.stack-canvas canvas');
+  await expect(mobileCanvas).toBeVisible();
+  assert((await mobileStep.boundingBox()).y < (await mobileCanvas.boundingBox()).y, 'stack controls precede the mobile preview');
   assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await mobile.screenshot({ path: 'test-results/slicestack-mobile-de.png', fullPage: true });
   console.log('PASS: standalone SliceStack, shared model import, inspectors, SVG/ZIP export, persistence and mobile preferences.');

@@ -17,7 +17,7 @@ self.onmessage = (event: MessageEvent<SliceInput>) => {
     if (result.valid) {
       self.postMessage({ type: 'progress', progress: { fraction: 1, phase: 'Checking assembly contacts' } } satisfies SliceWorkerResponse);
       try { result.assembly = analyzeAssembly(result); }
-      catch (error) { result.assembly = { pieces: [], contacts: [], groups: 0, widthThresholdMm: 0, areaThresholdMm2: 0, error: error instanceof Error ? error.message : String(error) }; }
+      catch (error) { result.assembly = { pieces: [], contacts: [], groups: 0, steps: [], widthThresholdMm: 0, areaThresholdMm2: 0, error: error instanceof Error ? error.message : String(error) }; }
     }
     self.postMessage({ type: 'result', result } satisfies SliceWorkerResponse);
   } catch (error) {

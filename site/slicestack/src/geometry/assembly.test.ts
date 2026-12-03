@@ -32,7 +32,26 @@ describe('assembly contacts and screening',()=>{
     const analysis=analyzeAssembly(result([[piece(square(0,0,10))],[piece(square(0,0,10)),piece(square(15,0,5))],[piece([[0,0],[20,0],[20,10],[0,10]])]]));
     expect(analysis.groups).toBe(1);
     expect(analysis.pieces[2].grounded).toBe(true);
-    expect(analysis.pieces[2].warnings.some(w=>w.startsWith('No contact below'))).toBe(true);
+    expect(analysis.pieces[2].warnings).toEqual([]);
+    expect(analysis.steps.map(step => step.piece)).toEqual(['1.1','2.1','3.1','2.2']);
+    expect(analysis.steps[3].connections).toEqual([{piece:'3.1', face:'top', areaMm2:expect.closeTo(25, 4)}]);
+  });
+  it('builds a second leg down from the hips before continuing up to the shoulders and down an arm',()=>{
+    const hips = piece([[0,0],[20,0],[20,5],[0,5]]);
+    const shoulders = piece([[0,0],[30,0],[30,5],[0,5]]);
+    const legs = [piece(square(0,0,5)), piece(square(15,0,5))];
+    const r = result([legs, legs, [hips, piece(square(25,0,5))], [piece(square(0,0,5)), piece(square(25,0,5))], [shoulders]]);
+    r.assembly = analyzeAssembly(r);
+    const steps = r.assembly.steps;
+    expect(steps.map(step => step.piece)).toEqual(['1.1','2.1','3.1','2.2','1.2','4.1','5.1','4.2','3.2']);
+    const placed = new Set<string>();
+    for (const step of steps) {
+      expect(step.connections.every(connection => placed.has(connection.piece))).toBe(true);
+      placed.add(step.piece);
+    }
+    const retained = omitPieces(r, ['5.1']);
+    expect(retained.assembly!.groups).toBe(2);
+    expect(retained.assembly!.pieces.find(part => part.id === '3.2')!.warnings).toContain('No connection to the base');
   });
   it('flags tiny parts, narrow parts, small glue areas and narrow connecting necks',()=>{
     const dumbbell: Point2[]=[[0,0],[6,0],[6,2],[10,2],[10,0],[16,0],[16,6],[10,6],[10,4],[6,4],[6,6],[0,6]];
@@ -40,7 +59,7 @@ describe('assembly contacts and screening',()=>{
     expect(analysis.pieces[1].warnings).toContain('Narrow connecting neck');
     expect(analysis.pieces[2].warnings).toContain('Tiny piece');
     expect(analysis.pieces[2].warnings).toContain('Narrow piece');
-    expect(analysis.pieces[2].warnings).toContain('Small glue contact below');
+    expect(analysis.pieces[2].warnings).toContain('Small glue contact');
   });
   it('preserves per-piece and layer identity in the shared preview geometry',()=>{
     const r=result([[piece(square(0,0,5)),piece(square(10,0,5))],[],[piece(square(0,0,5))]]);

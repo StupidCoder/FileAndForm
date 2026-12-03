@@ -9,8 +9,10 @@ export interface AssemblyPiece {
   belowMm2: number; aboveMm2: number; areaMm2: number; warnings: string[];
 }
 export interface AssemblyContact { below: string; above: string; areaMm2: number }
+export interface AssemblyConnection { piece: string; face: 'top' | 'bottom'; areaMm2: number }
+export interface AssemblyStep { piece: string; connections: AssemblyConnection[] }
 export interface AssemblyAnalysis {
-  pieces: AssemblyPiece[]; contacts: AssemblyContact[]; groups: number;
+  pieces: AssemblyPiece[]; contacts: AssemblyContact[]; groups: number; steps: AssemblyStep[];
   widthThresholdMm: number; areaThresholdMm2: number; error?: string;
 }
 const polygon = (piece: SlicePiece) => [piece.outer, ...piece.holes];
@@ -25,7 +27,6 @@ export function analyzeAssembly(result: SliceResult): AssemblyAnalysis {
   if (sources.length > 10000) throw new Error('Too many pieces for assembly analysis. Increase thickness or simplify the model.');
   const pieces: AssemblyPiece[] = sources.map(({ piece, layer }) => ({ id: piece.id, layer, group: 0, grounded: false,
     belowMm2: 0, aboveMm2: 0, areaMm2: piece.areaMm2, warnings: [] }));
-  const lookup = new Map(pieces.map((piece, i) => [piece.id, i]));
   const contacts: AssemblyContact[] = [];
   const bounds = new Map(sources.map(({ piece }) => [piece.id, piece.outer.reduce((b,[x,y]) => ({ minX: Math.min(b.minX,x), maxX: Math.max(b.maxX,x), minY: Math.min(b.minY,y), maxY: Math.max(b.maxY,y) }), { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity })]));
   let work = 0;
@@ -39,8 +40,6 @@ export function analyzeAssembly(result: SliceResult): AssemblyAnalysis {
       const intersection = boolean.intersection(polygon(a), polygon(b));
       const area = intersection.reduce((sum, [outer, ...holes]) => sum + Math.abs(signedArea(outer)) - holes.reduce((s,h) => s + Math.abs(signedArea(h)),0),0);
       if (area <= epsilon * epsilon * 16) continue; // Point/edge contact cannot hold glue.
-      const ai = lookup.get(a.id)!, bi = lookup.get(b.id)!;
-      pieces[ai].aboveMm2 += area; pieces[bi].belowMm2 += area;
       contacts.push({ below: a.id, above: b.id, areaMm2: area });
     }
   }

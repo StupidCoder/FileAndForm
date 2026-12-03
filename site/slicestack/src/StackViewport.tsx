@@ -10,7 +10,7 @@ import { t } from './i18n';
 export type StackCamera = { position: THREE.Vector3; up: THREE.Vector3; target: THREE.Vector3 };
 
 type Inspection = {
-  source: boolean; gap: number; through: number; layer?: number; piece?: string;
+  source: boolean; gap: number; through: number; layer?: number; piece?: string; step?: number;
   onLayer: (index: number) => void; onPiece: (id: string, layer: number) => void;
 };
 
@@ -54,6 +54,7 @@ export function StackViewport({ asset, setup, result, sourceView, cameraState, i
         geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
         geometry.setAttribute('slicePiece', new THREE.BufferAttribute(data.pieceIds, 1));
         geometry.setAttribute('sliceLayer', new THREE.BufferAttribute(data.layerIds, 1));
+        geometry.setAttribute('assemblyStep', new THREE.BufferAttribute(data.stepIds, 1));
         geometry.computeBoundingBox();
         setBuilt({ result, geometry });
       }
@@ -88,15 +89,16 @@ export function StackViewport({ asset, setup, result, sourceView, cameraState, i
 
     const neutral = new THREE.MeshStandardMaterial({ color: 0xb9bec9, roughness: .8, side: THREE.DoubleSide });
     const wood = new THREE.MeshStandardMaterial({ color: 0xd1ae7c, roughness: .85 });
-    const uniforms = { gap: { value: 0 }, through: { value: result.layers.length }, selected: { value: -1 } };
+    const uniforms = { gap: { value: 0 }, through: { value: result.layers.length }, selected: { value: -1 },
+      shownStep: { value: -1 } };
     wood.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, uniforms);
-      shader.vertexShader = 'attribute float sliceLayer; attribute float slicePiece; uniform float gap; varying float layerId; varying float pieceId;\n' + shader.vertexShader;
+      shader.vertexShader = 'attribute float sliceLayer; attribute float slicePiece; attribute float assemblyStep; uniform float gap; varying float layerId; varying float pieceId; varying float stepId;\n' + shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\nlayerId = sliceLayer; pieceId = slicePiece; transformed.y += layerId * gap;');
-      shader.fragmentShader = 'uniform float through; uniform float selected; varying float layerId; varying float pieceId;\n' + shader.fragmentShader;
+        '#include <begin_vertex>\nlayerId = sliceLayer; pieceId = slicePiece; stepId = assemblyStep; transformed.y += layerId * gap;');
+      shader.fragmentShader = 'uniform float through; uniform float selected; uniform float shownStep; varying float layerId; varying float pieceId; varying float stepId;\n' + shader.fragmentShader;
       shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>',
-        '#include <color_fragment>\nif (layerId >= through) discard; if (abs(pieceId - selected) < .25) diffuseColor.rgb = vec3(.14,.55,.72);');
+        '#include <color_fragment>\nif (layerId >= through || (shownStep >= 0.0 && stepId > shownStep + .25)) discard; if (abs(pieceId - selected) < .25) diffuseColor.rgb = vec3(.14,.55,.72);');
     };
     const source: THREE.Mesh = new THREE.Mesh(asset.geometry, neutral);
     source.matrixAutoUpdate = false;
@@ -129,6 +131,7 @@ export function StackViewport({ asset, setup, result, sourceView, cameraState, i
     const pieceIndices = new Map(pieces.map(({ id }, index) => [id, index]));
     const layerIds = geometry.getAttribute('sliceLayer');
     const pieceIds = geometry.getAttribute('slicePiece');
+    const stepIds = geometry.getAttribute('assemblyStep');
     const ranges: { layer: number; start: number; end: number }[] = [];
     for (let i = 0; i < layerIds.count; i += 3) {
       const layer = layerIds.getX(i), last = ranges[ranges.length - 1];
@@ -146,11 +149,12 @@ export function StackViewport({ asset, setup, result, sourceView, cameraState, i
       object.scale.y *= heightFraction;
     };
     const render = () => {
-      const { source: showSource, gap, through, layer, piece } = current.current;
+      const { source: showSource, gap, through, layer, piece, step } = current.current;
       source.visible = showSource;
       plywood.visible = !showSource;
       uniforms.gap.value = gap;
       uniforms.through.value = through;
+      uniforms.shownStep.value = step ?? -1;
       uniforms.selected.value = piece ? pieceIndices.get(piece) ?? -1 : -1;
       const useStudio = showSource && !!asset.studioMaterials;
       if (useStudio) studio ??= createStudioEnvironment(renderer);
@@ -163,7 +167,7 @@ export function StackViewport({ asset, setup, result, sourceView, cameraState, i
         positionMarker(marker.mesh, marker.box, showSource ? 0 : marker.layer.index * gap * scale, showSource ? 1 : .12);
       }
       const selectedLayer = layer === undefined ? undefined : layers[layer];
-      highlight.visible = !!selectedLayer?.valid && (showSource || selectedLayer.index < through);
+      highlight.visible = step === undefined && !!selectedLayer?.valid && (showSource || selectedLayer.index < through);
       if (highlight.visible && selectedLayer) positionMarker(highlight, boxes.get(selectedLayer.index)!,
         showSource ? 0 : selectedLayer.index * gap * scale, showSource ? 1 : .06);
       renderer.render(scene, camera);
@@ -191,7 +195,7 @@ export function StackViewport({ asset, setup, result, sourceView, cameraState, i
       const rect = element.getBoundingClientRect();
       raycaster.setFromCamera(new THREE.Vector2((event.clientX - rect.x) * 2 / rect.width - 1,
         1 - (event.clientY - rect.y) * 2 / rect.height), camera);
-      const { through, gap, onLayer, onPiece } = current.current;
+      const { through, gap, step, onLayer, onPiece } = current.current;
       let layerHit: number | undefined, pieceHit: { index: number; layer: number } | undefined, closest = Infinity;
       for (const marker of markers) {
         if (!marker.mesh.visible) continue;
@@ -206,7 +210,8 @@ export function StackViewport({ asset, setup, result, sourceView, cameraState, i
           raycaster.ray.origin.y = originY - range.layer * gap * scale;
           if (!raycaster.ray.intersectsBox(boxes.get(range.layer)!)) continue;
           geometry.setDrawRange(range.start, range.end - range.start);
-          const hit = raycaster.intersectObject(plywood, false)[0];
+          const hit = raycaster.intersectObject(plywood, false).find(intersection =>
+            intersection.face && (step === undefined || stepIds.getX(intersection.face.a) <= step));
           if (hit?.face && hit.distance < closest) {
             closest = hit.distance;
             pieceHit = { index: pieceIds.getX(hit.face.a), layer: range.layer };

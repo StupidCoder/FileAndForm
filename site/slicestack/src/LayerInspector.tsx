@@ -3,12 +3,14 @@ import { useId, useState } from 'react';
 import { useSvgView } from '../../shared/useSvgView';
 import type { Point2, SliceResult } from './geometry/types';
 import type { ContactMarking } from './geometry/markings';
+import type { MultiPolygon } from './geometry/polygonBoolean';
 import { mm } from './PhysicalSetup';
 
 const path = (points: Point2[], close = false) => `M${points.map(p => p.join(',')).join('L')}${close ? 'Z' : ''}`;
 
-export function LayerInspector({ result, index, piece, onPiece, markings }: {
-  result: SliceResult; index: number; piece?: string; onPiece: (id: string) => void; markings: ContactMarking[];
+export function LayerInspector({ result, index, piece, onPiece, markings = [], glueFaces }: {
+  result: SliceResult; index: number; piece?: string; onPiece: (id: string) => void; markings?: ContactMarking[];
+  glueFaces?: { piece: string; face: 'top' | 'bottom'; area: MultiPolygon }[];
 }) {
   const [showOriginal, setShowOriginal] = useState(false);
   const [compareWidth, setCompareWidth] = useState(false);
@@ -30,9 +32,9 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
   const focusFault = ([x, y]: Point2) => view.focus(
     { x: (x - fitX) / fitWidth, y: (-y - fitY) / fitHeight }, Math.max(4, span * 3),
   );
-  const issues = result.issues.filter(issue => issue.layer === index);
+  const issues = glueFaces ? [] : result.issues.filter(issue => issue.layer === index);
   const pieces = layer.valid ? layer.pieces : layer.suggestion?.pieces ?? [];
-  const beforeWidth = layer.beforeWidthFilter ?? layer.suggestion?.beforeWidthFilter;
+  const beforeWidth = glueFaces ? undefined : layer.beforeWidthFilter ?? layer.suggestion?.beforeWidthFilter;
   const original = layer.invalidSegments ?? (showOriginal ? layer.repair?.originalSegments : undefined);
   const bridges = layer.suggestion?.bridges ?? (showOriginal ? layer.repair?.bridges : undefined);
   const proposedTrim = layer.suggestion?.trimmedBranches;
@@ -58,6 +60,9 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
           fillRule="evenodd" vectorEffect="non-scaling-stroke">
           <title>{t('Piece {id}, {area} mm², {holes} holes', { id: part.id, area: mm(part.areaMm2), holes: part.holes.length })}</title>
         </path>)}
+        {glueFaces?.map(connection => <path key={connection.piece} className="slice-glue-contact"
+          data-face={connection.face} fillRule="evenodd" vectorEffect="non-scaling-stroke"
+          d={connection.area.flatMap(polygon => polygon.map(ring => path(ring, true))).join(' ')}/>)}
         {original && <path className={layer.valid ? 'slice-original' : 'slice-invalid'} vectorEffect="non-scaling-stroke"
           d={original.map(line => path(line)).join(' ')}/>}
         {compareWidth && beforeWidth && <path className="slice-before-width" vectorEffect="non-scaling-stroke"
@@ -80,12 +85,12 @@ export function LayerInspector({ result, index, piece, onPiece, markings }: {
       onChange={event => setCompareWidth(event.target.checked)}/>{t('Show outline before width filter')}</label>}
     {layer.valid && !!layer.pieces.length && <label className="field">{t('Inspect piece')}
       <select value={piece ?? ''} onChange={event => onPiece(event.currentTarget.value)}>
-        <option value="">{t('All pieces')}</option>
+        {!glueFaces && <option value="">{t('All pieces')}</option>}
         {layer.pieces.map(part => <option key={part.id} value={part.id}>{t('Piece')} {part.id}</option>)}
       </select>
     </label>}
     {layer.valid && !layer.pieces.length && <p className="muted">{t(beforeWidth ? 'No pieces remain in this layer.' : 'No material at this sampling plane.')}</p>}
-    {layer.valid && layer.repair && <label className="toggle"><input type="checkbox" checked={showOriginal}
+    {!glueFaces && layer.valid && layer.repair && <label className="toggle"><input type="checkbox" checked={showOriginal}
       onChange={event => setShowOriginal(event.target.checked)}/>{t('Show original contours and repair connections')}</label>}
     {!!layer.contourFaults?.length && <p className="muted">{t('Select a red frame to zoom to a branching junction or open end.')}{' '}
       <button type="button" className="jump-to-fault" onClick={() => focusFault(layer.contourFaults![0].point)}>

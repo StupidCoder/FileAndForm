@@ -126,6 +126,12 @@
 .slice-original { fill: none; stroke: var(--plywood-edge); stroke-width: 1.2; pointer-events: none; }
 .slice-bridges, .slice-markings { fill: none; stroke: var(--mark-ink); stroke-width: 1.7; pointer-events: none; }
 .slice-bridges { stroke-dasharray: 4 3; }
+.slice-glue-contact { fill: var(--glue-ink); fill-opacity: .38; stroke: var(--glue-ink); stroke-width: 1.25; pointer-events: none; }
+:is(.slice-glue-contact, .assembly-connections li)[data-face="top"] { --glue-ink: var(--issue-ink); }
+:is(.slice-glue-contact, .assembly-connections li)[data-face="bottom"] { --glue-ink: var(--mark-ink); }
+.assembly-connections { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.assembly-connections li { border-inline-start: 3px solid var(--glue-ink); padding-inline-start: 8px; }
+.assembly-connections small { display: block; }
 .slice-before-width { fill: none; stroke: var(--issue-ink); stroke-width: 1.5; stroke-dasharray: 4 2; pointer-events: none; }
 .slice-invalid { stroke: var(--issue-ink); stroke-width: 2; fill: none; }
 .slice-trimmed { fill: none; stroke: var(--cut-ink); stroke-width: 3; stroke-dasharray: 4 2; stroke-linecap: round; pointer-events: none; }
@@ -158,10 +164,12 @@
   .slicestack { height: auto; min-height: 100dvh; }
   .slice-workbench { height: auto; }
   .slices-layout { display: flex; flex-direction: column-reverse; }
+  .slices-layout[data-view="stack"] { flex-direction: column; }
   .slices-sidebar { overflow: visible; border-inline-end: 0; border-top: 1px solid var(--frame); }
   .slices-preview { min-height: 49dvh; }
   .stack-split:has(.stack-inspector) { grid-template-rows: auto auto; }
   .stack-viewport { min-height: 42dvh; }
+  .slices-layout[data-view="stack"] .stack-viewport { min-height: 36dvh; }
   .stack-inspector { overflow: visible; }
   .section-view-tools button { min-width: 42px; min-height: 42px; }
   .sheet-drawing { min-height: 40dvh; margin: 8px; }

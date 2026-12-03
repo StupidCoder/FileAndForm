@@ -1,38 +1,54 @@
-import type { AssemblyPiece, AssemblyContact, AssemblyAnalysis } from './assembly';
+import type { AssemblyPiece, AssemblyContact, AssemblyAnalysis, AssemblyConnection, AssemblyStep } from './assembly';
 
-/** Reuse exact face intersections when pieces are omitted; no new geometry operation is needed. */
+/** Reuse exact face intersections when pieces are omitted. */
 export function assemblyFromContacts(source: AssemblyPiece[], contacts: AssemblyContact[], thickness: number): AssemblyAnalysis {
-  const pieces = source.map(p => ({ ...p, group: 0, grounded: false, belowMm2: 0, aboveMm2: 0,
-    warnings: p.warnings.filter(w => w === 'Tiny piece' || w.startsWith('Narrow ')) }));
-  const lookup = new Map(pieces.map(p => [p.id, p]));
-  const neighbors = new Map(pieces.map(p => [p.id, [] as string[]]));
-  const kept = contacts.filter(c => lookup.has(c.below) && lookup.has(c.above));
-  for (const c of kept) {
-    lookup.get(c.below)!.aboveMm2 += c.areaMm2;
-    lookup.get(c.above)!.belowMm2 += c.areaMm2;
-    neighbors.get(c.below)!.push(c.above); neighbors.get(c.above)!.push(c.below);
+  const pieces = source.map(piece => ({ ...piece, group: 0, grounded: false, belowMm2: 0, aboveMm2: 0,
+    warnings: piece.warnings.filter(warning => warning === 'Tiny piece' || warning.startsWith('Narrow ')) }));
+  const lookup = new Map(pieces.map(piece => [piece.id, piece]));
+  const neighbors = new Map(pieces.map(piece => [piece.id, [] as AssemblyConnection[]]));
+  const kept = contacts.filter(contact => lookup.has(contact.below) && lookup.has(contact.above));
+  for (const { below, above, areaMm2 } of kept) {
+    lookup.get(below)!.aboveMm2 += areaMm2;
+    lookup.get(above)!.belowMm2 += areaMm2;
+    neighbors.get(below)!.push({ piece: above, face: 'top', areaMm2 });
+    neighbors.get(above)!.push({ piece: below, face: 'bottom', areaMm2 });
   }
+  // Start each group at its lowest, largest piece. At a junction, finish a
+  // descending branch before continuing upward, preferring stronger joins.
+  const roots = [...pieces].sort((a, b) => a.layer - b.layer || b.areaMm2 - a.areaMm2);
+  const baseLayer = roots[0]?.layer;
+  const areaThresholdMm2 = thickness * thickness;
+  const steps: AssemblyStep[] = [];
   let groups = 0;
-  for (const p of pieces) {
-    if (p.group) continue;
-    const group = ++groups, stack = [p], component: AssemblyPiece[] = [];
-    p.group = group;
-    while (stack.length) {
-      const current = stack.pop()!; component.push(current);
-      for (const id of neighbors.get(current.id)!) {
-        const next = lookup.get(id)!;
-        if (!next.group) { next.group = group; stack.push(next); }
+  for (const root of roots) {
+    if (root.group) continue;
+    const group = ++groups;
+    const grounded = root.layer === baseLayer;
+    function place(piece: AssemblyPiece) {
+      const links = neighbors.get(piece.id)!;
+      const connections = links.filter(link => lookup.get(link.piece)!.group === group);
+      piece.group = group;
+      piece.grounded = grounded;
+      if (piece === root && !grounded) piece.warnings.unshift('No connection to the base');
+      else if (piece === root && group > 1) piece.warnings.unshift('Separate assembly group');
+      if (connections.length) {
+        const contactArea = connections.reduce((sum, link) => sum + link.areaMm2, 0);
+        if (contactArea < areaThresholdMm2 || contactArea < piece.areaMm2 * .1)
+          piece.warnings.unshift('Small glue contact');
+      }
+      steps.push({ piece: piece.id, connections });
+      links.sort((a, b) => Number(a.face === 'top') - Number(b.face === 'top') || b.areaMm2 - a.areaMm2);
+      return links.values();
+    }
+    const branch = [place(root)];
+    while (branch.length) {
+      const next = branch[branch.length - 1].next();
+      if (next.done) branch.pop();
+      else {
+        const piece = lookup.get(next.value.piece)!;
+        if (!piece.group) branch.push(place(piece));
       }
     }
-    const grounded = component.some(p => p.layer === 0);
-    component.forEach(p => { p.grounded = grounded; });
   }
-  for (const p of pieces) {
-    const contactWarnings: string[] = [];
-    if (!p.grounded) contactWarnings.push('No connection to the bottom layer');
-    if (p.layer > 0 && p.belowMm2 === 0) contactWarnings.push('No contact below — needs a different assembly order or support');
-    else if (p.layer > 0 && (p.belowMm2 < thickness * thickness || p.belowMm2 / p.areaMm2 < 0.1)) contactWarnings.push('Small glue contact below');
-    p.warnings.unshift(...contactWarnings);
-  }
-  return { pieces, contacts: kept, groups, widthThresholdMm: thickness, areaThresholdMm2: thickness * thickness };
+  return { pieces, contacts: kept, groups, steps, widthThresholdMm: thickness, areaThresholdMm2 };
 }
