@@ -344,9 +344,20 @@ try {
   await expect(page.getByRole('spinbutton', { name: 'Border width (mm)' })).toBeVisible();
   await checkDepthSliders(50);
 
-  console.log('Checking percentage depth range for a tiled background model');
+  console.log('Checking percentage depth for solid and tiled backgrounds');
   await button('Background').click();
-  await page.getByRole('combobox', { name: 'Source', exact: true }).selectOption('model');
+  const backgroundSource = page.getByRole('combobox', { name: 'Source', exact: true });
+  await backgroundSource.selectOption('solid');
+  await page.getByText('Depth and relief', { exact: true }).click();
+  const constantDepth = page.getByRole('slider', { name: 'Depth (constant)', exact: true });
+  await expect(constantDepth).toHaveAttribute('min', '0');
+  await expect(constantDepth).toHaveAttribute('max', '100');
+  await expect(constantDepth).toHaveAttribute('aria-valuetext', '0%');
+  await constantDepth.press('End');
+  await expect(constantDepth).toHaveAttribute('aria-valuetext', '100%');
+  await constantDepth.press('ArrowLeft');
+  await expect(constantDepth).toHaveAttribute('aria-valuetext', '99%');
+  await backgroundSource.selectOption('model');
   await button('Select 3D model').click();
   await modelDialog.getByRole('button', { name: 'Procedural models' }).click();
   await modelDialog.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('sphere');
@@ -365,6 +376,7 @@ try {
   const proceduralProject = await download(page, button('Save project'));
   const { foreground, background, border } = JSON.parse(proceduralProject).project;
   assert.equal(foreground.model.selection.source.parameters.procP, 3);
+  assert.equal(background.solidDepth, .99);
   assert.deepEqual(background.model.depth, { min: .01, max: .49 });
   assert.deepEqual(border.depth, { min: .01, max: .49 });
   const reopened = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });

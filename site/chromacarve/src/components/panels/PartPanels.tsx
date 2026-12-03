@@ -12,6 +12,7 @@ import { ObjRotationViewport } from '../ObjRotationViewport';
 import { SplineEditor } from '../SplineEditor';
 import {
   DepthRangeField,
+  DepthSlider,
   FillEditor,
   NumberField,
   Panel,
@@ -291,7 +292,8 @@ export function BackgroundControls() {
       </Panel>}
       {hasBackground(bg) && <>
         <Panel title="Depth and relief" key={`depth-${bg.type}`}>
-          {bg.type === 'solid' && <NumberField label="Depth (constant)" value={bg.solidDepth} step={.01} onChange={v => update(p => { p.background.solidDepth = v; })}/>}
+          {bg.type === 'solid' && <DepthSlider label="Depth (constant)" value={bg.solidDepth}
+            onChange={depth => update(p => { p.background.solidDepth = depth; })}/>}
           {bg.type === 'image' && <NumberField label="Depth (constant)" value={image.depth.min} step={.01}
             onChange={v => update(p => { p.background.image.depth = { min: v, max: v }; })}/>}
           {bg.type === 'model' && <ModelDepth model={model} setModel={setModel} edgeFalloff/>}

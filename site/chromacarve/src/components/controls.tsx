@@ -749,6 +749,15 @@ export function FillEditor({
   );
 }
 
+export function DepthSlider({ label, value, onChange }: {
+  label: string;
+  value: number;
+  onChange: (depth: number) => void;
+}) {
+  return <Slider label={label} value={Math.round(value * 100)} min={0} max={100} step={1}
+    format={percent => `${percent}%`} onChange={percent => onChange(percent / 100)}/>;
+}
+
 export function DepthRangeField({
   min,
   max,
@@ -758,27 +767,10 @@ export function DepthRangeField({
   max: number;
   onChange: (range: { min: number; max: number }) => void;
 }) {
-  const formatPercent = (value: number) => `${value}%`;
   return (
     <div className="row">
-      <Slider
-        label="Depth min"
-        value={Math.round(min * 100)}
-        min={0}
-        max={100}
-        step={1}
-        format={formatPercent}
-        onChange={(percent) => onChange({ min: percent / 100, max })}
-      />
-      <Slider
-        label="Depth max"
-        value={Math.round(max * 100)}
-        min={0}
-        max={100}
-        step={1}
-        format={formatPercent}
-        onChange={(percent) => onChange({ min, max: percent / 100 })}
-      />
+      <DepthSlider label="Depth min" value={min} onChange={depth => onChange({ min: depth, max })}/>
+      <DepthSlider label="Depth max" value={max} onChange={depth => onChange({ min, max: depth })}/>
     </div>
   );
 }
