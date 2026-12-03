@@ -5,6 +5,7 @@ export const sampleModels = [
     { id: 'trinity-knot', label: 'Trinity knot' },
     { id: 'roman-bust', label: 'Roman bust' },
     { id: 'lighthouse', label: 'Lighthouse' },
+    { id: 'oscar', label: 'Oscar statue' },
 ] as const;
 export type SampleModelId = typeof sampleModels[number]['id'];
 export const sampleModelRoot = `${import.meta.env.BASE_URL}sample-models/`;

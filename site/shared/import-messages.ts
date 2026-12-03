@@ -55,6 +55,7 @@ export const importMessages = {
     "Medium": "Mittel",
     "Missing or unreadable files: {files}": "Fehlende oder nicht lesbare Dateien: {files}",
     "Model": "Modell",
+    "Oscar statue": "Oscar-Statue",
     "Roman bust": "Römische Büste",
     "Trinity knot": "Dreifaltigkeitsknoten",
     "Model preview. Use the arrow keys to rotate.": "Modellvorschau. Drehe das Modell mit den Pfeiltasten.",

@@ -145,10 +145,10 @@ and dialog for background bitmaps with color adjustment controls.
 
 ### Sample models and procedural shapes
 
-- Offer the same sample model picker across the tools, starting with
-  ChromaCarve’s AI-generated, royalty-free GLBs. Share the files, thumbnails,
-  and usage notes. Selecting a sample loads it on demand in the same model
-  selector as a local file.
+- ChromaCarve, SliceStack, and CutCharm share a library of AI-generated,
+  royalty-free GLBs. Selecting a sample loads it on demand in the same model
+  selector as a local file. The Oscar statue sample uses a simplified mesh
+  with the original embedded textures.
 - CutCharm uses the [shared shape picker](site/shared/ShapePicker.tsx) and
   [shape icons](site/shared/shape-icons.tsx). Tools supply their choices and
   the actions those choices trigger. InlayFit shares the procedural property
