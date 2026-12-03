@@ -1260,7 +1260,7 @@ try {
   await samplesTab.press('ArrowRight');
   await expect(proceduralTab).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => samplePicker.locator('img').evaluateAll(images =>
-    images.length === 4 && images.every(image => image.complete && image.naturalWidth))).toBe(true);
+    images.length === 9 && images.every(image => image.complete && image.naturalWidth))).toBe(true);
   assert.deepEqual(await samplePicker.boundingBox(), pickerSize);
   assert.deepEqual(await emptyModel.boundingBox(), previewSize);
   await samplesTab.click();

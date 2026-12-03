@@ -182,11 +182,21 @@ try {
   await field('Points').fill('7');
   await expect(field('Points')).toHaveValue('7');
   await button('Add shape').click();
-  await button('3D model samples').click();
+  await button('Vector from 3D model').click();
+  const model = page.getByRole('dialog', { name: 'Select 3D model', exact: true });
+  await model.getByRole('tab', { name: 'Samples', exact: true }).click();
   await button('Rose').click();
-  const model = page.getByRole('dialog', { name: 'Import 3D model', exact: true });
+  await model.getByRole('button', { name: 'Vectorize', exact: true }).click({ timeout: 30000 });
   await model.getByRole('button', { name: 'Add region', exact: true }).click({ timeout: 30000 });
   await expect(section('Design controls').getByRole('button', { name: /rose silhouette/i })).toBeVisible();
+  await button('Add shape').click();
+  await button('Vector from 3D model').click();
+  await model.getByRole('tab', { name: 'Procedural', exact: true }).click();
+  await model.getByRole('button', { name: 'Rosette', exact: true }).click();
+  await model.getByRole('slider', { name: 'Petals', exact: true }).press('ArrowRight');
+  await model.getByRole('button', { name: 'Vectorize', exact: true }).click({ timeout: 30000 });
+  await model.getByRole('button', { name: 'Add region', exact: true }).click({ timeout: 30000 });
+  await expect(section('Design controls').getByRole('button', { name: /rosette silhouette/i })).toBeVisible();
 
   if (process.env.INLAY_TTF_FILE) {
     await button('Add shape').click();

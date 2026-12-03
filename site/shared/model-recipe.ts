@@ -1,4 +1,5 @@
-import type { Primitive, PrimitiveParameters } from './procedural-model';
+import { isPrimitive, primitiveModels, type Primitive, type PrimitiveParameters } from './procedural-model';
+import { isProceduralSolid, proceduralControls } from './procedural-controls';
 import type { GeometrySmoothing } from './model-preview';
 import { sampleModels, type SampleModelId } from './sample-models';
 
@@ -29,12 +30,7 @@ export const defaultPose = { index: -1, seconds: 0 };
 export function modelSourceName(source: ModelSource, t: (key: string) => string) {
   if (source.kind === 'file') return source.name;
   if (source.kind === 'sample') return t(sampleModels.find(sample => sample.id === source.id)?.label ?? 'Model');
-  switch (source.id) {
-    case 'torus': return t('Torus');
-    case 'sphere': return t('Sphere');
-    case 'cube': return t('Cube');
-    case 'torusknot': return t('Torus knot');
-  }
+  return t(primitiveModels.find(model => model.id === source.id)?.label ?? 'Model');
 }
 
 export function validModelRecipe(value: ModelRecipe | undefined): value is ModelRecipe {
@@ -48,9 +44,11 @@ export function validModelRecipe(value: ModelRecipe | undefined): value is Model
   switch (src.kind) {
     case 'file': return typeof src.name === 'string' && src.name.length <= 255 && /\.(glb|obj|stl)$/i.test(src.name);
     case 'sample': return sampleModels.some(sample => sample.id === src.id);
-    case 'procedural': return ['torus', 'sphere', 'torusknot', 'cube'].includes(src.id) && !!src.parameters &&
+    case 'procedural': return isPrimitive(src.id) && !!src.parameters &&
       ['procTube', 'procP', 'procQ', 'procSquash', 'procBoxW', 'procBoxD'].every(key =>
-        Number.isFinite(src.parameters[key as keyof PrimitiveParameters]));
+        Number.isFinite(src.parameters[key as keyof PrimitiveParameters])) &&
+      (!isProceduralSolid(src.id) || proceduralControls[src.id].every(({ key }) =>
+        src.parameters[key] === undefined || Number.isFinite(src.parameters[key])));
     default: return false;
   }
 }

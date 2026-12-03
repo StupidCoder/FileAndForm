@@ -147,11 +147,15 @@ and dialog for background bitmaps with color adjustment controls.
 
 ### Sample models and procedural shapes
 
-- ChromaCarve, SliceStack, and CutCharm share a library of bundled GLBs,
+- ChromaCarve, SliceStack, CutCharm, and InlayFit share a library of bundled GLBs,
   including AI-generated, royalty-free models. Selecting a sample loads it
   on demand in the same model selector as a local file. Toy Robot includes
   Walking and Waving animations. Oscar statue and Cat Sculpture include
   embedded textures. Oscar uses a 50,000-triangle mesh.
+- The **Procedural** tab includes Rosette, Twisted Loft, Terrain Tile, Spiral
+  Shell, and Gyroid. Set the loft wall thickness to zero for a solid profile.
+  Terrain Tile's seed reproduces the same landscape. CutCharm and InlayFit
+  can vectorize a model after you adjust its parameters and viewing angle.
 - CutCharm uses the [shared shape picker](site/shared/ShapePicker.tsx) and
   [shape icons](site/shared/shape-icons.tsx). Tools supply their choices and
   the actions those choices trigger. InlayFit shares the procedural property

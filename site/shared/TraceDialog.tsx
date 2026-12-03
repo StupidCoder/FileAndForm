@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { pathData } from '../cutcharm/src/geometry';
 import type { Bounds, Paths } from '../cutcharm/src/model';
 import type { createTranslator } from './locale';
@@ -15,8 +15,7 @@ const backgroundNames = {
     alpha: 'Transparency', border: 'Border colors', dark: 'Dark subject', light: 'Light subject',
 };
 const ink = ['#452d20', '#795031', '#a2734b', '#bd956d', '#d0b18b'];
-const ModelPreview = lazy(() => import('./ModelPreview'));
-export type TraceSource = { kind: 'bitmap' | 'model'; file: File; materialFiles?: File[] };
+export type TraceSource = { kind: 'bitmap'; file: File };
 export type TraceRegion = { key: string; kind: 'silhouette' | 'tone' | 'edges'; paths: Paths; name: string };
 export type TracedArtwork = { regions: TraceRegion[]; size: number; frame: Bounds };
 export interface VectorizationSettings {
@@ -58,7 +57,7 @@ function useTrace(image: BitmapPixels | undefined, settings: BitmapSettings) {
     return { trace: attempt?.result, error: attempt?.error, busy: !!job && attempt?.job !== job };
 }
 
-export function TraceDialog({ source: { file, kind, materialFiles }, slots, output, t, onClose, onImport }: {
+export function TraceDialog({ source: { file }, slots, output, t, onClose, onImport }: {
     source: TraceSource;
     slots: number;
     onClose: () => void;
@@ -66,20 +65,10 @@ export function TraceDialog({ source: { file, kind, materialFiles }, slots, outp
     t: ReturnType<typeof createTranslator>;
     onImport: (artwork: TracedArtwork) => void;
 }) {
-    const model = kind === 'model';
     const [loaded, setLoaded] = useState<LoadedImage>();
-    const [projection, setProjection] = useState<BitmapPixels>();
-    const [projectionPending, setProjectionPending] = useState(false);
     const [readError, setReadError] = useState('');
-    const onProjectionPending = useCallback(() => setProjectionPending(true), []);
-    const onPixels = useCallback((pixels: BitmapPixels) => {
-        setReadError('');
-        setProjection(pixels);
-        setProjectionPending(false);
-    }, []);
 
     useEffect(() => {
-        if (model) return;
         let canceled = false;
         const url = URL.createObjectURL(file);
         void validateImage(file).then(() => readPixels(url, TRACE_RESOLUTION)).then(pixels => {
@@ -91,17 +80,13 @@ export function TraceDialog({ source: { file, kind, materialFiles }, slots, outp
             canceled = true;
             URL.revokeObjectURL(url);
         };
-    }, [file, model]);
+    }, [file]);
 
-    const name = file.name.replace(/\.[^.]+$/, '').slice(0, 62) || t(model ? "Model" : "Bitmap");
-    const controls = useTraceControls({ image: model ? projection : loaded?.pixels, model, name, slots, output, t,
-        pending: projectionPending, readError, onClose, onImport });
-    return <ImportDialog title={t(model ? "Import 3D model" : "Import bitmap")} fileName={file.name}
-        closeLabel={t(model ? "Close model import" : "Close bitmap import")} onClose={onClose}
-        source={model ? <Suspense fallback={<figure><figcaption>{t("Model")}</figcaption><div className="bitmap-sheet"/></figure>}>
-                <ModelPreview file={file} materialFiles={materialFiles} t={t}
-                    onPixels={onPixels} onPending={onProjectionPending} onError={setReadError}/>
-            </Suspense> : <figure><figcaption>{t("Original")}</figcaption><div className="bitmap-sheet">
+    const name = file.name.replace(/\.[^.]+$/, '').slice(0, 62) || t("Bitmap");
+    const controls = useTraceControls({ image: loaded?.pixels, model: false, name, slots, output, t, readError, onClose, onImport });
+    return <ImportDialog title={t("Import bitmap")} fileName={file.name}
+        closeLabel={t("Close bitmap import")} onClose={onClose}
+        source={<figure><figcaption>{t("Original")}</figcaption><div className="bitmap-sheet">
                 {loaded && <img src={loaded.url} alt={t("Original bitmap")}/>}
             </div></figure>}
         {...controls}/>;

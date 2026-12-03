@@ -8,7 +8,8 @@ import { isModelFile, isOBJMaterialFile, modelAccept } from './model-files';
 import { cameraQuaternion } from './model-preview';
 import { defaultPose, defaultSmoothing, loadModelSelection, modelSourceName, prepareModel,
   type ModelFiles, type ModelRecipe, type ModelSelection, type ModelSource, type PreparedModel } from './model-selection';
-import { primitiveDefaults, primitiveModels, type PrimitiveParameters } from './procedural-model';
+import { defaultPrimitiveParameters, primitiveModels, type PrimitiveParameters } from './procedural-model';
+import { isProceduralSolid, proceduralControls } from './procedural-controls';
 import { sampleModels, sampleModelThumbnail } from './sample-models';
 import type { ModelView } from './ModelPreview';
 import type { BitmapPixels } from './bitmap-pixels';
@@ -22,6 +23,7 @@ const sources = [{ id: 'file', label: 'File' }, { id: 'sample', label: 'Samples'
 const primitiveThumbnailRoot = `${import.meta.env.BASE_URL}procedural-models/`;
 
 type VectorTarget = {
+  output?: 'scoring' | 'inlays';
   slots: number;
   replaceSlots?: number;
   configuration?: VectorizationSettings;
@@ -37,14 +39,15 @@ function PrimitiveControls({ primitive, onChange, t }: {
   t: ReturnType<typeof createTranslator>;
 }) {
   const { id, parameters } = primitive;
+  const defaults = defaultPrimitiveParameters(id);
   const slider = (key: keyof PrimitiveParameters, label: string, min: number, max: number, step: number) =>
     <label className="model-time">
-      <span>{t(label)}</span><output aria-hidden="true">{parameters[key]}</output>
-      <input type="range" aria-label={t(label)} value={parameters[key]} min={min} max={max} step={step}
+      <span>{t(label)}</span><output aria-hidden="true">{parameters[key] ?? defaults[key]}</output>
+      <input type="range" aria-label={t(label)} value={parameters[key] ?? defaults[key]} min={min} max={max} step={step}
         onChange={event => onChange({ ...parameters, [key]: event.currentTarget.valueAsNumber })}/>
     </label>;
   const field = (key: keyof PrimitiveParameters, label: string, min: number, max: number, step: number) =>
-    <NumberField label={t(label)} value={parameters[key]} min={min} max={max} step={step} onChange={value => {
+    <NumberField label={t(label)} value={parameters[key] ?? defaults[key] ?? min} min={min} max={max} step={step} onChange={value => {
       if (value >= min && value <= max) onChange({ ...parameters, [key]: value });
     }}/>;
   return <div className="model-parameters">
@@ -54,6 +57,11 @@ function PrimitiveControls({ primitive, onChange, t }: {
     {id === 'cube' && <div className="model-parameter-row">
       {field('procBoxW', 'Width', .1, 5, .1)}{field('procBoxD', 'Depth', .1, 5, .1)}
     </div>}
+    {isProceduralSolid(id) && proceduralControls[id].map(control =>
+      <div key={control.key}>{control.key === 'terrainSeed'
+        ? field(control.key, control.label, control.min, control.max, control.step)
+        : slider(control.key, control.label, control.min, control.max, control.step)}</div>)}
+    {id === 'twisted-loft' && <p className="hint">{t('Set wall thickness to 0 for a solid loft.')}</p>}
   </div>;
 }
 
@@ -145,10 +153,12 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
     }, 90);
     return () => window.clearTimeout(timer);
   }, [source, previewSource]);
+  const preset = previewSource?.kind === 'procedural' && primitiveModels.find(model => model.id === previewSource.id);
+  const direction = preset && 'direction' in preset ? new Vector3(...preset.direction).normalize() : initialDirection;
   const initialView = restoreView && initial ? {
     direction: new Vector3(0, 0, 1).applyQuaternion(new Quaternion(...initial.recipe.orientation)),
     pose: initial.recipe.pose, smoothing: initial.recipe.smoothing,
-  } : initialDirection ? { direction: initialDirection, pose: defaultPose, smoothing: defaultSmoothing } : undefined;
+  } : direction ? { direction, pose: defaultPose, smoothing: defaultSmoothing } : undefined;
   const onPending = useCallback(() => setPending(true), []);
   const onError = useCallback((message: string) => {
     setError(message);
@@ -229,7 +239,7 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
     image: tracing ? preparedView?.pixels : undefined,
     model: true, name: name.replace(/\.[^.]+$/, '').slice(0, 62),
     slots: (target.vector?.slots ?? 0) + (replace ? target.vector?.replaceSlots ?? 0 : 0),
-    output: 'scoring', t, pending, readError: error, initial: target.vector?.configuration, onClose,
+    output: target.vector?.output ?? 'scoring', t, pending, readError: error, initial: target.vector?.configuration, onClose,
     applyLabel: replace ? 'Update traced layers' : undefined,
     onBack: () => {
       setTracing(false);
@@ -260,7 +270,7 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
               select: () => select({ kind: 'sample', id: model.id }),
             })) : primitiveModels.map(model => ({
               id: model.id, label: model.label, thumbnail: `${primitiveThumbnailRoot}${model.id}.webp`,
-              select: () => select({ kind: 'procedural', id: model.id, parameters: { ...primitiveDefaults } }),
+              select: () => select({ kind: 'procedural', id: model.id, parameters: defaultPrimitiveParameters(model.id) }),
             }))}/>}
         </div>
       </div>}
