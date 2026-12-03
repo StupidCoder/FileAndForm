@@ -385,9 +385,11 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         appendLayers([layer], materialId);
     }
 
-    function selectModel() {
-        const previous = chosen && p.modelTraces?.find(trace => Object.values(trace.layers).includes(chosen.id));
-        setModelImport({ materialId: activeWood.id, trace: previous });
+    function selectModel(materialId: string) {
+        const previous = materialId === activeWood.id && chosen
+            ? p.modelTraces?.find(trace => Object.values(trace.layers).includes(chosen.id))
+            : undefined;
+        setModelImport({ materialId, trace: previous });
     }
 
     function applyModelTrace(selection: ModelSelection, artwork: TracedArtwork, vectorization: VectorizationSettings, replace: boolean) {
@@ -810,6 +812,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                         id: kind, label: t(importOptions[kind].label), icon: shapeIcons[kind],
                         onChoose: () => chooseImport(kind, pickerMaterial.id),
                     })),
+                    { id: 'model', label: t("3D model"), icon: shapeIcons.model,
+                        onChoose: () => selectModel(pickerMaterial.id) },
                 ] },
             ]}/>}
         {modelImport && <Suspense><ModelSelector t={t} onClose={() => setModelImport(undefined)}
@@ -896,7 +900,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                             {t("Add shape")}
                         </button>
-                        <button type="button" className="suite-button" onClick={selectModel}>{t('Select 3D model')}</button>
                         <div className="tabs" aria-label={t("Views")}>
                             <button aria-pressed={view === 'material'} onClick={() => selectView('material')}>{t("Design")}</button>
                             <button aria-pressed={view === 'cut'} onClick={() => selectView('cut')}>{t("Cut layout")}</button>

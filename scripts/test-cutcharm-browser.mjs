@@ -51,9 +51,9 @@ async function pickShape(page, label, method = 'click') {
 }
 
 async function importAsset(page, option, name, source, mimeType) {
-  if (option === 'Select 3D model') {
-    await page.getByRole('button', { name: option, exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: option, exact: true });
+  if (option === '3D model') {
+    await pickShape(page, option);
+    const dialog = page.getByRole('dialog', { name: 'Select 3D model', exact: true });
     await dialog.getByRole('button', { name: 'Open a file', exact: true }).click();
     await fileAction(page, dialog.getByRole('button', { name: 'Choose model files…', exact: true }), name, source, mimeType);
   } else {
@@ -1177,7 +1177,7 @@ try {
   await expect(noWebGL.getByText('3D needs WebGL. You can continue editing in Design.')).toBeVisible();
   await expect(noWebGL.getByRole('button', { name: 'Design', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const modelFixture = animatedGLB();
-  await importAsset(noWebGL, 'Select 3D model', 'fixture.glb', modelFixture, 'model/gltf-binary');
+  await importAsset(noWebGL, '3D model', 'fixture.glb', modelFixture, 'model/gltf-binary');
   await expect(noWebGL.getByRole('dialog', { name: 'Select 3D model' }).getByRole('status')).toHaveText('Model import needs WebGL. You can still import a bitmap.');
   await noWebGL.close();
 
@@ -1242,11 +1242,21 @@ try {
     if (/^\/sample-models\/.*\.glb$/.test(pathname)) sampleRequests.push(pathname);
   };
   page.on('request', sampleRequest);
-  await button('Select 3D model').click();
+  await expect(button('Select 3D model')).toHaveCount(0);
+  await pickShape(page, '3D model');
   const samplePicker = page.getByRole('dialog', { name: 'Select 3D model', exact: true });
   await samplePicker.getByRole('button', { name: 'Sample models', exact: true }).click();
-  await expect(samplePicker.locator('img')).toHaveCount(6);
+  const oscarThumbnail = samplePicker.getByRole('button', { name: 'Oscar statue', exact: true }).locator('img');
+  await expect(oscarThumbnail).toBeVisible();
   await expect.poll(() => samplePicker.locator('img').evaluateAll(images => images.every(image => image.complete && image.naturalWidth))).toBe(true);
+  const cornerAlpha = await oscarThumbnail.evaluate(image => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    return context.getImageData(0, 0, 1, 1).data[3];
+  });
+  assert.equal(cornerAlpha, 0, 'Sample thumbnails should blend with the gallery background');
   assert.deepEqual(sampleRequests, []);
   await page.screenshot({ path: 'test-results/cutcharm-sample-models.png' });
   await samplePicker.getByRole('button', { name: 'Rose', exact: true }).click();
@@ -1257,7 +1267,7 @@ try {
   await sampleImport.getByRole('combobox', { name: 'Details', exact: true }).selectOption('none');
   await sampleImport.getByRole('button', { name: 'Add layer', exact: true }).click();
   await expect(stack).toContainText('Rose silhouette');
-  await button('Select 3D model').click();
+  await pickShape(page, '3D model');
   await expect(samplePicker.getByRole('button', { name: 'Rose', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await samplePicker.getByRole('button', { name: 'Vectorize', exact: true }).click();
   await expect(samplePicker.getByRole('combobox', { name: 'Details' })).toHaveValue('none');
@@ -1269,7 +1279,7 @@ try {
   await expect(stack).toHaveCount(1);
   const editedRose = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
   assert.equal(editedRose.woods[0].layers[0].size, 85);
-  await button('Select 3D model').click();
+  await pickShape(page, '3D model');
   await samplePicker.getByRole('button', { name: 'Procedural models', exact: true }).click();
   await samplePicker.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('torus');
   await samplePicker.getByRole('spinbutton', { name: 'Tube thickness' }).fill('0.2');
@@ -1280,7 +1290,7 @@ try {
   const savedModels = await downloadText(page, button('Save project'), 'ornament.ornament.json');
   await fileAction(page, button('Open'), 'models.ornament.json', savedModels, 'application/json');
   await expect(stack).toHaveCount(2);
-  await button('Select 3D model').click();
+  await pickShape(page, '3D model');
   await expect(samplePicker.getByRole('spinbutton', { name: 'Tube thickness' })).toHaveValue('0.2');
   await samplePicker.getByRole('button', { name: 'Cancel', exact: true }).click();
   page.off('request', sampleRequest);
@@ -1288,7 +1298,7 @@ try {
   console.log('Checking animated GLB import, pose scrubbing, orbit, and editable layers');
   await button('New').click();
   await field('Add hanging loop').uncheck();
-  await importAsset(page, 'Select 3D model', 'fixture.glb', modelFixture, 'model/gltf-binary');
+  await importAsset(page, '3D model', 'fixture.glb', modelFixture, 'model/gltf-binary');
   const glb = page.getByRole('dialog', { name: 'Select 3D model' });
   const animation = glb.getByRole('combobox', { name: 'Animation' });
   const modelPath = glb.locator('.bitmap-silhouette');
@@ -1318,12 +1328,12 @@ try {
   await button('Undo').click();
   await expect(stack).toHaveCount(0);
 
-  await importAsset(page, 'Select 3D model', 'invalid.glb', 'invalid', 'model/gltf-binary');
+  await importAsset(page, '3D model', 'invalid.glb', 'invalid', 'model/gltf-binary');
   await expect(glb.getByRole('status')).toHaveText('Choose a valid GLB 2.0 model.');
   await glb.getByRole('button', { name: 'Cancel' }).click();
 
   console.log('Checking geometry smoothing on a skinned model and the traced silhouette');
-  await importAsset(page, 'Select 3D model', 'curved.glb', animatedGLB(true), 'model/gltf-binary');
+  await importAsset(page, '3D model', 'curved.glb', animatedGLB(true), 'model/gltf-binary');
   await vectorize.click();
   await glb.getByRole('combobox', { name: 'Details' }).selectOption('none');
   const addSmoothed = glb.getByRole('button', { name: 'Add layer', exact: true });
@@ -1372,7 +1382,7 @@ try {
     ['sample.obj', obj, 'model/obj'],
   ];
   for (const [fileName, source, mimeType] of meshInputs) {
-    await importAsset(page, 'Select 3D model', fileName, source, mimeType);
+    await importAsset(page, '3D model', fileName, source, mimeType);
     await expect(glb.getByRole('combobox', { name: 'Animation' })).toHaveCount(0);
     await vectorize.click();
     await glb.getByRole('combobox', { name: 'Details' }).selectOption('none');
@@ -1389,7 +1399,7 @@ try {
   }
   const corruptSTL = Buffer.from(binarySTL);
   corruptSTL.writeUInt32LE(0xffffffff, 80);
-  await importAsset(page, 'Select 3D model', 'invalid.stl', corruptSTL, 'model/stl');
+  await importAsset(page, '3D model', 'invalid.stl', corruptSTL, 'model/stl');
   await expect(glb.getByRole('status')).toHaveText('Choose a valid STL mesh.');
   await expect(vectorize).toBeDisabled();
   await glb.getByRole('button', { name: 'Cancel' }).click();
@@ -1428,7 +1438,7 @@ try {
     assert(chooser.isMultiple());
     await chooser.setFiles(files);
   };
-  await importAsset(page, 'Select 3D model', objFile.name, objFile.buffer, objFile.mimeType);
+  await importAsset(page, '3D model', objFile.name, objFile.buffer, objFile.mimeType);
   await vectorize.click();
   const modelTone = glb.locator('.bitmap-tone');
   const modelCanvas = glb.locator('.model-sheet canvas');
@@ -1451,7 +1461,7 @@ try {
   assert(!textured.equals(painted), 'The PNG must change the rendered texture');
   await glb.getByRole('button', { name: 'Cancel' }).click();
 
-  await button('Select 3D model').click();
+  await pickShape(page, '3D model');
   await addSurfaceFiles(glb.getByRole('button', { name: 'Choose model files…', exact: true }), [texture, mtl, objFile]);
   await vectorize.click();
   await expect(addModel).toBeEnabled();
@@ -1593,7 +1603,7 @@ try {
   await expect(backPicker).toHaveAccessibleDescription('Add to Back');
   await expect(backPicker.getByRole('region', { name: 'Create' }).getByRole('button', { name: 'Text' })).toBeVisible();
   await expect(backPicker.getByRole('region', { name: 'Import' }).getByRole('button')).toHaveText([
-    'Bitmap (PNG, JPG)', 'Vector (SVG)', 'Vector as scoring (SVG)',
+    'Bitmap (PNG, JPG)', 'Vector (SVG)', 'Vector as scoring (SVG)', '3D model',
   ]);
   await page.screenshot({ path: 'test-results/cutcharm-shape-picker.png' });
   await backPicker.getByRole('button', { name: 'Text', exact: true }).click();
@@ -1618,6 +1628,16 @@ try {
   await frontImport.getByRole('button', { name: 'Add 2 layers' }).click();
   await expect(page.getByRole('list', { name: 'Shapes in Front' })).toContainText('front-checker silhouette');
   await expect(page.getByRole('list', { name: 'Shapes in Middle' })).not.toContainText('front-checker');
+
+  await woodRow('Back').click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Actions for Back' }).getByRole('menuitem', { name: 'Add shape…' }).click();
+  await backPicker.getByRole('button', { name: '3D model', exact: true }).click();
+  await samplePicker.getByRole('button', { name: 'Procedural models', exact: true }).click();
+  await samplePicker.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('torus');
+  await samplePicker.getByRole('button', { name: 'Vectorize', exact: true }).click();
+  await samplePicker.getByRole('button', { name: 'Add layer', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Shapes in Back' })).toContainText('Torus silhouette');
+  await expect(page.getByRole('list', { name: 'Shapes in Front' })).not.toContainText('Torus silhouette');
 
   console.log('Checking mobile layout and touch controls');
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'en-US' });
@@ -1672,7 +1692,7 @@ try {
   await expect(mobileBitmap.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
   assert(await mobileBitmap.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
   await mobileBitmap.getByRole('button', { name: 'Cancel' }).tap();
-  await importAsset(mobile, 'Select 3D model', 'fixture.glb', modelFixture, 'model/gltf-binary');
+  await importAsset(mobile, '3D model', 'fixture.glb', modelFixture, 'model/gltf-binary');
   const mobileGLB = mobile.getByRole('dialog', { name: 'Select 3D model' });
   await mobileGLB.getByRole('combobox', { name: 'Animation' }).selectOption({ label: 'Turn' });
   await expect(mobileGLB.getByRole('slider', { name: 'Pose time' })).toBeVisible();
@@ -1722,7 +1742,7 @@ try {
   const germanPicker = mobile.getByRole('dialog', { name: 'Form hinzufügen' });
   await expect(germanPicker.getByRole('button', { name: 'Kreis', exact: true })).toBeVisible();
   await expect(germanPicker.getByRole('region', { name: 'Importieren', exact: true }).getByRole('button')).toHaveText([
-    'Bild (PNG, JPG)', 'Vektor (SVG)', 'Vektor als Gravur (SVG)',
+    'Bild (PNG, JPG)', 'Vektor (SVG)', 'Vektor als Gravur (SVG)', '3D-Modell',
   ]);
   await germanPicker.getByRole('button', { name: 'Formauswahl schließen' }).tap();
   await mobile.locator('.layer-name').first().tap();

@@ -114,9 +114,10 @@ language, register its name in `preferences.js`, add the shared strings in
 
 ### 3D model import dialog
 
-**Select 3D model** opens the same selector in ChromaCarve, SliceStack, and
-CutCharm. Choose a local GLB, STL, or OBJ, a bundled sample, or a procedural
-model. Procedural models expose their shape parameters in the selector.
+Open the shared selector with **Select 3D model** in ChromaCarve and SliceStack,
+or **Add shape → Import → 3D model** in CutCharm. Choose a local GLB, STL, or
+OBJ, a bundled sample, or a procedural model. Procedural models expose their
+shape parameters in the selector.
 Animated GLBs offer animation and pose controls. Orient the preview by orbiting
 the model and optionally smooth the mesh before applying the selection. For
 OBJ, select MTL and textures with the model or attach them in the dialog.
@@ -125,7 +126,7 @@ OBJ, select MTL and textures with the model or attach them in the dialog.
 | --- | --- |
 | **ChromaCarve** | The posed mesh and materials go to the relief renderer. Scale, roll, and relief settings remain in Design. |
 | **SliceStack** | The posed mesh goes to Model Setup. Stock thickness, slicing orientation, and repairs are set there. |
-| **CutCharm** | **Vectorize** shows a live vector preview. Apply the result as cut and scoring layers. Select any related layer and open **Select 3D model** again to update the trace or add new layers. |
+| **CutCharm** | **Vectorize** shows a live vector preview. Apply the result as cut and scoring layers. Select any related layer and reopen **3D model** from **Add shape** to update the trace or add new layers. |
 | **InlayFit** | Its bitmap and model trace editor produces editable silhouettes and tone regions. |
 
 The three-tool selector and its model handoff live in [site/shared](site/shared).

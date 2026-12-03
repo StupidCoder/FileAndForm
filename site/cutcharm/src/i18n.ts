@@ -4,7 +4,7 @@ import { createTranslator } from '../../shared/locale';
 export const t = createTranslator({
     de: {
         ...importMessages.de,
-        "3D model (GLB, STL, OBJ)": "3D-Modell (GLB, STL, OBJ)",
+        "3D model": "3D-Modell",
         "3D needs WebGL. You can continue editing in Design.": "Die 3D-Vorschau benötigt WebGL. Du kannst im Entwurf weiterarbeiten.",
         "3D preview": "3D-Vorschau",
         "Accept {count}": "{count} übernehmen",
