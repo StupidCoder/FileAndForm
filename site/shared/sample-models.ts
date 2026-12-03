@@ -2,7 +2,7 @@ export const sampleModels = [
     { id: 'horse', label: 'Horse', assetName: 'horse-v2', direction: [.94, .12, .34] },
     { id: 'rose', label: 'Rose', assetName: 'rose-v2', direction: [.42, .30, .91] },
     { id: 'koi', label: 'Koi', assetName: 'koi-v2', direction: [.94, .30, .34] },
-    { id: 'trinity-knot', label: 'Trinity knot' },
+    { id: 'trinity-knot', label: 'Trinity knot', assetName: 'trinity-knot-v2' },
     { id: 'roman-bust', label: 'Roman bust', assetName: 'roman-bust-v2', direction: [.42, .12, .91] },
     { id: 'lighthouse', label: 'Lighthouse', assetName: 'lighthouse-v2', direction: [-.34, .42, .94] },
     { id: 'oscar', label: 'Oscar statue', assetName: 'oscar-50k' },
