@@ -56,7 +56,7 @@ describe('assembly contacts and screening',()=>{
   it('flags tiny parts, narrow parts, small glue areas and narrow connecting necks',()=>{
     const dumbbell: Point2[]=[[0,0],[6,0],[6,2],[10,2],[10,0],[16,0],[16,6],[10,6],[10,4],[6,4],[6,6],[0,6]];
     const analysis=analyzeAssembly(result([[piece(square(0,0,10)),piece(dumbbell.map(([x,y])=>[x,y+20]))],[piece(square(9.8,0,2))]]));
-    expect(analysis.pieces[1].warnings).toContain('Narrow connecting neck');
+    expect(analysis.pieces[1].warnings).toContain('Narrow connecting neck. Be careful during assembly.');
     expect(analysis.pieces[2].warnings).toContain('Tiny piece');
     expect(analysis.pieces[2].warnings).toContain('Narrow piece');
     expect(analysis.pieces[2].warnings).toContain('Small glue contact');

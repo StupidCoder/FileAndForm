@@ -60,7 +60,7 @@ const de: Record<string, string> = {
   "Small glue contact": "Kleine Klebefläche",
   "Tiny piece": "Winziges Teil",
   "Narrow piece": "Schmales Teil",
-  "Narrow connecting neck": "Schmale Verbindungsstelle",
+  "Narrow connecting neck. Be careful during assembly.": "Schmale Verbindungsstelle. Sei beim Zusammenbau vorsichtig.",
   "Stack review": "Stapel prüfen",
   "{ready} of {total} layers ready": "{ready} von {total} Schichten bereit",
   "Updating stack…": "Stapel wird aktualisiert …",

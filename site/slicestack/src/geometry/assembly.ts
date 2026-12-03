@@ -57,7 +57,7 @@ export function analyzeAssembly(result: SliceResult): AssemblyAnalysis {
     offset.Execute(tree, -thickness / (2 * epsilon));
     const inset = ClipperLib.JS.PolyTreeToExPolygons(tree);
     if (!inset.length) p.warnings.push('Narrow piece');
-    else if (inset.length > 1) p.warnings.push('Narrow connecting neck');
+    else if (inset.length > 1) p.warnings.push('Narrow connecting neck. Be careful during assembly.');
   });
   return assemblyFromContacts(pieces, contacts, thickness);
 }
