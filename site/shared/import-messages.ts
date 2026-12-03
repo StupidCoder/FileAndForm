@@ -5,7 +5,7 @@ export const importMessages = {
     "Animation": "Animation",
     "Animation {number}": "Animation {number}",
     "Cancel": "Abbrechen",
-    "Choose a GLB smaller than 32 MB.": "Wähle eine GLB-Datei unter 32 MB.",
+    "Choose a GLB up to 512 MB.": "Wähle eine GLB-Datei mit höchstens 512 MB.",
     "Choose a GLB, STL or OBJ model.": "Wähle ein 3D-Modell im Format GLB, STL oder OBJ.",
     "Choose an STL or OBJ smaller than 160 MB.": "Wähle eine STL- oder OBJ-Datei unter 160 MB.",
     "Choose a PNG, JPEG or WebP image.": "Wähle ein Bild im PNG-, JPEG- oder WebP-Format.",

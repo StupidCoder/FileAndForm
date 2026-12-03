@@ -19,7 +19,7 @@ export function cameraQuaternion(direction: T.Vector3, roll = 0): [number, numbe
 }
 
 async function readGLB(file: File): Promise<GLTF> {
-    if (file.size > 32 * 1024 * 1024) throw Error('Choose a GLB smaller than 32 MB.');
+    if (file.size > 512 * 1024 * 1024) throw Error('Choose a GLB up to 512 MB.');
     const buffer = await file.arrayBuffer();
     const header = new DataView(buffer);
     if (header.byteLength < 20 || header.getUint32(0, true) !== 0x46546c67 ||

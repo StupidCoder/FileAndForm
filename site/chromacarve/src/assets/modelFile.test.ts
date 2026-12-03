@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseModelFile } from '../../../shared/model-file';
 import { getModelInput, loadModelFile } from './assetStore';
 import { animatedModelFile } from '../../../shared/__tests__/fixtures/animated-model';
@@ -29,5 +29,17 @@ describe('shared model imports', () => {
 
   it('rejects unsupported formats', async () => {
     await expect(parseModelFile(new File([''], 'model.txt'))).rejects.toThrow('GLB, STL or OBJ');
+  });
+
+  it('accepts GLBs up to 512 MB and rejects larger files before reading them', async () => {
+    const file = animatedModelFile();
+    const size = vi.spyOn(file, 'size', 'get').mockReturnValue(512 * 1024 * 1024);
+    const model = await parseModelFile(file);
+    model.dispose();
+
+    size.mockReturnValue(512 * 1024 * 1024 + 1);
+    const read = vi.spyOn(file, 'arrayBuffer');
+    await expect(parseModelFile(file)).rejects.toThrow('Choose a GLB up to 512 MB.');
+    expect(read).not.toHaveBeenCalled();
   });
 });

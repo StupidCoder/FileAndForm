@@ -181,7 +181,7 @@ as one undoable edit.
 ## 3D model import
 
 Choose **3D model (GLB, STL, OBJ)** in the shape picker. Import a self-contained
-GLB 2.0 file up to 32 MB, or a binary or ASCII STL or a polygonal OBJ up to
+GLB 2.0 file up to 512 MB, or a binary or ASCII STL or a polygonal OBJ up to
 160 MB. STL and OBJ open as static meshes.
 
 Choose **3D model samples** from the shape picker to open Horse, Rose, Koi,
