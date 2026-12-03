@@ -138,6 +138,7 @@ export const t = createTranslator({
         "Gingerbread Man": "Lebkuchenmann",
         "Grid": "Gitter",
         "Grid divisions": "Gitterunterteilungen",
+        "Hexagon grid": "Sechseckgitter",
         "Icing cutouts": "Zuckerguss-Details ausschneiden",
         "Grid spacing (mm)": "Rasterabstand (mm)",
         "Guilloché": "Guilloché",

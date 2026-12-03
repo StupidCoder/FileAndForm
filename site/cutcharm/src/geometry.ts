@@ -3,7 +3,8 @@ import {
     DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE, DEFAULT_FILIGREE_AXES,
     DEFAULT_FOLIAGE_DENSITY, DEFAULT_FOLIAGE_FLOWERS,
     DEFAULT_SNOWFLAKE_BRANCHES, DEFAULT_SNOWFLAKE_WIDTH, DEFAULT_CRESCENT_THICKNESS, DEFAULT_BELL_FLARE,
-    DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_TRUCHET_TILE, DEFAULT_VEIN_PAIRS,
+    DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_HEXAGON_TILE, DEFAULT_TRUCHET_TILE,
+    DEFAULT_VEIN_PAIRS,
     DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
@@ -22,7 +23,7 @@ import { taperedStroke } from './curves';
 import { leafOutline } from './leaf';
 import { bellOutline, butterflyProfile, cloudParts, cloverParts, flowerProfile, ghostProfile, gingerbreadProfile, scallopedOutline, snowflakeArms, treeParts } from './ornamentShapes';
 import { leaflessTreeParts, reshapeTree } from './treeShapes';
-import { easterEggBands, guillochePaths, starLattice, truchetLines } from './geometricFills';
+import { easterEggBands, guillochePaths, hexagonOpenings, starLattice, truchetLines } from './geometricFills';
 import { taperedVein, veinFork, veinGuides } from './leafVeins';
 const S = 1000;
 const ints = (ps: Paths) => ps.map(p => p.map(v => ({ X: Math.round(v.X * S), Y: Math.round(v.Y * S) })));
@@ -612,13 +613,19 @@ function patternStrips(l: ShapeLayer, pattern: FillPattern, shape: Paths, rotati
         const walls = mazeWalls(box, origin, pitch, l.width, l.mazeStyle ?? 'circular', l.patternSeed ?? 0);
         return strokePattern(walls, l.width, C.EndType.etOpenSquare);
     }
-    if (pattern === 'voronoi') {
-        const density = Math.round(l.voronoiDensity ?? DEFAULT_VORONOI_DENSITY);
-        const size = rotation ? bounds(shape) : box;
-        const nominalArea = Math.max(size.w * size.h, Math.max(size.w, size.h) ** 2 / 16);
-        const pitch = Math.max(2 * l.width, Math.sqrt(nominalArea / density));
+    if (pattern === 'voronoi' || pattern === 'hexagon-grid') {
         const domain = { x: box.x - l.width, y: box.y - l.width, w: box.w + 2 * l.width, h: box.h + 2 * l.width };
-        const openings = voronoiOpenings(domain, origin, pitch, l.width, l.patternSeed ?? 0);
+        let openings: Paths;
+        if (pattern === 'hexagon-grid') {
+            const pitch = Math.max(l.tileSize ?? DEFAULT_HEXAGON_TILE, 2 * l.width, Math.max(box.w, box.h) / 40);
+            openings = hexagonOpenings(domain, origin, pitch, l.width);
+        } else {
+            const density = Math.round(l.voronoiDensity ?? DEFAULT_VORONOI_DENSITY);
+            const size = rotation ? bounds(shape) : box;
+            const nominalArea = Math.max(size.w * size.h, Math.max(size.w, size.h) ** 2 / 16);
+            const pitch = Math.max(2 * l.width, Math.sqrt(nominalArea / density));
+            openings = voronoiOpenings(domain, origin, pitch, l.width, l.patternSeed ?? 0);
+        }
         return boolean([rect(domain.x, domain.y, domain.w, domain.h)], openings, 'difference');
     }
     if (pattern === 'packed-shapes') return packedShapes(l, patternSpace, origin);

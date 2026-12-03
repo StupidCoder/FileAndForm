@@ -11,6 +11,31 @@ function tiles(box: Bounds, origin: Point, pitch: number) {
     return { left, right, top, bottom };
 }
 
+export function hexagonOpenings(box: Bounds, origin: Point, pitch: number, width: number): Paths {
+    // Pitch is the nominal distance across flats. Inset each cell by half the wall width.
+    const apothem = (pitch - width) / 2;
+    const radius = 2 * apothem / Math.sqrt(3);
+    const columnStep = pitch * Math.sqrt(3) / 2;
+    const first = Math.ceil((box.x - origin.X - radius) / columnStep);
+    const last = Math.floor((box.x + box.w - origin.X + radius) / columnStep);
+    const corners = [
+        [radius, 0], [radius / 2, apothem], [-radius / 2, apothem],
+        [-radius, 0], [-radius / 2, -apothem], [radius / 2, -apothem],
+    ];
+    const openings: Paths = [];
+    for (let column = first; column <= last; column++) {
+        const x = origin.X + column * columnStep;
+        const offset = origin.Y + Math.abs(column % 2) * pitch / 2;
+        const top = Math.ceil((box.y - offset - apothem) / pitch);
+        const bottom = Math.floor((box.y + box.h - offset + apothem) / pitch);
+        for (let row = top; row <= bottom; row++) {
+            const y = offset + row * pitch;
+            openings.push(corners.map(([dx, dy]) => ({ X: x + dx, Y: y + dy })));
+        }
+    }
+    return openings;
+}
+
 export function starLattice(box: Bounds, origin: Point, pitch: number): Paths {
     const grid = tiles(box, origin, pitch);
     // Two squares at 45 degrees make an eight-pointed star. The spaces

@@ -14,7 +14,7 @@ export const MIN_ASPECT = .2;
 export const MAX_ASPECT = 2;
 export const MODES = ['solid', 'outlined', 'cut', 'scoring'] as const;
 export const FILL_PATTERNS = [
-    'rays', 'spiral', 'grid', 'maze', 'twisted-shapes', 'packed-shapes', 'voronoi', 'branching-scrollwork',
+    'rays', 'spiral', 'grid', 'hexagon-grid', 'maze', 'twisted-shapes', 'packed-shapes', 'voronoi', 'branching-scrollwork',
     'floral-filigree', 'flowering-vines', 'star-and-cross', 'leaf-veins', 'truchet', 'guilloche', 'easter-egg',
 ] as const;
 export type FillPattern = typeof FILL_PATTERNS[number];
@@ -58,6 +58,7 @@ export const DEFAULT_CLOUD_PUFFS = 4;
 export const DEFAULT_TREE_TRUNK_WIDTH = 18;
 export const DEFAULT_TREE_BRANCH_PAIRS = 4;
 export const DEFAULT_LATTICE_TILE = 24;
+export const DEFAULT_HEXAGON_TILE = 16;
 export const DEFAULT_TRUCHET_TILE = 18;
 export const DEFAULT_VEIN_PAIRS = 7;
 export const DEFAULT_GUILLOCHE_LOBES = 12;
@@ -218,6 +219,7 @@ const labels: Record<string, string> = {
     'branching-scrollwork': 'Bamboo spirals',
     'floral-filigree': 'Floral Filigree',
     'star-and-cross': 'Star-and-cross lattice',
+    'hexagon-grid': 'Hexagon grid',
     truchet: 'Truchet curves',
     guilloche: 'Guilloché',
     'gingerbread-man': 'Gingerbread Man',

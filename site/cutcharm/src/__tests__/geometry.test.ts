@@ -831,6 +831,28 @@ describe('shape layers', () => {
         expect(compile(parseProject(JSON.stringify(seeded))).material).toEqual(result.material);
     });
 
+    it('cuts a connected grid of regular hexagons with an even wall width', () => {
+        const layer = { ...shapeLayer('circle'), size: 110, design: 'outlined' as const,
+            pattern: 'hexagon-grid' as const, tileSize: 16, width: 2 };
+        const result = compile(project([layer]));
+        expect(result.parts).toHaveLength(1);
+        const centerHole = result.parts[0].slice(1).find(ring => {
+            const box = bounds([ring]);
+            return Math.abs(box.x + box.w / 2) < .001 && Math.abs(box.y + box.h / 2) < .001;
+        });
+        expect(centerHole).toHaveLength(6);
+        expect(bounds([centerHole!]).h).toBeCloseTo(14);
+        expect(hasWood(result.material, 0, 8)).toBe(true);
+        expect(hasWood(result.material, 0, 6.9)).toBe(false);
+        expect(hasWood(result.material, 0, 9.1)).toBe(false);
+
+        const shifted = project([{ ...layer, patternX: 37, patternY: -31, patternRotation: 23 }]);
+        const rotated = compile(shifted);
+        expect(rotated.parts).toHaveLength(1);
+        expect(rotated.material).not.toEqual(result.material);
+        expect(compile(parseProject(JSON.stringify(shifted))).material).toEqual(rotated.material);
+    });
+
     it('keeps a seeded Voronoi fill connected when extended into a rotated leaf', () => {
         const layer = { ...shapeLayer('leaf'), size: 120, design: 'outlined' as const, pattern: 'voronoi' as const,
             patternSeed: 4321, patternX: 17, patternY: -8, patternRotation: 25, voronoiDensity: 24 };

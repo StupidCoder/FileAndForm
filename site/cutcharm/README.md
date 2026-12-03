@@ -113,6 +113,9 @@ Use **Open** to load a project file exported from Ornament Studio.
   start. **Pattern width** sets the main stem width. In cut fills, vines connect
   to the rim and **Minimum feature** limits fine stems and tiny cutouts.
   Inspired by [Lingdong Huang’s procedural floral patterns](https://www.media.mit.edu/projects/non-overlapping-floral-patterns/overview/).
+- **Hexagon grid** makes a regular honeycomb. **Tile size** is the distance
+  across a cell including its share of the walls, and **Pattern width** sets
+  the wall thickness. Use the pattern center and rotation to line it up.
 - **Star-and-cross lattice** repeats eight-pointed stars with crosses in the
   gaps. **Truchet curves** rotates paired quarter-circle arcs to form loops and
   meanders. Both use **Tile size**. Cut Truchet patterns join the arc networks so

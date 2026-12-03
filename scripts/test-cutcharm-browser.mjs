@@ -408,8 +408,9 @@ try {
   await expect(clover).toHaveAttribute('d', fourLeaf);
   await expectConnected();
 
-  console.log('Checking Star-and-cross lattice, Leaf veins, Truchet curves, and Guilloché');
+  console.log('Checking Hexagon grid, Star-and-cross lattice, Leaf veins, Truchet curves, and Guilloché');
   for (const [shape, pattern, setting, value] of [
+    ['Circle', 'hexagon-grid', 'Tile size (mm)', '20'],
     ['Scalloped medallion', 'star-and-cross', 'Tile size (mm)', '20'],
     ['Leaf', 'leaf-veins', 'Minimum feature (mm)', '0.9'],
     ['Circle', 'truchet', 'Tile size (mm)', '14'],
@@ -427,6 +428,7 @@ try {
     await field(setting).fill(value);
     await expect(material).not.toHaveAttribute('d', fill);
     await expectConnected();
+    if (pattern === 'hexagon-grid') await page.screenshot({ path: 'test-results/cutcharm-hexagon-grid.png' });
     if (pattern === 'truchet') {
       await button('Randomize seed').click();
       await expect(field('Random seed')).not.toHaveValue('0');
@@ -928,6 +930,11 @@ try {
   await select('Score pattern').selectOption('grid');
   await expect(field('Grid divisions')).toBeVisible();
   await expect(scoreFill).not.toHaveAttribute('d', spiralScore);
+  const squareGridScore = await scoreFill.getAttribute('d');
+  await select('Score pattern').selectOption('hexagon-grid');
+  await expect(field('Tile size (mm)')).toHaveValue('16');
+  await expect(scoreFill).not.toHaveAttribute('d', squareGridScore);
+  await expect(material).toHaveAttribute('d', unscored);
   await select('Score pattern').selectOption('maze');
   await select('Maze style').selectOption('rectangular');
   await ready();
