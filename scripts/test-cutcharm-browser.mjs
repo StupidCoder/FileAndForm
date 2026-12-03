@@ -1286,7 +1286,7 @@ try {
   await sampleImport.getByRole('button', { name: 'Vectorize', exact: true }).click();
   assert.deepEqual(await sampleImport.boundingBox(), pickerSize);
   await expect(sampleImport.getByRole('img', { name: 'Traced paths' })).toBeVisible({ timeout: 15_000 });
-  assert.deepEqual(sampleRequests, ['/sample-models/rose.glb']);
+  assert.deepEqual(sampleRequests, ['/sample-models/rose-v2.glb']);
   await sampleImport.getByRole('combobox', { name: 'Details', exact: true }).selectOption('none');
   await sampleImport.getByRole('button', { name: 'Add layer', exact: true }).click();
   await expect(stack).toContainText('Rose silhouette');
