@@ -24,7 +24,12 @@ export function ImportDialog({ title, fileName, closeLabel, onClose, source, out
 
   return <dialog className={`bitmap-dialog suite-dialog${className ? ' ' + className : ''}`} ref={modal} aria-labelledby={titleId}
     aria-describedby={fileName ? subtitleId : undefined}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
+    onCancel={event => {
+      // Dismissing a file chooser fires a bubbling cancel event on its input.
+      if (event.target !== event.currentTarget) return;
+      event.preventDefault();
+      onClose();
+    }}>
     <div className="bitmap-header">
       <div><h2 id={titleId}>{title}</h2><p id={subtitleId} className="hint">{fileName}</p></div>
       <button type="button" className="suite-button" onClick={onClose} aria-label={closeLabel} autoFocus>✕</button>

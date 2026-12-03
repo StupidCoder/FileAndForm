@@ -217,9 +217,23 @@ try {
   await chooseFile(page, picker.getByRole('button', { name: 'Load font (TTF)', exact: true }),
     process.env.INLAY_TTF_FILE || 'public/assets/fonts/shapes/dmserifdisplay/DMSerifDisplay-Regular.ttf');
   await textBox.fill('O O');
-  await expect.poll(async () => (await glyphPreview.locator('path').getAttribute('d')).match(/M/g).length).toBe(4);
+  const outline = glyphPreview.locator('path');
+  await expect.poll(async () => (await outline.getAttribute('d')).match(/M/g).length).toBe(4);
+  const customOutline = await outline.getAttribute('d');
+  const loadFont = picker.getByRole('button', { name: 'Load font (TTF)', exact: true });
+  const [replacementFont] = await Promise.all([page.waitForEvent('filechooser'), loadFont.click()]);
+  await replacementFont.setFiles([]);
+  // Playwright intercepts the native chooser, so dispatch the browser's dismissal event on the input.
+  await replacementFont.element().dispatchEvent('cancel', { bubbles: true });
+  await expect(loadFont).toHaveAttribute('aria-pressed', 'true');
+  await expect(textBox).toHaveValue('O O');
+  await expect(outline).toHaveAttribute('d', customOutline);
   await picker.getByRole('button', { name: 'Add region', exact: true }).click();
   await expect(section('Design controls').getByRole('button', { name: /^O O / })).toBeVisible();
+  await button('Add shape').click();
+  await expect(picker).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
   await chooseFile(page, button('Open project'), { name: 'saved.json', mimeType: 'application/json', buffer: projectFile });
   await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('Moon garden');
   assert.deepEqual(errors, [], 'Browser errors');
