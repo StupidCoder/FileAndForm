@@ -1,14 +1,25 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { pathData } from '../../cutcharm/src/geometry';
+import { bounds, pathData } from '../../cutcharm/src/geometry';
 import { useSvgView } from '../../shared/useSvgView';
-import type { Paths } from '../../cutcharm/src/model';
-import type { InlayGeometry } from './fabrication';
-import type { InlayProject, Stock } from './model';
+import type { Paths, Point as Vertex } from '../../cutcharm/src/model';
+import { toStock, type InlayGeometry, type InlayPart } from './fabrication';
+import type { InlayProject, Region, Stock } from './model';
 import { stockGrain } from './wood';
 import { t } from './i18n';
 
 type Point = { x: number; y: number };
-type Drag = { id: string; pointer: number; origin: Point; start: Point; mode: 'design' | 'stock'; moved: boolean };
+export type Placement = Point & { grain?: number };
+type Drag = { id: string; pointer: number; start: Point; moved: boolean } & (
+  { kind: 'move'; mode: 'design' | 'stock'; origin: Point } |
+  { kind: 'rotate'; region: Region; center: Vertex; pivot: Vertex }
+);
+
+function rotationHandle({ region, cut }: InlayPart, gap: number) {
+  const { x, y, w, h } = bounds(cut);
+  const center = { X: x + w / 2, Y: y + h / 2 };
+  const [[pivot, edge, handle]] = toStock([[center, { X: center.X, Y: y }, { X: center.X, Y: y - gap }]], region);
+  return { center, pivot, edge, handle };
+}
 
 function Grain({ stock, id, transform, stockTexture }: {
   stock: Stock; id: string; transform?: string; stockTexture?: string;
@@ -19,10 +30,10 @@ function Grain({ stock, id, transform, stockTexture }: {
   </pattern>;
 }
 
-export function BoardView({ project, geometry, stock, mode, selected, onSelect, onMove, onFinish }: {
+export function BoardView({ project, geometry, stock, mode, selected, onSelect, onPlace, onFinish }: {
   project: InlayProject; geometry: InlayGeometry; stock: Stock; mode: 'design' | 'stock' | 'cut';
   selected?: string; onSelect: (id: string) => void;
-  onMove: (id: string, mode: 'design' | 'stock', point: Point, draft: boolean) => void;
+  onPlace: (id: string, mode: 'design' | 'stock', point: Placement, draft: boolean) => void;
   onFinish: (save: boolean) => void;
 }) {
   const view = useSvgView();
@@ -46,6 +57,10 @@ export function BoardView({ project, geometry, stock, mode, selected, onSelect, 
   const horizontal = Array.from({ length: Math.floor(material.width / step) + 1 }, (_, index) => index * step);
   const vertical = Array.from({ length: Math.floor(material.height / step) }, (_, index) => (index + 1) * step);
   const labelSize = span * .019;
+  const handleScale = span / (180 * camera.zoom);
+  const selectedCut = mode === 'stock' && geometry.parts.find(part =>
+    part.stock.id === stock.id && part.region.shape.id === selected && part.cut.length);
+  const rotation = selectedCut ? rotationHandle(selectedCut, handleScale * 9) : undefined;
 
   function svgPoint(event: PointerEvent<SVGSVGElement>): Point {
     const matrix = event.currentTarget.getScreenCTM();
@@ -54,15 +69,22 @@ export function BoardView({ project, geometry, stock, mode, selected, onSelect, 
   }
 
   function pointerDown(event: PointerEvent<SVGSVGElement>) {
-    const id = (event.target as Element).closest('[data-region]')?.getAttribute('data-region');
+    const target = event.target as Element;
+    const hitRotation = target.closest('[data-stock-rotation]');
+    const id = hitRotation ? selected : target.closest('[data-region]')?.getAttribute('data-region');
     const region = project.regions.find(item => item.shape.id === id);
-    if (!region || mode === 'cut' || event.button !== 0 || drag.current || event.shiftKey) {
+    if (!region || mode === 'cut' || event.button !== 0 || !event.isPrimary || drag.current || event.shiftKey) {
       if (!drag.current) view.svgProps.onPointerDown(event);
       return;
     }
-    const origin = mode === 'design' ? { x: region.shape.x, y: region.shape.y } : { x: region.stockX, y: region.stockY };
-    onSelect(region.shape.id);
-    drag.current = { id: region.shape.id, pointer: event.pointerId, origin, start: svgPoint(event), mode, moved: false };
+    const gesture = { id: region.shape.id, pointer: event.pointerId, start: svgPoint(event), moved: false };
+    if (hitRotation && rotation) {
+      drag.current = { ...gesture, kind: 'rotate', region, center: rotation.center, pivot: rotation.pivot };
+    } else {
+      const origin = mode === 'design' ? { x: region.shape.x, y: region.shape.y } : { x: region.stockX, y: region.stockY };
+      onSelect(region.shape.id);
+      drag.current = { ...gesture, kind: 'move', mode, origin };
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function pointerMove(event: PointerEvent<SVGSVGElement>) {
@@ -72,8 +94,20 @@ export function BoardView({ project, geometry, stock, mode, selected, onSelect, 
     const position = svgPoint(event);
     const dx = position.x - active.start.x, dy = position.y - active.start.y;
     if (!active.moved && Math.hypot(dx, dy) < .3 / camera.zoom) return;
+    if (active.kind === 'rotate') {
+      const { pivot, region } = active;
+      const x = position.x - pivot.X, y = position.y - pivot.Y;
+      if (Math.hypot(x, y) < handleScale * 2) return;
+      const start = Math.atan2(active.start.y - pivot.Y, active.start.x - pivot.X);
+      const turn = (Math.atan2(y, x) - start) * 180 / Math.PI;
+      // The stock transform uses the inverse of the finished grain angle.
+      const grain = +(((region.grain - turn + 540) % 360) - 180).toFixed(2);
+      const [[offset]] = toStock([[active.center]], { ...region, grain }, 0, 0);
+      onPlace(active.id, 'stock', { x: pivot.X - offset.X, y: pivot.Y - offset.Y, grain }, true);
+    } else {
+      onPlace(active.id, active.mode, { x: active.origin.x + dx, y: active.origin.y + dy }, true);
+    }
     active.moved = true;
-    onMove(active.id, active.mode, { x: active.origin.x + dx, y: active.origin.y + dy }, true);
   }
   function finish(event: PointerEvent<SVGSVGElement>, save: boolean) {
     if (drag.current?.pointer === event.pointerId) {
@@ -112,7 +146,7 @@ export function BoardView({ project, geometry, stock, mode, selected, onSelect, 
           }
           event.preventDefault();
           const scale = event.shiftKey ? 5 : .5;
-          onMove(region.shape.id, mode, { x: (mode === 'design' ? region.shape.x : region.stockX) + movement[0] * scale,
+          onPlace(region.shape.id, mode, { x: (mode === 'design' ? region.shape.x : region.stockX) + movement[0] * scale,
             y: (mode === 'design' ? region.shape.y : region.stockY) + movement[1] * scale }, false);
         }}>
         <defs>
@@ -138,9 +172,20 @@ export function BoardView({ project, geometry, stock, mode, selected, onSelect, 
           geometry.parts.filter(part => part.stock.id === stock.id).map(({ region, onStock }) =>
             drawPart(region.shape.id, onStock, mode === 'cut' ? 'transparent' : '#f3e7d526', region.shape.name))}
         <path className="inlay-origin" d={`M0 ${labelSize * 2}V0H${labelSize * 2}`} vectorEffect="non-scaling-stroke" pointerEvents="none"/>
+        {rotation && <g>
+          <line x1={rotation.edge.X} y1={rotation.edge.Y} x2={rotation.handle.X} y2={rotation.handle.Y}
+            className="inlay-rotation-stem" vectorEffect="non-scaling-stroke" pointerEvents="none"/>
+          <g data-stock-rotation="" transform={`translate(${rotation.handle.X} ${rotation.handle.Y}) scale(${handleScale})`}>
+            <title>{t('Rotate on stock')}</title>
+            <path className="inlay-rotation-hit" d="M-.01 0H.01" vectorEffect="non-scaling-stroke"/>
+            <circle className="inlay-rotation-grip" r={3.1} vectorEffect="non-scaling-stroke"/>
+            <path className="inlay-rotation-icon" d="M1.5 -.65A1.65 1.65 0 1 0 1.5 .75M1.5 -1.65V-.65H.45"
+              vectorEffect="non-scaling-stroke" pointerEvents="none"/>
+          </g>
+        </g>}
       </svg>
     </div>
     <div className="inlay-stage-footer">{t(mode === 'design' ? 'Drag a region to move it. Scroll or pinch to zoom.' :
-      mode === 'stock' && !isBase ? 'Drag a cut over the grain. Stock origin is top left.' : 'Stock origin is top left. Dimensions are in millimetres.')}</div>
+      mode === 'stock' && !isBase ? 'Drag an insert to move it. Drag its round handle to rotate it over the grain.' : 'Stock origin is top left. Dimensions are in millimetres.')}</div>
   </section>;
 }

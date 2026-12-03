@@ -15,7 +15,8 @@ can restore the sample or open an empty board.
   material. InlayFit samples ChromaCarve's wood shader on a flat face for the
   preview. To use real grain, load a photo, mark its corners clockwise starting
   at top left, and enter the measured width and height. Drag inserts over the
-  straightened photo or enter their stock coordinates. **Arrange this stock**
+  straightened photo or enter their stock coordinates. Drag a selected
+  insert's round handle to rotate it over the grain. **Arrange this stock**
   provides a starting layout for the selected stock. It preserves grain angles
   and replaces the placements on that stock.
 - **Cut layout** generates one full-size SVG for the base and one per insert

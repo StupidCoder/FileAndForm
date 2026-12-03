@@ -35,6 +35,13 @@ async function chooseFile(page, button, payload) {
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
   await chooser.setFiles(payload);
 }
+async function rotationHandlePoint(handle) {
+  await expect(handle).toBeVisible();
+  return handle.evaluate(element => {
+    const { x, y } = new DOMPoint().matrixTransform(element.getScreenCTM());
+    return { x, y };
+  });
+}
 
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
@@ -67,7 +74,7 @@ try {
   await button('Fit').click();
   await expect(view).toHaveAttribute('viewBox', home);
 
-  console.log('Rectifying a stock photo and checking stock placement in the cut file');
+  console.log('Rotating and moving an insert over a stock photo, then checking the cut file');
   await tab('Stock').click();
   await chooseFile(page, button('Add stock photo'), photo);
   const photoDialog = page.getByRole('dialog', { name: 'Photograph stock' });
@@ -77,9 +84,22 @@ try {
   await expect(button('Replace stock photo')).toBeVisible();
   const stockPart = page.locator('.inlay-stage--stock .inlay-part.is-selected');
   const before = await stockPart.getAttribute('d');
+  const { x, y } = await rotationHandlePoint(page.locator('[data-stock-rotation]'));
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 14, y + 3, { steps: 6 });
+  await expect(field('Grain angle (°)')).not.toHaveValue('-20');
+  await page.mouse.up();
+  const rotated = await stockPart.getAttribute('d');
+  assert.notEqual(rotated, before);
+  await button('Undo').click();
+  await expect(field('Grain angle (°)')).toHaveValue('-20');
+  await expect(stockPart).toHaveAttribute('d', before);
+  await button('Redo').click();
+  await expect(stockPart).toHaveAttribute('d', rotated);
   const position = +(await field('Stock X (mm)').inputValue());
   await field('Stock X (mm)').fill(String(position + .5));
-  await expect(stockPart).not.toHaveAttribute('d', before);
+  await expect(stockPart).not.toHaveAttribute('d', rotated);
   const positioned = await stockPart.getAttribute('d');
   const stockPhoto = await page.locator('#inlay-board-grain image').getAttribute('href');
   assert.match(stockPhoto, /^data:image\//);
@@ -191,6 +211,14 @@ try {
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
   assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await mobile.screenshot({ path: 'test-results/inlayfit-mobile.png', fullPage: true });
+  await mobile.getByRole('button', { name: 'Crescent Walnut' }).tap();
+  await mobile.getByRole('tab', { name: 'Material', exact: true }).tap();
+  const grip = await rotationHandlePoint(mobile.locator('[data-stock-rotation]'));
+  const touch = await mobile.context().newCDPSession(mobile);
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: grip.x + 9, y: grip.y }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: grip.x + 20, y: grip.y + 3 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(mobile.getByRole('spinbutton', { name: 'Maserungswinkel (°)' })).not.toHaveValue('-23');
   await mobile.getByRole('tab', { name: 'Passprobe' }).click();
   await expect(mobile.getByRole('img', { name: 'Öffnung der Grundplatte' })).toBeVisible();
   await expect(mobile.getByRole('button', { name: 'Einlage 6, 0,05 mm', exact: true })).toBeVisible();

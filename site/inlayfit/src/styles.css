@@ -102,6 +102,16 @@
 .inlay-stage--cut .inlay-part, .inlay-cut { stroke: var(--inlay-cut); stroke-width: 1.1; }
 .inlay-stage--cut .inlay-part { cursor: pointer; }
 .inlay-stage .inlay-part.is-selected { stroke: #40a894; stroke-width: 2; }
+.inlay-rotation-stem { stroke: var(--inlay-accent); stroke-width: 1.5; }
+.inlay-rotation-grip { fill: var(--sheet); stroke: var(--inlay-accent); stroke-width: 2; }
+.inlay-rotation-icon { fill: none; stroke: var(--inlay-accent); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.inlay-rotation-hit { fill: none; stroke: transparent; stroke-width: 36; stroke-linecap: round; }
+[data-stock-rotation] { cursor: grab; }
+[data-stock-rotation]:active { cursor: grabbing; }
+@media (pointer: coarse) {
+  .inlay-rotation-hit { stroke-width: 44; }
+  .inlay-rotation-grip { stroke-width: 3; }
+}
 .fit-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 .fit-options button { display: flex; align-items: center; justify-content: space-between; gap: 3px; font-variant-numeric: tabular-nums; }
 .fit-options button[aria-pressed="true"] { border-color: var(--inlay-accent); background: var(--control); }

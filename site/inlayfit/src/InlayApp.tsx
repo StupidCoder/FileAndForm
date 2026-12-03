@@ -13,7 +13,7 @@ import { shapeIcons } from '../../shared/shape-icons';
 import { TraceDialog, type TraceSource, type TracedArtwork } from '../../shared/TraceDialog';
 import { useLanguage } from '../../shared/locale';
 import { downloadFile } from '../../slicestack/src/export/download';
-import { BoardView } from './BoardView';
+import { BoardView, type Placement } from './BoardView';
 import { FitTest } from './FitTest';
 import { StockPhotoDialog } from './StockPhotoDialog';
 import { arrange, compile, exportJob, fabricationNotes, jobSheets } from './fabrication';
@@ -143,17 +143,17 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   function updateRegion(id: string, patch: Partial<Region>) {
     commit({ ...project, regions: project.regions.map(region => region.shape.id === id ? { ...region, ...patch } : region) });
   }
-  function move(id: string, mode: 'design' | 'stock', point: { x: number; y: number }, temporary: boolean) {
+  function place(id: string, mode: 'design' | 'stock', point: Placement, temporary: boolean) {
     // All pointer samples are relative to the gesture start; push a single undo entry.
     const next = { ...history.project, regions: history.project.regions.map(region => {
       if (region.shape.id !== id) return region;
       return mode === 'design' ? { ...region, shape: { ...region.shape, x: clamp(point.x, -400, 400), y: clamp(point.y, -400, 400) } } :
-        { ...region, stockX: clamp(point.x, -1000, 2000), stockY: clamp(point.y, -1000, 2000) };
+        { ...region, stockX: clamp(point.x, -1000, 2000), stockY: clamp(point.y, -1000, 2000), grain: point.grain ?? region.grain };
     }) };
     if (temporary) { draftRef.current = next; setDraft(next); }
     else commit(next);
   }
-  function finishMove(save: boolean) {
+  function finishPlacement(save: boolean) {
     if (save && draftRef.current) commit(draftRef.current);
     draftRef.current = undefined; setDraft(undefined);
   }
@@ -423,7 +423,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
               {message && <p role="status" className="inlay-warnings">{t(message)}</p>}
             </aside>
             <BoardView key={`${view}:${view === 'design' ? project.base.id : active.id}`} project={project} geometry={geometry}
-              stock={active} mode={view} selected={selected?.shape.id} onSelect={chooseRegion} onMove={move} onFinish={finishMove}/>
+              stock={active} mode={view} selected={selected?.shape.id} onSelect={chooseRegion} onPlace={place} onFinish={finishPlacement}/>
           </>}
       </div>}
     </div>
