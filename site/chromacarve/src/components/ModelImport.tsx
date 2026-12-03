@@ -7,12 +7,11 @@ import { cameraQuaternion } from '../../../shared/model-preview';
 import { getSourceModel, loadModelFile } from '../assets/assetStore';
 import { t } from '../i18n';
 import type { ModelSettings } from '../state/store';
-import { Slider } from './controls';
 
 const ModelPreview = lazy(() => import('../../../shared/ModelPreview'));
 export type ModelInput = { file: File; materialFiles?: File[] };
 
-type ImportSettings = Pick<ModelSettings, 'rotationQuat' | 'scale' | 'roll' | 'animationIndex' |
+type ImportSettings = Pick<ModelSettings, 'rotationQuat' | 'animationIndex' |
   'animationTime' | 'smoothGeometry' | 'smoothingSegments' | 'smoothingStrength' | 'assetRef' | 'source' | 'useModelColors'>;
 
 export function ModelImport({ input, model, aspect, onImport, onClose }: {
@@ -23,8 +22,6 @@ export function ModelImport({ input, model, aspect, onImport, onClose }: {
   onClose: () => void;
 }) {
   const reattach = model.source === 'obj' && model.assetRef === input.file.name;
-  const [scale, setScale] = useState(reattach ? model.scale : 1);
-  const [roll, setRoll] = useState(reattach ? model.roll ?? 0 : 0);
   const [result, setResult] = useState<{ pixels: BitmapPixels; view: ModelView }>();
   const [pending, setPending] = useState(true);
   const [error, setError] = useState('');
@@ -60,14 +57,10 @@ export function ModelImport({ input, model, aspect, onImport, onClose }: {
     bitmap.width = w;
     bitmap.height = h;
     bitmap.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(data), w, h), 0, 0);
-    const size = Math.min(width, height) * scale;
+    const size = Math.min(width, height);
     context.clearRect(0, 0, width, height);
-    context.save();
-    context.translate(width / 2, height / 2);
-    context.rotate(roll * Math.PI / 180);
-    context.drawImage(bitmap, -size / 2, -size / 2, size, size);
-    context.restore();
-  }, [result, width, height, scale, roll]);
+    context.drawImage(bitmap, (width - size) / 2, (height - size) / 2, size, size);
+  }, [result, width, height]);
 
   async function apply() {
     if (!result || pending || error || request.current) return;
@@ -77,7 +70,8 @@ export function ModelImport({ input, model, aspect, onImport, onClose }: {
     try {
       const { view } = result;
       const assetRef = await loadModelFile(input.file, view.materialFiles, controller.signal);
-      onImport({ source: 'obj', assetRef, rotationQuat: cameraQuaternion(view.direction, roll), scale, roll,
+      // The relief renderer uses the orbit and the existing placement roll together.
+      onImport({ source: 'obj', assetRef, rotationQuat: cameraQuaternion(view.direction, model.roll ?? 0),
         animationIndex: view.pose.index, animationTime: view.pose.seconds,
         smoothGeometry: view.smoothing.enabled, smoothingSegments: view.smoothing.segments, smoothingStrength: view.smoothing.strength,
         useModelColors: reattach && model.useModelColors !== undefined ? model.useModelColors : !!getSourceModel(assetRef)?.hasModelColors });
@@ -100,11 +94,6 @@ export function ModelImport({ input, model, aspect, onImport, onClose }: {
         <canvas ref={output} width={width} height={height} role="img" aria-label={t('Projected color')}/>
       </div>
     </figure>}
-    settings={<div className="relief-import-controls">
-      <Slider label="Scale" value={scale} min={.1} max={5} step={.05} onChange={setScale}/>
-      <Slider label="Roll" value={roll} min={-180} max={180} step={1} format={v => `${v}°`} onChange={setRoll}/>
-      <p className="muted">{t('The editor applies these settings to both maps.')}</p>
-    </div>}
     footer={<>
       <p aria-live="polite">{t(error || (importing ? 'Opening model…' : pending ? 'Updating preview…' : ''))}</p>
       <div>

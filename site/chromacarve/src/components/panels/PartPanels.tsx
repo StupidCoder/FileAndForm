@@ -6,8 +6,6 @@ import { getSourceModel, getModelInput, getImageAsset, setImageAsset } from '../
 import { t } from '../../i18n';
 import { BitmapImport } from '../BitmapImport';
 import { ModelImport, type ModelInput } from '../ModelImport';
-import { resolveModel } from '../../obj/modelSource';
-import { smoothingSegments } from '../../../../shared/model-smoothing';
 import { useProjectStore, type BackgroundSettings, type ModelSettings, type ModelSource } from '../../state/store';
 import { ObjRotationViewport } from '../ObjRotationViewport';
 import { ModelPoseControls } from '../../../../shared/ModelPoseControls';
@@ -105,7 +103,7 @@ function ModelSourcePicker({
         </select>
       </div>
       {model.source === 'obj' && model.assetRef && !existing && <p className="muted">{t('Reopen {file} to restore the model.', { file: model.assetRef })}</p>}
-      {existing && <button type="button" onClick={() => setDialog(existing)}>{t("Pose and framing…")}</button>}
+      {existing && <button type="button" onClick={() => setDialog(existing)}>{t('Edit model import…')}</button>}
       {error && <p className="warn" role="alert">{t(error)}</p>}
       {samplePicker && <SampleModelPicker t={t} onClose={() => setSamplePicker(false)} onSelect={(file, id) => {
         setSamplePicker(false);
@@ -260,35 +258,6 @@ function EnableRow({
   );
 }
 
-function GeometrySmoothing({ model, setModel }: { model: ModelSettings; setModel: SetModel }) {
-  useProjectStore((s) => s.assetVersion);
-  const source = model.smoothGeometry ? resolveModel({ ...model, smoothGeometry: false }) : undefined;
-  const requested = model.smoothingSegments ?? 4;
-  const actual = source ? smoothingSegments(source.geometry, requested) : requested;
-  return (
-    <>
-      <Toggle label="Smooth geometry" checked={model.smoothGeometry ?? false}
-        onChange={(v) => setModel((m) => { m.smoothGeometry = v; })} />
-      {model.smoothGeometry && (
-        <>
-          <Select label="Subdivision" value={String(requested)}
-            options={[{ value: '2', label: 'Low · 4 triangles per face' },
-              { value: '4', label: 'Medium · 16 triangles per face' },
-              { value: '8', label: 'High · 64 triangles per face' }]}
-            onChange={(v) => setModel((m) => { m.smoothingSegments = Number(v); })} />
-          <Slider label="Smoothing strength" value={model.smoothingStrength ?? 1}
-            min={0} max={1} step={0.05} format={(v) => `${Math.round(v * 100)}%`}
-            onChange={(v) => setModel((m) => { m.smoothingStrength = v; })} />
-          <p className="muted">{t("Smooths the model and the exported relief. Lower the strength if small details bulge.")}</p>
-          {actual < requested && <div className="muted">{actual === 1
-            ? t("Subdivision is unavailable for this mesh. Showing the original surface.")
-            : t("Subdivision limited to {count} triangles per face.", { count: actual * actual })}</div>}
-        </>
-      )}
-    </>
-  );
-}
-
 function ModelDepth({ model, setModel, edgeFalloff }: {
   model: ModelSettings; setModel: SetModel; edgeFalloff: boolean;
 }) {
@@ -326,7 +295,6 @@ export function ForegroundControls() {
             <NumberField label="Offset X (mm)" value={model.offsetXmm} step={1} onChange={v => update(p => { p.foreground.model.offsetXmm = v; })}/>
             <NumberField label="Offset Y (mm)" value={model.offsetYmm} step={1} onChange={v => update(p => { p.foreground.model.offsetYmm = v; })}/>
           </div>
-          <GeometrySmoothing model={model} setModel={setModel}/>
         </Panel>
         <Panel title="Depth and relief" summary={t(model.basRelief ? 'Bas-relief' : 'Pure depth')}>
           <Select label="Geometry mode" value={model.basRelief ? 'relief' : 'raw'}

@@ -8,8 +8,11 @@ for UV printing and CNC carving.
   relief stays visible. Foreground accepts a posed GLB, OBJ, STL, sample, or
   procedural primitive. Background can use a bitmap, tiled model, or material
   preset. Enable Frame to edit its cross-section and material.
-- After choosing a source, open **Pose and placement**, **Depth and relief**,
-  or **Color and material** to refine it. For the foreground, choose bas-relief
+- Smooth a model in the import dialog. Use **Edit model import…** to revisit
+  that setting for a loaded model. Set its scale and roll under **Pose and
+  placement** for the foreground or **Pose and tiling** for a tiled background.
+- After choosing a source, open **Depth and relief** or **Color and material**
+  to refine it. For the foreground, choose bas-relief
   for gradient compression or pure depth for an orthographic height map.
   Choose a material preset first, then open **Customize material** for the
   individual texture settings.
