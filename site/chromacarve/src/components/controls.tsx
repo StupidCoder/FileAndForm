@@ -666,15 +666,16 @@ export function FillEditor({
   label,
   fill,
   onChange,
+  modelColors,
 }: {
   label: string;
   fill: Fill;
   onChange: (fill: Fill) => void;
+  modelColors?: { selected: boolean; onSelect: () => void; controls?: ReactNode };
 }) {
   const set = (patch: Partial<Fill>) => onChange({ ...fill, ...patch });
 
-  // Grouped picker: Solid Color, then Wood grain / Stone headings with their
-  // presets as indented items. Selecting a preset applies it wholesale.
+  // Choosing a different material preset replaces the fill with that preset.
   const WOOD_ITEMS: [string, string][] = [
     ['walnut', 'Walnut'], ['oak', 'Oak'], ['mahogany', 'Mahogany'],
     ['redwood', 'Redwood'], ['poplar', 'Poplar'], ['olive', 'Olive'],
@@ -689,9 +690,15 @@ export function FillEditor({
   const PATTERN_ITEMS: [string, string][] = [
     ['leather', 'Leather'], ['woven', 'Woven'], ['brick', 'Brick'], ['scales', 'Scales'],
   ];
-  const selValue = fill.preset ?? (fill.type === 'solid' ? 'solid' : '');
+  const presets = { wood: WOOD_PRESETS, stone: STONE_PRESETS, pattern: PATTERN_PRESETS };
+  const matchesPreset = fill.type !== 'solid' && fill.preset?.startsWith(`${fill.type}:`) &&
+    Object.hasOwn(presets[fill.type], fill.preset.slice(fill.type.length + 1));
+  const fillValue = fill.type === 'solid' ? 'solid' : matchesPreset ? fill.preset : 'custom';
+  const selValue = modelColors?.selected ? 'model-colors' : fillValue;
   const applySelection = (v: string) => {
-    if (v === 'solid') onChange({ ...fill, type: 'solid', preset: 'solid' });
+    if (v === 'model-colors') modelColors?.onSelect();
+    else if (v === fillValue) onChange(fill);
+    else if (v === 'solid') onChange({ ...fill, type: 'solid', preset: 'solid' });
     else if (v.startsWith('wood:')) onChange({ ...WOOD_PRESETS[v.slice(5)](), preset: v });
     else if (v.startsWith('stone:')) onChange({ ...STONE_PRESETS[v.slice(6)](), preset: v });
     else if (v.startsWith('pattern:')) onChange({ ...PATTERN_PRESETS[v.slice(8)](), preset: v });
@@ -702,7 +709,9 @@ export function FillEditor({
       <div className="field">
         <div className="field__label"><span>{t(label)}</span></div>
         <select aria-label={t(label)} value={selValue} onChange={(e) => applySelection(e.target.value)}>
+          {modelColors && <option value="model-colors">{t('Model colors')}</option>}
           <option value="solid">{t("Solid color")}</option>
+          {fillValue === 'custom' && <option value="custom">{t('Custom material')}</option>}
           <optgroup label={t("Wood grain")}>
             {WOOD_ITEMS.map(([k, lbl]) => (
               <option key={k} value={`wood:${k}`}>{t(lbl)}</option>
@@ -721,11 +730,9 @@ export function FillEditor({
         </select>
       </div>
 
-      {fill.type === 'solid' && (
+      {modelColors?.selected ? modelColors.controls : fill.type === 'solid' ? (
         <ColorField label="Color" value={fill.color1} onChange={(c) => set({ color1: c })} />
-      )}
-
-      {(fill.type === 'wood' || fill.type === 'stone' || fill.type === 'pattern') && (
+      ) : (
         <Panel title="Customize material">
           {fill.type === 'wood' ? (
             <WoodEditor fill={fill} onChange={onChange} />

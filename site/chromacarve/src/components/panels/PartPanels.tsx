@@ -313,17 +313,23 @@ export function ForegroundControls() {
           </Panel>}
         </Panel>
         <Panel title="Color and material" summary={t(usesColors ? 'Model colors' : 'Fill and material presets')}>
-          {modelColors?.hasModelColors && <Toggle label="Use model colors" checked={usesColors}
-            onChange={v => setModel(m => { m.useModelColors = v; })}/>}
-          {modelColors?.hasPbrMaterials && usesColors && <Panel title="Studio lighting">
-            <Toggle label="Use studio lighting" checked={model.studioLighting !== false}
-              onChange={v => setModel(m => { m.studioLighting = v; })}/>
-            {model.studioLighting !== false && <Slider label="Studio intensity" value={model.studioIntensity ?? 1}
-              min={.1} max={3} step={.05} format={v => `${v.toFixed(2)}×`}
-              onChange={v => setModel(m => { m.studioIntensity = v; })}/>}
-            <p className="muted">{t('Studio reflections appear in the exported color map.')}</p>
-          </Panel>}
-          {!usesColors && <FillEditor label="Fill" fill={model.fill} onChange={fill => setModel(m => { m.fill = fill; })}/>}
+          <FillEditor label="Fill" fill={model.fill}
+            onChange={fill => setModel(m => {
+              m.fill = fill;
+              if (modelColors?.hasModelColors) m.useModelColors = false;
+            })}
+            modelColors={modelColors?.hasModelColors ? {
+              selected: usesColors,
+              onSelect: () => setModel(m => { m.useModelColors = true; }),
+              controls: modelColors.hasPbrMaterials && <>
+                <Toggle label="Use studio lighting" checked={model.studioLighting !== false}
+                  onChange={v => setModel(m => { m.studioLighting = v; })}/>
+                {model.studioLighting !== false && <Slider label="Studio intensity" value={model.studioIntensity ?? 1}
+                  min={.1} max={3} step={.05} format={v => `${v.toFixed(2)}×`}
+                  onChange={v => setModel(m => { m.studioIntensity = v; })}/>}
+                <p className="muted">{t('Studio reflections appear in the exported color map.')}</p>
+              </>,
+            } : undefined}/>
         </Panel>
         <ShadingSection model={model} setModel={setModel}/>
       </>}

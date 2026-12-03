@@ -14,8 +14,9 @@ for UV printing and CNC carving.
 - After choosing a source, open **Depth and relief** or **Color and material**
   to refine it. For the foreground, choose bas-relief
   for gradient compression or pure depth for an orthographic height map.
-  Choose a material preset first, then open **Customize material** for the
-  individual texture settings.
+  Choose **Model colors** for a foreground model with its own colors, or
+  choose a material preset and open **Customize material** for its texture
+  settings.
 - In **Output**, compare the depth and color maps, set the pixel density,
   and download the PNGs. Adjust the display under **Preview settings** in
   the 3D view. Set the physical size and cutting or printing depth in the
