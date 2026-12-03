@@ -3,7 +3,6 @@ import { pathData } from '../cutcharm/src/geometry';
 import type { Bounds, Paths } from '../cutcharm/src/model';
 import type { createTranslator } from './locale';
 import { TRACE_RESOLUTION, type BitmapPixels, type BitmapSettings, type BitmapTrace } from '../cutcharm/src/bitmap';
-import { ImportDialog } from './ImportDialog';
 import { readPixels, validateImage } from './bitmap-import';
 import { Num } from '../cutcharm/src/EditorControls';
 
@@ -15,7 +14,6 @@ const backgroundNames = {
     alpha: 'Transparency', border: 'Border colors', dark: 'Dark subject', light: 'Light subject',
 };
 const ink = ['#452d20', '#795031', '#a2734b', '#bd956d', '#d0b18b'];
-export type TraceSource = { kind: 'bitmap'; file: File };
 export type TraceRegion = { key: string; kind: 'silhouette' | 'tone' | 'edges'; paths: Paths; name: string };
 export type TracedArtwork = { regions: TraceRegion[]; size: number; frame: Bounds };
 export interface VectorizationSettings {
@@ -57,24 +55,17 @@ function useTrace(image: BitmapPixels | undefined, settings: BitmapSettings) {
     return { trace: attempt?.result, error: attempt?.error, busy: !!job && attempt?.job !== job };
 }
 
-export function TraceDialog({ source: { file }, slots, output, t, onClose, onImport }: {
-    source: TraceSource;
-    slots: number;
-    onClose: () => void;
-    output: 'scoring' | 'inlays';
-    t: ReturnType<typeof createTranslator>;
-    onImport: (artwork: TracedArtwork) => void;
-}) {
-    const [loaded, setLoaded] = useState<LoadedImage>();
-    const [readError, setReadError] = useState('');
+export function useBitmapSource(file: File | undefined) {
+    const [result, setResult] = useState<{ file: File; loaded?: LoadedImage; error?: string }>();
 
     useEffect(() => {
+        if (!file) return;
         let canceled = false;
         const url = URL.createObjectURL(file);
         void validateImage(file).then(() => readPixels(url, TRACE_RESOLUTION)).then(pixels => {
-            if (!canceled) setLoaded({ url, pixels });
+            if (!canceled) setResult({ file, loaded: { url, pixels } });
         }).catch(error => {
-            if (!canceled) setReadError((error as Error).message);
+            if (!canceled) setResult({ file, error: (error as Error).message });
         });
         return () => {
             canceled = true;
@@ -82,14 +73,7 @@ export function TraceDialog({ source: { file }, slots, output, t, onClose, onImp
         };
     }, [file]);
 
-    const name = file.name.replace(/\.[^.]+$/, '').slice(0, 62) || t("Bitmap");
-    const controls = useTraceControls({ image: loaded?.pixels, model: false, name, slots, output, t, readError, onClose, onImport });
-    return <ImportDialog title={t("Import bitmap")} fileName={file.name}
-        closeLabel={t("Close bitmap import")} onClose={onClose}
-        source={<figure><figcaption>{t("Original")}</figcaption><div className="bitmap-sheet">
-                {loaded && <img src={loaded.url} alt={t("Original bitmap")}/>}
-            </div></figure>}
-        {...controls}/>;
+    return result?.file === file ? result : undefined;
 }
 
 /** Shared vector preview and controls for bitmap imports and the model selector. */
@@ -190,8 +174,8 @@ export function useTraceControls({ image, model, name, slots, output, t, pending
             settings.details === 'edges' && !edges.length ? t("No edges found at this contrast.") : '')}</p>
             <div>
             {onBack && <button type="button" className="suite-button" onClick={onBack}>{t("Back to model")}</button>}
-            <button onClick={onClose}>{t("Cancel")}</button>
-            <button className="primary" onClick={addLayers} disabled={!trace || !count || count > slots || busy || !!problem}>
+            <button type="button" className="suite-button" onClick={onClose}>{t("Cancel")}</button>
+            <button type="button" className="suite-button model-picker-apply" onClick={addLayers} disabled={!trace || !count || count > slots || busy || !!problem}>
                 {applyLabel ? t(applyLabel) : count === 1 ? t(inlays ? "Add region" : "Add layer") : t(inlays ? "Add {count} regions" : "Add {count} layers", { count })}
             </button>
             </div>

@@ -28,9 +28,6 @@
     min-height: 32px; font-weight: 500; cursor: pointer;
 }
 .studio button:hover:not(:disabled) { background: var(--selected); border-color: var(--accent); }
-.studio .shape-picker .suite-button:is(:hover, :focus-visible):not(:disabled) {
-    background: var(--selected); border-color: var(--accent); color: var(--ink);
-}
 .studio button:disabled { opacity: .45; cursor: default; }
 .studio :is(button, input, select, summary, svg[tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .studio input[type=checkbox], .studio input[type=range] { accent-color: var(--pine); }
@@ -142,7 +139,6 @@
 .view-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; }
 .viewbar .add-shape { display: inline-flex; align-items: center; gap: 4px; min-height: 33px; white-space: nowrap; }
 .add-shape svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.studio .shape-picker-heading h2 { font: 700 1.9rem / 1 var(--display); }
 .tabs, .zoom { display: flex; gap: 3px; }
 .tabs { padding: 2px; background: var(--soft); border-radius: 5px; }
 .tabs button { background: transparent; border-color: transparent; white-space: nowrap; }

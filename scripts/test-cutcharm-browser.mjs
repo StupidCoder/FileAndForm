@@ -47,10 +47,12 @@ async function openShapePicker(page, method = 'click') {
 
 async function pickShape(page, label, method = 'click') {
   const picker = await openShapePicker(page, method);
+  if (label === 'Vector from 3D model') await picker.getByRole('tab', { name: 'File', exact: true })[method]();
   await picker.getByRole('button', { name: label, exact: true })[method]();
+  if (label !== 'Vector from 3D model') await picker.getByRole('button', { name: 'Add shape', exact: true })[method]();
 }
 
-async function importAsset(page, option, name, source, mimeType) {
+async function importAsset(page, option, name, source, mimeType, add = true) {
   if (option === 'Vector from 3D model') {
     await pickShape(page, option);
     const dialog = page.getByRole('dialog', { name: 'Select 3D model', exact: true });
@@ -58,7 +60,9 @@ async function importAsset(page, option, name, source, mimeType) {
     await fileAction(page, dialog.getByRole('button', { name: 'Choose model files…', exact: true }), name, source, mimeType);
   } else {
     const picker = await openShapePicker(page);
+    await picker.getByRole('tab', { name: 'File', exact: true }).click();
     await fileAction(page, picker.getByRole('button', { name: option, exact: true }), name, source, mimeType);
+    if (add && option.includes('(SVG)')) await picker.getByRole('button', { name: 'Add shape', exact: true }).click();
   }
 }
 
@@ -909,8 +913,10 @@ try {
   await ready();
   await importAsset(page, 'Vector as scoring (SVG)', 'line.svg', scoreSvg);
   await expect(stack.first()).toHaveText('line');
-  await importAsset(page, 'Vector (SVG)', 'restricted.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>0</script></svg>');
-  await expect(notice).toContainText('Unsupported SVG element: script');
+  await importAsset(page, 'Vector (SVG)', 'restricted.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>0</script></svg>', undefined, false);
+  const restricted = page.getByRole('dialog', { name: 'Add shape', exact: true });
+  await expect(restricted.getByRole('status')).toContainText('Unsupported SVG element: script');
+  await restricted.getByRole('button', { name: 'Cancel', exact: true }).click();
   await importAsset(page, 'Vector (SVG)', 'ring.svg', ringSvg);
   await expect(stack.first()).toHaveText('ring');
   await field('Size (mm)').fill('60');
@@ -1204,7 +1210,7 @@ try {
   await openControls('Hanging loop');
   await field('Add hanging loop').uncheck();
   await importAsset(page, 'Bitmap (PNG, JPG)', 'checker.png', Buffer.from(pixels, 'base64'), 'image/png');
-  const bitmap = page.getByRole('dialog', { name: 'Import bitmap' });
+  const bitmap = page.getByRole('dialog', { name: 'Add shape', exact: true });
   await expect(bitmap.getByText('Detected border colors.')).toBeVisible();
   await expect(bitmap.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
   await bitmap.getByLabel('Size (mm)', { exact: true }).fill('96');
@@ -1634,20 +1640,28 @@ try {
   await page.getByRole('menu', { name: 'Actions for Back' }).getByRole('menuitem', { name: 'Add shape…' }).click();
   const backPicker = page.getByRole('dialog', { name: 'Add shape', exact: true });
   await expect(backPicker).toHaveAccessibleDescription('Add to Back');
-  await expect(backPicker.getByRole('region', { name: 'Create' }).getByRole('button', { name: 'Text' })).toBeVisible();
-  await expect(backPicker.getByRole('region', { name: 'Import' }).getByRole('button')).toHaveText([
+  await expect(backPicker.getByRole('tab')).toHaveText(['File', 'Procedural', 'Text']);
+  await backPicker.getByRole('tab', { name: 'File', exact: true }).click();
+  await expect(backPicker.locator('.model-sample-list').getByRole('button')).toHaveText([
     'Bitmap (PNG, JPG)', 'Vector (SVG)', 'Vector as scoring (SVG)', 'Vector from 3D model',
   ]);
   await page.screenshot({ path: 'test-results/cutcharm-shape-picker.png' });
-  await backPicker.getByRole('button', { name: 'Text', exact: true }).click();
-  await expect(page.getByRole('list', { name: 'Shapes in Back' })).toContainText('Text');
-  await expect(page.getByRole('list', { name: 'Shapes in Front' })).not.toContainText('Text');
+  await backPicker.getByRole('tab', { name: 'Text', exact: true }).click();
+  await backPicker.getByRole('button', { name: 'Pacifico', exact: true }).click();
+  await backPicker.getByRole('textbox', { name: 'Text', exact: true }).fill('Frohe Noël');
+  await expect(backPicker.getByRole('img', { name: 'Vector preview', exact: true })).toBeVisible();
+  await page.screenshot({ path: 'test-results/cutcharm-shape-picker-text.png' });
+  await backPicker.getByRole('button', { name: 'Add shape', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Shapes in Back' })).toContainText('Frohe Noël');
+  await expect(page.getByRole('list', { name: 'Shapes in Front' })).not.toContainText('Frohe Noël');
 
   await woodRow('Middle').click({ button: 'right' });
   await page.getByRole('menu', { name: 'Actions for Middle' }).getByRole('menuitem', { name: 'Add shape…' }).click();
   const middlePicker = page.getByRole('dialog', { name: 'Add shape', exact: true });
   await expect(middlePicker).toHaveAccessibleDescription('Add to Middle');
+  await middlePicker.getByRole('tab', { name: 'File', exact: true }).click();
   await fileAction(page, middlePicker.getByRole('button', { name: 'Vector (SVG)', exact: true }), 'core.svg', ringSvg);
+  await middlePicker.getByRole('button', { name: 'Add shape', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Shapes in Middle' })).toContainText('core');
   await expect(page.getByRole('list', { name: 'Shapes in Back' })).not.toContainText('core');
   await expect(editModel).toHaveCount(0);
@@ -1656,15 +1670,16 @@ try {
   await page.getByRole('menu', { name: 'Actions for Front' }).getByRole('menuitem', { name: 'Add shape…' }).click();
   const frontPicker = page.getByRole('dialog', { name: 'Add shape', exact: true });
   await expect(frontPicker).toHaveAccessibleDescription('Add to Front');
+  await frontPicker.getByRole('tab', { name: 'File', exact: true }).click();
   await fileAction(page, frontPicker.getByRole('button', { name: 'Bitmap (PNG, JPG)', exact: true }),
     'front-checker.png', Buffer.from(pixels, 'base64'), 'image/png');
-  const frontImport = page.getByRole('dialog', { name: 'Import bitmap' });
-  await frontImport.getByRole('button', { name: 'Add 2 layers' }).click();
+  await frontPicker.getByRole('button', { name: 'Add 2 layers' }).click();
   await expect(page.getByRole('list', { name: 'Shapes in Front' })).toContainText('front-checker silhouette');
   await expect(page.getByRole('list', { name: 'Shapes in Middle' })).not.toContainText('front-checker');
 
   await woodRow('Back').click({ button: 'right' });
   await page.getByRole('menu', { name: 'Actions for Back' }).getByRole('menuitem', { name: 'Add shape…' }).click();
+  await backPicker.getByRole('tab', { name: 'File', exact: true }).click();
   await backPicker.getByRole('button', { name: 'Vector from 3D model', exact: true }).click();
   await samplePicker.getByRole('tab', { name: 'Procedural', exact: true }).click();
   await samplePicker.getByRole('button', { name: 'Torus', exact: true }).click();
@@ -1701,6 +1716,7 @@ try {
   assert(await mobilePicker.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
   await mobile.screenshot({ path: 'test-results/cutcharm-shape-picker-mobile.png' });
   await mobilePicker.getByRole('button', { name: 'Christmas tree', exact: true }).tap();
+  await mobilePicker.getByRole('button', { name: 'Add shape', exact: true }).tap();
   await mobile.getByRole('combobox', { name: 'Tree style' }).selectOption('detailed');
   await mobile.getByRole('checkbox', { name: 'Add trunk' }).check();
   await mobile.getByRole('button', { name: 'Randomize tree seed' }).tap();
@@ -1722,7 +1738,7 @@ try {
   await expect(mobile.getByRole('combobox', { name: 'Score pattern' })).toBeVisible();
   await importAsset(mobile, 'Bitmap (PNG, JPG)',
     'checker.png', Buffer.from(pixels, 'base64'), 'image/png');
-  const mobileBitmap = mobile.getByRole('dialog', { name: 'Import bitmap' });
+  const mobileBitmap = mobile.getByRole('dialog', { name: 'Add shape', exact: true });
   await expect(mobileBitmap.getByRole('button', { name: 'Add 2 layers' })).toBeEnabled();
   assert(await mobileBitmap.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
   await mobileBitmap.getByRole('button', { name: 'Cancel' }).tap();
@@ -1785,10 +1801,11 @@ try {
   await mobile.getByRole('button', { name: 'Form hinzufügen', exact: true }).tap();
   const germanPicker = mobile.getByRole('dialog', { name: 'Form hinzufügen' });
   await expect(germanPicker.getByRole('button', { name: 'Kreis', exact: true })).toBeVisible();
-  await expect(germanPicker.getByRole('region', { name: 'Importieren', exact: true }).getByRole('button')).toHaveText([
+  await germanPicker.getByRole('tab', { name: 'Datei', exact: true }).tap();
+  await expect(germanPicker.getByRole('tabpanel', { name: 'Datei' }).locator('.model-sample-list').getByRole('button')).toHaveText([
     'Bild (PNG, JPG)', 'Vektor (SVG)', 'Vektor als Gravur (SVG)', 'Vektor aus 3D-Modell',
   ]);
-  await germanPicker.getByRole('button', { name: 'Formauswahl schließen' }).tap();
+  await germanPicker.getByRole('button', { name: 'Schließen', exact: true }).tap();
   await mobile.locator('.layer-name').first().tap();
   await mobile.locator('.layer.selected[data-layer-id] .layer-menu-trigger').tap();
   await expect(mobile.getByRole('menu').getByRole('menuitem')).toHaveText(['Form duplizieren', 'Form löschen']);

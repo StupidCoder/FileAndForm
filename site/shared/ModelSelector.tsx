@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Quaternion, Vector3 } from 'three';
 import { ImportDialog } from './ImportDialog';
 import { NumberField } from './NumberField';
+import { PickerStrip } from './PickerStrip';
 import { useTraceControls, type TracedArtwork, type VectorizationSettings } from './TraceDialog';
 import { WorkspaceTabs } from './WorkspaceTabs';
 import { isModelFile, isOBJMaterialFile, modelAccept } from './model-files';
@@ -62,58 +63,6 @@ function PrimitiveControls({ primitive, onChange, t }: {
         ? field(control.key, control.label, control.min, control.max, control.step)
         : slider(control.key, control.label, control.min, control.max, control.step)}</div>)}
     {id === 'twisted-loft' && <p className="hint">{t('Set wall thickness to 0 for a solid loft.')}</p>}
-  </div>;
-}
-
-function ModelStrip({ choices, selected, t }: {
-  choices: { id: string; label: string; thumbnail: string; select: () => void }[];
-  selected?: string;
-  t: ReturnType<typeof createTranslator>;
-}) {
-  const list = useRef<HTMLDivElement>(null);
-  const [back, setBack] = useState(false);
-  const [forward, setForward] = useState(false);
-  const checkScroll = useCallback(() => {
-    const node = list.current!;
-    setBack(node.scrollLeft > 1);
-    setForward(node.scrollLeft + node.clientWidth < node.scrollWidth - 1);
-  }, []);
-
-  useEffect(() => {
-    const node = list.current!;
-    checkScroll();
-    const observer = new ResizeObserver(checkScroll);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [checkScroll]);
-
-  useEffect(() => {
-    const node = list.current!;
-    const active = node.querySelector('[aria-pressed="true"]');
-    if (!active) return;
-    const viewport = node.getBoundingClientRect();
-    const card = active.getBoundingClientRect();
-    if (card.left < viewport.left) node.scrollLeft += card.left - viewport.left;
-    if (card.right > viewport.right) node.scrollLeft += card.right - viewport.right;
-    checkScroll();
-  }, [checkScroll, selected]);
-
-  const scroll = (direction: number) => {
-    const node = list.current!;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    node.scrollBy({ left: direction * node.clientWidth * .72, behavior: reduced ? 'instant' : 'smooth' });
-  };
-  return <div className="model-strip">
-    <button type="button" className="suite-button model-strip-arrow" disabled={!back}
-      aria-label={t('Previous models')} onClick={() => scroll(-1)}>‹</button>
-    <div className="model-sample-list" ref={list} onScroll={checkScroll}>
-      {choices.map(choice => <button key={choice.id} type="button" className="suite-button"
-        aria-pressed={selected === choice.id} onClick={choice.select}>
-        <img src={choice.thumbnail} alt=""/><span>{t(choice.label)}</span>
-      </button>)}
-    </div>
-    <button type="button" className="suite-button model-strip-arrow" disabled={!forward}
-      aria-label={t('More models')} onClick={() => scroll(1)}>›</button>
   </div>;
 }
 
@@ -265,12 +214,12 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
             <button type="button" className="suite-button" onClick={() => inputRef.current?.click()}>{t('Choose model files…')}</button>
             <p className="hint">{t(needsFile ? 'Choose the original model file to restore this selection.' :
               'GLB, STL or OBJ. For OBJ, include any MTL and texture files.')}</p>
-          </div> : <ModelStrip key={tab} selected={source?.kind === tab ? source.id : undefined} t={t}
+          </div> : <PickerStrip key={tab} selected={source?.kind === tab ? source.id : undefined} previous={t('Previous models')} next={t('More models')}
             choices={tab === 'sample' ? sampleModels.map(model => ({
-              id: model.id, label: model.label, thumbnail: sampleModelThumbnail(model),
+              id: model.id, label: t(model.label), preview: <img src={sampleModelThumbnail(model)} alt=""/>,
               select: () => select({ kind: 'sample', id: model.id }),
             })) : primitiveModels.map(model => ({
-              id: model.id, label: model.label, thumbnail: `${primitiveThumbnailRoot}${model.id}.webp`,
+              id: model.id, label: t(model.label), preview: <img src={`${primitiveThumbnailRoot}${model.id}.webp`} alt=""/>,
               select: () => select({ kind: 'procedural', id: model.id, parameters: defaultPrimitiveParameters(model.id) }),
             }))}/>}
         </div>

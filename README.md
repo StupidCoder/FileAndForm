@@ -68,13 +68,9 @@ workflow and prototype limits.
 
 ## TrueType glyph import
 
-InlayFit opens a local TrueType font (TTF) and previews a selected letter,
-numeral, or symbol. The imported outline preserves enclosed openings such as
-the middle of an O. The other tools can reuse the importer in later work.
-
-- **CutCharm** can reuse the 2D outline for ornament shapes.
-- **ChromaCarve** and **SliceStack** would extrude the same outlines to a
-  user-specified depth, creating a 3D model for relief generation or slicing.
+CutCharm and InlayFit turn text into vector shapes. The outlines preserve
+enclosed openings such as the middle of an O. ChromaCarve and SliceStack could
+later extrude the same outlines to create 3D models for reliefs or slicing.
 
 ## Future 3D printing tool
 
@@ -115,7 +111,7 @@ language, register its name in `preferences.js`, add the shared strings in
 ### 3D model import dialog
 
 Open the shared selector with **Select 3D model** in ChromaCarve and SliceStack,
-or **Add shape → Import → Vector from 3D model** in CutCharm. Choose a local GLB, STL, or
+or **Add shape → File → Vector from 3D model** in CutCharm and InlayFit. Choose a local GLB, STL, or
 OBJ under **File**, or pick a thumbnail under **Samples** or **Procedural**.
 Use the controls beside the preview to shape a procedural model. Torus-knot
 windings, tube thickness, and sphere squash use sliders.
@@ -130,7 +126,7 @@ OBJ, select MTL and textures with the model or attach them in the dialog.
 | **CutCharm** | **Vectorize** shows a live vector preview. Apply the result as new cut and scoring layers. To revise a trace, select one of its layers and click **Edit 3D Model** in **Properties**. |
 | **InlayFit** | Its bitmap and model trace editor produces editable silhouettes and tone regions. |
 
-The three-tool selector and its model handoff live in [site/shared](site/shared).
+The selector and its model handoff live in [site/shared](site/shared).
 Reopen the same selector to adjust the active model. Projects save the sample
 ID, procedural parameters, or local file reference together with pose and
 smoothing settings. ChromaCarve and SliceStack keep local model files with
@@ -156,12 +152,11 @@ and dialog for background bitmaps with color adjustment controls.
   Shell, and Gyroid. Set the loft wall thickness to zero for a solid profile.
   Terrain Tile's seed reproduces the same landscape. CutCharm and InlayFit
   can vectorize a model after you adjust its parameters and viewing angle.
-- CutCharm uses the [shared shape picker](site/shared/ShapePicker.tsx) and
-  [shape icons](site/shared/shape-icons.tsx). Tools supply their choices and
-  the actions those choices trigger. InlayFit shares the procedural property
-  controls and geometry generators. The same parameters and seed produce the same
-  outline in both tools. CutCharm can use it in an ornament, and InlayFit can
-  use it as an insert or receiving shape.
+- CutCharm and InlayFit share **Add shape**. Use **File** for SVGs, bitmaps or
+  3D models. **Procedural** previews the same shape generators in both tools.
+  **Text** converts text from a bundled or local TrueType font to vector contours.
+  The bundled Barlow Bold, DM Serif Display and Pacifico fonts are distributed
+  under SIL Open Font License 1.1. [Font files and licenses](public/assets/fonts/shapes)
 
 ### Materials and fabrication settings
 

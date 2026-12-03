@@ -1,61 +1,235 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { lazy, Suspense, useId, useMemo, useRef, useState, type ChangeEvent, type ComponentProps } from 'react';
+import { ProceduralShapeFields } from '../cutcharm/src/EditorControls';
+import { bounds, layerOutline, pathData } from '../cutcharm/src/geometry';
+import { importSVG, importSvgRegions } from '../cutcharm/src/import';
+import { label, shapeLayer, SHAPES, type Paths, type ShapeLayer } from '../cutcharm/src/model';
+import { ImportDialog } from './ImportDialog';
+import type { createTranslator } from './locale';
+import type { ModelSelection } from './model-recipe';
+import { NumberField } from './NumberField';
+import { PickerStrip } from './PickerStrip';
+import { outlineFonts, useShapeFont, type FontChoice } from './shape-fonts';
+import { shapeIcons } from './shape-icons';
+import { useBitmapSource, useTraceControls, type TracedArtwork, type VectorizationSettings } from './TraceDialog';
+import { WorkspaceTabs } from './WorkspaceTabs';
+import './model-selector.css';
 import './shape-picker.css';
 
-type ShapeChoice = { id: string; label: string; onChoose: () => void } & ({ icon: ReactNode } | { thumbnail: string });
-type PickerSection = { label?: string; choices: ShapeChoice[] };
+const ModelSelector = lazy(() => import('./ModelSelector'));
+const tabs = [{ id: 'file', label: 'File' }, { id: 'procedural', label: 'Procedural' }, { id: 'text', label: 'Text' }] as const;
+const imports = {
+  bitmap: { label: 'Bitmap (PNG, JPG)', accept: 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp' },
+  svg: { label: 'Vector (SVG)', accept: 'image/svg+xml,.svg' },
+  scoring: { label: 'Vector as scoring (SVG)', accept: 'image/svg+xml,.svg' },
+} as const;
+type ImportKind = keyof typeof imports;
+type ShapeChoice = typeof tabs[number]['id'];
+type Source = { kind: 'bitmap'; file: File } | {
+  kind: 'svg' | 'scoring'; file: File; artwork: TracedArtwork;
+};
 
-export function ShapePicker({ title, destination, sections, closeLabel, onClose, closeOnChoose = true, busy = false, status }: {
-    title: string;
-    destination?: string;
-    sections: PickerSection[];
-    closeLabel: string;
-    onClose: () => void;
-    closeOnChoose?: boolean;
-    busy?: boolean;
-    status?: string;
+function OutlinePreview({ regions, scoring, title, hint }: { regions: Paths[]; scoring: boolean; title: string; hint: string }) {
+  const paths = regions.flat();
+  const frame = paths.length ? bounds(paths) : undefined;
+  const pad = frame ? Math.max(frame.w, frame.h, 1) * .075 : 0;
+  return <figure><figcaption>{title}</figcaption><div className="bitmap-sheet vector-sheet shape-outline">
+    {frame ? <svg role="img" aria-label={title} viewBox={`${frame.x - pad} ${frame.y - pad} ${frame.w + 2 * pad} ${frame.h + 2 * pad}`}>
+      {regions.map((region, index) => <path key={index} d={pathData(region, !scoring)}
+        data-scoring={scoring} fillRule="evenodd" vectorEffect="non-scaling-stroke"/>)}
+    </svg> : <p className="hint">{hint}</p>}
+  </div></figure>;
+}
+
+export default function ShapePicker({ t, destination, output, slots, shapeSize = 65, onClose, onShape, onArtwork, onSingleLine, onModel }: {
+  t: ReturnType<typeof createTranslator>;
+  destination?: string;
+  output: 'scoring' | 'inlays';
+  slots: number;
+  shapeSize?: number;
+  onClose: () => void;
+  onShape: (layer: ShapeLayer) => void;
+  onArtwork: (artwork: TracedArtwork) => void;
+  onSingleLine?: (text: string, paths: Paths, size: number) => void;
+  onModel: (selection: ModelSelection, artwork: TracedArtwork, configuration: VectorizationSettings) => void;
 }) {
-    const modal = useRef<HTMLDialogElement>(null);
-    const headingId = useId();
-    const destinationId = useId();
+  const prefix = useId();
+  const [tab, setTab] = useState<ShapeChoice>('procedural');
+  const [shape, setShape] = useState<ShapeLayer>();
+  const [source, setSource] = useState<Source>();
+  const [fileError, setFileError] = useState('');
+  const [filePending, setFilePending] = useState(false);
+  const [model, setModel] = useState(false);
+  const [mobilePreview, setMobilePreview] = useState<'model' | 'vector'>('vector');
+  const [font, setFont] = useState<FontChoice>('barlow');
+  const [customFont, setCustomFont] = useState<File>();
+  const [text, setText] = useState(() => t('Text'));
+  const [textSize, setTextSize] = useState(shapeSize);
+  const [textScoring, setTextScoring] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const fontInput = useRef<HTMLInputElement>(null);
+  const pendingKind = useRef<ImportKind>('svg');
+  const request = useRef(0);
+  const scoringAllowed = output === 'scoring';
+  const glyphs = useShapeFont(tab === 'text' ? font : undefined, customFont, text);
+  const bitmap = useBitmapSource(source?.kind === 'bitmap' ? source.file : undefined);
+  const shapePaths = useMemo(() => shape ? layerOutline(shape) : [], [shape]);
+  const artwork = source?.kind !== 'bitmap' ? source?.artwork : undefined;
+  const name = source?.file.name.replace(/\.[^.]+$/, '').slice(0, 62) || t('Bitmap');
+  const trace = useTraceControls({
+    image: tab === 'file' ? bitmap?.loaded?.pixels : undefined, model: false, name, slots, output, t,
+    readError: bitmap?.error, onClose, onImport: onArtwork,
+  });
+  const tracing = tab === 'file' && source?.kind === 'bitmap';
+  const addLabel = t(scoringAllowed ? 'Add shape' : 'Add region');
+  const vectorTitle = t('Vector preview');
 
-    useEffect(() => {
-        const node = modal.current!;
-        node.showModal();
-        return () => node.close();
-    }, []);
+  function chooseFile(kind: ImportKind) {
+    pendingKind.current = kind;
+    const input = fileInput.current!;
+    input.accept = imports[kind].accept;
+    input.click();
+  }
 
-    function dismiss() {
-        modal.current!.close();
-        onClose();
+  async function loadFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    const kind = pendingKind.current;
+    const revision = ++request.current;
+    setSource(undefined);
+    setFileError('');
+    setFilePending(kind !== 'bitmap');
+    if (kind === 'bitmap') {
+      setSource({ kind, file });
+      setMobilePreview('vector');
+      return;
     }
+    try {
+      if (file.size > 500000) throw Error('SVG exceeds the 500 KB limit.');
+      const svg = await file.text();
+      if (request.current !== revision) return;
+      const name = file.name.replace(/\.svg$/i, '').slice(0, 62);
+      if (output === 'inlays') {
+        const { frame, regions } = importSvgRegions(svg);
+        setSource({ kind, file, artwork: { frame, size: 100, regions: regions.map((paths, i) => ({
+          key: String(i), kind: 'silhouette', paths, name: regions.length === 1 ? name : `${name} ${i + 1}`,
+        })) } });
+      } else {
+        const paths = importSVG(svg, kind === 'scoring', 90);
+        setSource({ kind, file, artwork: { frame: bounds(paths), size: 90, regions: [{
+          key: 'svg', kind: kind === 'scoring' ? 'edges' : 'silhouette', name, paths,
+        }] } });
+      }
+    } catch (error) {
+      if (request.current === revision) setFileError((error as Error).message);
+    } finally {
+      if (request.current === revision) setFilePending(false);
+    }
+  }
 
-    return <dialog ref={modal} className="suite-dialog shape-picker" aria-labelledby={headingId}
-        aria-describedby={destination ? destinationId : undefined} onCancel={event => {
-            event.preventDefault();
-            dismiss();
-        }}>
-        <header className="shape-picker-heading">
-            <div>
-                <h2 id={headingId}>{title}</h2>
-                {destination && <p id={destinationId}>{destination}</p>}
-            </div>
-            <button type="button" className="suite-button settings-close" onClick={dismiss} aria-label={closeLabel} title={closeLabel}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
-            </button>
-        </header>
-        <div className="shape-picker-body">
-            {sections.map((section, index) => <section key={section.label ?? index} aria-label={section.label}>
-                {section.label && <h3>{section.label}</h3>}
-                <div className={`shape-picker-grid${section.choices.some(choice => 'thumbnail' in choice) ? ' has-thumbnails' : ''}`}>
-                    {section.choices.map(choice => <button key={choice.id} type="button" className="suite-button shape-choice"
-                        disabled={busy} onClick={() => { if (closeOnChoose) dismiss(); choice.onChoose(); }}>
-                        {'thumbnail' in choice ? <img src={choice.thumbnail} alt="" width="300" height="250" decoding="async"/> :
-                            <svg viewBox="0 0 24 24" aria-hidden="true">{choice.icon}</svg>}
-                        <span>{choice.label}</span>
-                    </button>)}
-                </div>
-            </section>)}
-            {status !== undefined && <p className="shape-picker-status" role="status">{status}</p>}
+  const fileChoices = (['bitmap', 'svg', ...(scoringAllowed ? ['scoring' as const] : [])] as const).map(kind => ({
+    id: kind, label: t(imports[kind].label), select: () => chooseFile(kind),
+    preview: <svg className="shape-card-icon" viewBox="0 0 24 24" aria-hidden="true">{shapeIcons[kind]}</svg>,
+  }));
+  const fontChoices: ComponentProps<typeof PickerStrip>['choices'] = outlineFonts.map(face => ({
+    id: face.id, label: face.label, select: () => setFont(face.id),
+    preview: <span className="shape-font-sample" data-font={face.id} aria-hidden="true">Aa</span>,
+  }));
+  if (onSingleLine) fontChoices.push({ id: 'single', label: t('Single-line scoring'), select: () => setFont('single'),
+    preview: <span className="shape-font-sample shape-single-sample" aria-hidden="true">Aa</span> });
+  fontChoices.push({ id: 'custom', label: t('Load font (TTF)'), select: () => fontInput.current!.click(),
+    preview: <span className="shape-font-sample shape-upload-font" aria-hidden="true">+Aa</span> });
+
+  if (model) return <Suspense><ModelSelector t={t} onClose={onClose}
+    vector={{ slots, output, onApply: onModel }}/></Suspense>;
+
+  const picks = tab === 'file' ? {
+    selected: source?.kind, choices: [...fileChoices, { id: 'model', label: t('Vector from 3D model'),
+      select: () => setModel(true), preview: <svg className="shape-card-icon" viewBox="0 0 24 24" aria-hidden="true">{shapeIcons.model}</svg> }],
+  } : tab === 'procedural' ? {
+    selected: shape?.shape, choices: SHAPES.filter(shape => shape !== 'svg').map(id => ({
+      id, label: t(label(id)), preview: <svg className="shape-card-icon" viewBox="0 0 24 24" aria-hidden="true">{shapeIcons[id]}</svg>,
+      select: () => setShape({ ...shapeLayer(id), name: t(label(id)), size: shapeSize }),
+    })),
+  } : { selected: font, choices: fontChoices };
+
+  const sizeField = (size: number, change: (size: number) => void) =>
+    <NumberField label={t('Size (mm)')} min={8} max={400} step={1} value={size}
+      onChange={value => { if (value >= 8 && value <= 400) change(value); }}/>;
+  const glyphPaths = glyphs.paths ?? [];
+  const textIsScoring = font === 'single' || (scoringAllowed && textScoring);
+  const preview = <OutlinePreview title={vectorTitle}
+    regions={tab === 'text' ? [glyphPaths] : tab === 'file' ? artwork?.regions.map(region => region.paths) ?? [] : [shapePaths]}
+    scoring={tab === 'text' ? textIsScoring : tab === 'file' && source?.kind === 'scoring'}
+    hint={t(tab === 'text' ? (glyphs.loading ? 'Loading font…' : 'Type text to preview it here.') :
+      tab === 'file' ? 'Choose a file to preview it here.' : 'Choose a shape to preview it here.')}/>;
+  const settings = tracing ? trace.settings :
+    tab === 'procedural' ? shape && <ProceduralShapeFields layer={shape} onChange={setShape}/> :
+    tab === 'file' ? artwork && sizeField(artwork.size, size => {
+      if (source && source.kind !== 'bitmap') setSource({ ...source, artwork: { ...artwork, size } });
+    }) : <>
+      {font === 'custom' && customFont && <p className="shape-font-name">{customFont.name}</p>}
+      <label className="field">{t('Text')}<textarea value={text} rows={3} maxLength={80}
+        onChange={event => setText(event.currentTarget.value.replace(/[\r\n]+/g, ' '))}/></label>
+      {sizeField(textSize, setTextSize)}
+      {scoringAllowed && font !== 'single' && <label className="check"><input type="checkbox" checked={textScoring}
+        onChange={event => setTextScoring(event.currentTarget.checked)}/>{t('Add text as scoring')}</label>}
+    </>;
+
+  const count = tab === 'file' ? artwork?.regions.length ?? 0 : tab === 'text' ? Number(glyphPaths.length > 0) : Number(!!shapePaths.length);
+  const problem = tab === 'file' ? fileError || (filePending ? 'Opening vector…' : '') : tab === 'text' ? glyphs.error : undefined;
+  const limit = scoringAllowed ? 'This project has room for {count} more layers.' : 'This project has room for {count} more regions.';
+  function apply() {
+    if (!count || count > slots || problem) return;
+    if (tab === 'procedural' && shape) onShape(shape);
+    if (tab === 'file' && artwork) onArtwork(artwork);
+    if (tab === 'text' && glyphPaths.length) {
+      if (font === 'single' && onSingleLine) onSingleLine(text, glyphPaths, textSize);
+      else onArtwork({ size: textSize, frame: bounds(glyphPaths), regions: [{
+        key: 'text', kind: textIsScoring ? 'edges' : 'silhouette', name: text.trim(),
+        paths: textIsScoring ? glyphPaths.map(path => [...path, path[0]]) : glyphPaths,
+      }] });
+    }
+  }
+
+  return <ImportDialog title={t('Add shape')} fileName={[destination, tab === 'file' ? source?.file.name : undefined].filter(Boolean).join(' · ')}
+    closeLabel={t('Close')} onClose={onClose} className="model-picker-dialog shape-picker-dialog"
+    body={<div className="model-picker-body">
+      <input type="file" ref={fileInput} hidden onChange={event => void loadFile(event)}/>
+      <input type="file" ref={fontInput} accept=".ttf,font/ttf" hidden onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) { setCustomFont(file); setFont('custom'); }
+      }}/>
+      <div className="model-source-controls">
+        <WorkspaceTabs prefix={prefix} label={t('Shape source')} active={tab} onSelect={setTab}
+          tabs={tabs.map(({ id, label }) => ({ id, label: t(label) }))}/>
+        <div className="model-source-panel" id={`${prefix}-panel`} role="tabpanel" aria-labelledby={`${prefix}-tab-${tab}`}>
+          <PickerStrip key={tab} {...picks} previous={t('Previous options')} next={t('More options')}/>
         </div>
-    </dialog>;
+      </div>
+      {tracing && <div className="model-picker-preview-switch" role="group" aria-label={t('Preview')}>
+        <button type="button" className="suite-button" aria-pressed={mobilePreview === 'model'}
+          onClick={() => setMobilePreview('model')}>{t('Original')}</button>
+        <button type="button" className="suite-button" aria-pressed={mobilePreview === 'vector'}
+          onClick={() => setMobilePreview('vector')}>{vectorTitle}</button>
+      </div>}
+      <div className="model-picker-workspace" data-tracing={tracing} data-mobile-preview={mobilePreview}>
+        {tracing ? <>
+          <div className="model-picker-pane model-picker-3d"><figure><figcaption>{t('Original')}</figcaption><div className="bitmap-sheet">
+            {bitmap?.loaded && <img src={bitmap.loaded.url} alt={t('Original bitmap')}/>}
+          </div></figure></div>
+          <div className="model-picker-pane model-picker-vector">{trace.output}</div>
+        </> : <div className="model-picker-pane">{preview}</div>}
+        <div className="model-picker-inspector">{settings}</div>
+      </div>
+    </div>}
+    footer={tracing ? trace.footer : <>
+      <p role="status">{problem ? t(problem) : count > slots ? t(limit, { count: slots }) : ''}</p>
+      <div>
+        <button type="button" className="suite-button" onClick={onClose}>{t('Cancel')}</button>
+        <button type="button" className="suite-button model-picker-apply" disabled={!count || count > slots || !!problem}
+          onClick={apply}>{addLabel}</button>
+      </div>
+    </>}/>
 }

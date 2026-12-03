@@ -1,112 +1,41 @@
-.shape-picker {
-    width: min(41rem, calc(100% - 1.5rem));
-    max-height: calc(100dvh - 1.5rem);
-    padding: 0;
-    overflow: hidden;
+@font-face {
+    font-family: "Shape Barlow";
+    src: url("/assets/fonts/shapes/barlow/Barlow-Bold.ttf") format("truetype");
+    font-display: swap;
 }
-
-.shape-picker[open] {
-    display: flex;
-    flex-direction: column;
+@font-face {
+    font-family: "Shape DM Serif";
+    src: url("/assets/fonts/shapes/dmserifdisplay/DMSerifDisplay-Regular.ttf") format("truetype");
+    font-display: swap;
 }
-
-.shape-picker-heading {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: .75rem;
-    padding: .875rem clamp(.75rem, 3vw, 1.25rem);
-    border-block-end: 1px solid var(--frame);
+@font-face {
+    font-family: "Shape Pacifico";
+    src: url("/assets/fonts/shapes/pacifico/Pacifico-Regular.ttf") format("truetype");
+    font-display: swap;
 }
-
-.shape-picker-heading h2 {
-    font: 700 1.9rem / 1 var(--display);
+.shape-picker-dialog .shape-card-icon {
+    width: 42px; height: 42px; padding: 5px;
+    fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round;
 }
-
-.shape-picker-heading p {
-    margin-top: .35rem;
-    color: var(--muted);
-    overflow-wrap: anywhere;
+.shape-picker-dialog .shape-font-sample {
+    display: grid; place-items: center; height: 42px; font-size: 30px; line-height: 1;
 }
-
-.shape-picker-body {
-    min-height: 0;
-    overflow: auto;
-    padding: .875rem clamp(.75rem, 3vw, 1.25rem) 1.15rem;
-    overscroll-behavior: contain;
+.shape-font-sample[data-font="barlow"] { font-family: "Shape Barlow", sans-serif; }
+.shape-font-sample[data-font="dmserifdisplay"] { font-family: "Shape DM Serif", serif; }
+.shape-font-sample[data-font="pacifico"] { font-family: "Shape Pacifico", cursive; }
+.shape-picker-dialog .shape-single-sample {
+    color: transparent; -webkit-text-stroke: 1px var(--ink);
 }
-
-.shape-picker-body section + section {
-    margin-top: .9rem;
+.shape-picker-dialog .shape-upload-font { color: var(--muted); font-size: 23px; }
+.shape-outline path {
+    fill: #d6ad70; stroke: #846d4c; stroke-width: 1;
+    stroke-linecap: round; stroke-linejoin: round;
 }
-
-.shape-picker-body h3 {
-    margin: 0 0 .45rem;
-    font-size: .875rem;
-    font-weight: 600;
+.shape-outline path[data-scoring="true"] { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.shape-picker-dialog .property-section { margin: 0; border-top: 0; padding-top: 0; }
+.shape-picker-dialog .property-section h3 { margin: 0 0 9px; }
+.shape-picker-dialog textarea {
+    width: 100%; padding: 7px; border: 1px solid var(--edge, var(--frame)); border-radius: 4px;
+    background: var(--surface, var(--label)); color: var(--ink); font: inherit; resize: vertical;
 }
-
-.shape-picker-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 5.1rem), 1fr));
-    gap: .35rem;
-}
-
-.shape-picker-grid.has-thumbnails {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: .6rem;
-}
-
-.shape-choice img {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 6 / 5;
-    object-fit: contain;
-}
-
-.shape-picker-status:not(:empty) {
-    margin: .75rem 0 0;
-    color: var(--muted);
-}
-
-.suite-dialog .shape-choice {
-    display: grid;
-    align-content: center;
-    justify-items: center;
-    gap: .3rem;
-    min-width: 0;
-    min-height: 4.2rem;
-    padding: .35rem .25rem;
-    text-align: center;
-    line-height: 1.15;
-    overflow-wrap: anywhere;
-}
-
-.shape-choice svg {
-    width: 1.55rem;
-    height: 1.55rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.55;
-    stroke-linejoin: round;
-    stroke-linecap: round;
-}
-
-@media (max-width: 470px) {
-    .shape-picker-grid {
-        grid-template-columns: repeat(auto-fill, minmax(min(100%, 4.4rem), 1fr));
-    }
-
-    .shape-picker-grid.has-thumbnails {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .suite-dialog .shape-choice {
-        min-height: 3.75rem;
-    }
-
-    .shape-choice span {
-        font-size: .8rem;
-        hyphens: auto;
-    }
-}
+.shape-font-name { margin: 0 0 8px; overflow-wrap: anywhere; color: var(--muted); }

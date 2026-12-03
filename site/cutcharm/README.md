@@ -15,9 +15,9 @@ Use **Open** to load a project file exported from Ornament Studio.
 - Use **Add material** in the Layers list to add a sheet. Select its row to set its
   name, stock thickness, and color. The top material row is the front of the assembly.
 - Open **Add shape** above the canvas, or use **Add shape…** from a material
-  row’s **⋯** menu. The picker names the destination material and groups built-in
-  shapes and text under **Create**. SVG, bitmap, 3D models, and SVG scoring are under
-  **Import**. Click a shape or its row to edit its properties.
+  row’s **⋯** menu. The picker names the destination material. Use **Procedural**
+  for built-in shapes, **File** for SVGs, bitmaps or 3D models, and **Text** for
+  outlined lettering or scoring. Click a shape or its row to edit its properties.
 - Open **⋯** on the selected row for **Duplicate shape**, **Delete shape**, or
   **Delete material layer**. Right-clicking a row opens the same actions.
 - **Uniform scaling** in Properties links the width and height of a Circle or
@@ -180,7 +180,7 @@ as one undoable edit.
 
 ## 3D model import
 
-To add a new model trace, choose **Add shape → Import → Vector from 3D model**. Open a self-contained GLB 2.0
+To add a new model trace, choose **Add shape → File → Vector from 3D model**. Open a self-contained GLB 2.0
 file up to 512 MB, or a binary or ASCII STL or a polygonal OBJ up to
 160 MB. STL and OBJ open as static meshes. You can also choose a bundled
 sample or configure a procedural model. Click **Vectorize** to preview and

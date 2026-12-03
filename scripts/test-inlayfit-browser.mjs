@@ -163,7 +163,12 @@ try {
   await button('New project').click();
   await button('Start empty').click();
   await button('Add shape').click();
+  const picker = page.getByRole('dialog', { name: 'Add shape', exact: true });
+  const tabIn = name => picker.getByRole('tab', { name, exact: true });
+  await tabIn('File').click();
   await chooseFile(page, button('Vector (SVG)'), { name: 'vector.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(vector) });
+  await expect(picker.getByRole('img', { name: 'Vector preview' }).locator('path')).toHaveCount(2);
+  await picker.getByRole('button', { name: 'Add region', exact: true }).click();
   await expect(section('Design controls').getByRole('button', { name: /vector 1/ })).toBeVisible();
   await expect(section('Design controls').getByRole('button', { name: /vector 2/ })).toBeVisible();
   await section('Design controls').getByRole('button', { name: /vector 1/ }).click();
@@ -171,17 +176,20 @@ try {
   await expect(section('Design controls').getByRole('button', { name: /vector 1 1/ })).toBeVisible();
   await expect(section('Design controls').getByRole('button', { name: /vector 1 2/ })).toBeVisible();
   await button('Add shape').click();
+  await tabIn('File').click();
   await chooseFile(page, button('Bitmap (PNG, JPG)'), artwork);
-  const trace = page.getByRole('dialog', { name: 'Import bitmap' });
+  const trace = picker;
   await expect(trace.getByRole('img', { name: 'Traced paths' })).toBeVisible({ timeout: 15000 });
   await trace.getByRole('button', { name: 'Add region', exact: true }).click();
   await expect(section('Design controls').getByRole('button', { name: /mark silhouette/ })).toBeVisible();
   await button('Add shape').click();
   await button('Star').click();
-  await expect(field('Points')).toHaveValue('5');
-  await field('Points').fill('7');
+  await expect(picker.getByRole('spinbutton', { name: 'Points', exact: true })).toHaveValue('5');
+  await picker.getByRole('spinbutton', { name: 'Points', exact: true }).fill('7');
+  await picker.getByRole('button', { name: 'Add region', exact: true }).click();
   await expect(field('Points')).toHaveValue('7');
   await button('Add shape').click();
+  await tabIn('File').click();
   await button('Vector from 3D model').click();
   const model = page.getByRole('dialog', { name: 'Select 3D model', exact: true });
   await model.getByRole('tab', { name: 'Samples', exact: true }).click();
@@ -190,6 +198,7 @@ try {
   await model.getByRole('button', { name: 'Add region', exact: true }).click({ timeout: 30000 });
   await expect(section('Design controls').getByRole('button', { name: /rose silhouette/i })).toBeVisible();
   await button('Add shape').click();
+  await tabIn('File').click();
   await button('Vector from 3D model').click();
   await model.getByRole('tab', { name: 'Procedural', exact: true }).click();
   await model.getByRole('button', { name: 'Rosette', exact: true }).click();
@@ -198,17 +207,19 @@ try {
   await model.getByRole('button', { name: 'Add region', exact: true }).click({ timeout: 30000 });
   await expect(section('Design controls').getByRole('button', { name: /rosette silhouette/i })).toBeVisible();
 
-  if (process.env.INLAY_TTF_FILE) {
-    await button('Add shape').click();
-    await chooseFile(page, button('TrueType font (TTF)'), process.env.INLAY_TTF_FILE);
-    const glyphs = page.getByRole('dialog', { name: 'TrueType glyph' });
-    await glyphs.getByRole('textbox', { name: 'Character' }).fill('O');
-    const glyphPreview = glyphs.getByRole('img', { name: 'Outline preview' });
-    await expect(glyphPreview).toBeVisible();
-    assert.equal((await glyphPreview.locator('path').getAttribute('d')).match(/M/g).length, 2, 'The O retains its hole');
-    await glyphs.getByRole('button', { name: 'Add region' }).click();
-    await expect(section('Design controls').getByRole('button', { name: /^O / })).toBeVisible();
-  }
+  await button('Add shape').click();
+  await tabIn('Text').click();
+  const glyphPreview = picker.getByRole('img', { name: 'Vector preview' });
+  const textBox = picker.getByRole('textbox', { name: 'Text', exact: true });
+  await textBox.fill('O');
+  await expect(glyphPreview).toBeVisible();
+  assert.equal((await glyphPreview.locator('path').getAttribute('d')).match(/M/g).length, 2, 'The O retains its hole');
+  await chooseFile(page, picker.getByRole('button', { name: 'Load font (TTF)', exact: true }),
+    process.env.INLAY_TTF_FILE || 'public/assets/fonts/shapes/dmserifdisplay/DMSerifDisplay-Regular.ttf');
+  await textBox.fill('O O');
+  await expect.poll(async () => (await glyphPreview.locator('path').getAttribute('d')).match(/M/g).length).toBe(4);
+  await picker.getByRole('button', { name: 'Add region', exact: true }).click();
+  await expect(section('Design controls').getByRole('button', { name: /^O O / })).toBeVisible();
   await chooseFile(page, button('Open project'), { name: 'saved.json', mimeType: 'application/json', buffer: projectFile });
   await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('Moon garden');
   assert.deepEqual(errors, [], 'Browser errors');

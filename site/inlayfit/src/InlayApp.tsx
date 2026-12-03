@@ -2,14 +2,11 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { createPortal } from 'react-dom';
 import { ProceduralShapeFields } from '../../cutcharm/src/EditorControls';
 import { bounds, components } from '../../cutcharm/src/geometry';
-import { importSvgRegions } from '../../cutcharm/src/import';
-import { label, shapeLayer, SHAPES, type ShapeLayer } from '../../cutcharm/src/model';
+import { label, shapeLayer, type ShapeLayer } from '../../cutcharm/src/model';
 import { NumberField } from '../../shared/NumberField';
 import { ProjectButton } from '../../shared/ProjectButton';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
-import { ShapePicker } from '../../shared/ShapePicker';
-import { shapeIcons } from '../../shared/shape-icons';
-import { TraceDialog, type TraceSource, type TracedArtwork } from '../../shared/TraceDialog';
+import type { TracedArtwork } from '../../shared/TraceDialog';
 import { useLanguage } from '../../shared/locale';
 import { downloadFile } from '../../slicestack/src/export/download';
 import { BoardView, type Placement } from './BoardView';
@@ -20,17 +17,15 @@ import { finishes, newProject, newStock, palette, parseInlayProject, type Finish
 import { restoreInlay, saveInlay } from './storage';
 import { t } from './i18n';
 
-const GlyphDialog = lazy(() => import('./GlyphDialog').then(module => ({ default: module.GlyphDialog })));
-const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
+const ShapePicker = lazy(() => import('../../shared/ShapePicker'));
 const views = [['design', 'Design'], ['stock', 'Stock'], ['cut', 'Cut layout'], ['fit', 'Fit test']] as const;
 type View = typeof views[number][0];
 const accepted = {
-  project: '.json,application/json', svg: '.svg,image/svg+xml', bitmap: '.png,.jpg,.jpeg,.webp',
-  font: '.ttf,font/ttf', photo: '.png,.jpg,.jpeg,.webp',
+  project: '.json,application/json', photo: '.png,.jpg,.jpeg,.webp',
 };
 type ImportKind = keyof typeof accepted;
 type History = { project: InlayProject; undo: InlayProject[]; redo: InlayProject[] };
-type Modal = 'shapes' | 'model' | 'new' | 'exit';
+type Modal = 'shapes' | 'new' | 'exit';
 const clamp = (n: number, min: number, max: number) => +Math.min(max, Math.max(min, n)).toFixed(2);
 const startup = () => ({ project: arrange(newProject(true)), undo: [], redo: [] });
 
@@ -67,8 +62,6 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   const [selection, setSelection] = useState<string>();
   const [stockId, setStockId] = useState<string>();
   const [modal, setModal] = useState<Modal>();
-  const [trace, setTrace] = useState<TraceSource>();
-  const [glyph, setGlyph] = useState<{ file?: File }>();
   const [photo, setPhoto] = useState<{ stock: Stock; file: File }>();
   const [draft, setDraft] = useState<InlayProject>();
   const draftRef = useRef<InlayProject | undefined>(undefined);
@@ -195,7 +188,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
       ...shapeLayer('svg'), x: project.base.width / 2, y: project.base.height / 2, size,
       name: region.name.slice(0, 80), paths: region.paths, svgViewBox: artwork.frame,
     })), artwork.regions.length > 1);
-    setTrace(undefined);
+    setModal(undefined);
   }
   function openFile(kind: ImportKind) {
     kindRef.current = kind;
@@ -214,17 +207,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
       if (kind === 'project') {
         if (file.size > 18e6) throw Error('Inlay project is larger than 18 MB.');
         commit(parseInlayProject(await file.text())); setSelection(undefined); setStockId(undefined); go('design');
-      } else if (kind === 'bitmap') setTrace({ kind, file });
-      else if (kind === 'font') setGlyph({ file });
-      else if (kind === 'photo') setPhoto({ file, stock: active });
-      else {
-        if (file.size > 500000) throw Error('SVG exceeds the 500 KB limit.');
-        const { frame, regions } = importSvgRegions(await file.text());
-        const name = file.name.replace(/\.svg$/i, '').slice(0, 58);
-        addArtwork({ frame, size: 100, regions: regions.map((paths, index) => ({
-          key: `outline-${index}`, kind: 'silhouette', paths, name: regions.length === 1 ? name : `${name} ${index + 1}`,
-        })) });
-      }
+      } else setPhoto({ file, stock: active });
     } catch (error) { setMessage((error as Error).message); }
   }
   function downloadJob() {
@@ -441,33 +424,14 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
       </div>}
     </div>
 
-    {modal === 'shapes' && <ShapePicker title={t('Add shape')} closeLabel={t('Close')} onClose={() => setModal(undefined)}
-      sections={[
-        { label: t('Import artwork'), choices: [
-          { id: 'bitmap', label: t('Bitmap (PNG, JPG)'), icon: shapeIcons.bitmap, onChoose: () => openFile('bitmap') },
-          { id: 'svg', label: t('Vector (SVG)'), icon: shapeIcons.svg, onChoose: () => openFile('svg') },
-          { id: 'model', label: t('Vector from 3D model'), icon: shapeIcons.model, onChoose: () => setModal('model') },
-          { id: 'text', label: t('Text'), icon: shapeIcons.text, onChoose: () => setGlyph({}) },
-          { id: 'font', label: t('TrueType font (TTF)'), icon: shapeIcons.text, onChoose: () => openFile('font') },
-        ] },
-        { label: t('Procedural shapes'), choices: SHAPES.filter(shape => shape !== 'svg').map(shape => ({
-          id: shape, label: t(label(shape)), icon: shapeIcons[shape], onChoose: () => {
-            const position = project.regions.length ? Math.min(project.regions.length * 3, 18) : 0;
-            append([{ ...shapeLayer(shape), name: t(label(shape)), x: project.base.width / 2 + position, y: project.base.height / 2,
-              size: Math.max(8, Math.min(project.base.width, project.base.height) * .35) }]);
-          },
-        })) },
-      ]}/>}
-    {modal === 'model' && <Suspense><ModelSelector t={t} onClose={() => setModal(undefined)}
-      vector={{ slots: 40 - project.regions.length, output: 'inlays', onApply: (_selection, artwork) => {
-        addArtwork(artwork);
+    {modal === 'shapes' && <Suspense><ShapePicker t={t} slots={40 - project.regions.length} output="inlays"
+      shapeSize={Math.max(8, Math.round(Math.min(project.base.width, project.base.height) * .35))}
+      onClose={() => setModal(undefined)} onArtwork={addArtwork} onModel={(_selection, artwork) => addArtwork(artwork)}
+      onShape={layer => {
+        const offset = Math.min(project.regions.length * 3, 18);
+        append([{ ...layer, x: project.base.width / 2 + offset, y: project.base.height / 2 }]);
         setModal(undefined);
-      } }}/></Suspense>}
-    {trace && <TraceDialog source={trace} slots={40 - project.regions.length} output="inlays" t={t} onClose={() => setTrace(undefined)} onImport={addArtwork}/>}
-    {glyph && <Suspense fallback={null}><GlyphDialog file={glyph.file} onClose={() => setGlyph(undefined)} onUse={(paths, name) => {
-      append([{ ...shapeLayer('svg'), name, x: project.base.width / 2, y: project.base.height / 2, paths,
-        size: Math.max(8, Math.min(project.base.width, project.base.height) * .45) }]); setGlyph(undefined);
-    }}/></Suspense>}
+      }}/></Suspense>}
     {photo && <StockPhotoDialog file={photo.file} stock={photo.stock} max={photo.stock.id === project.base.id ? 400 : 1000}
       onClose={() => setPhoto(undefined)} onUse={patch => { updateStock(photo.stock.id, patch); setPhoto(undefined); }}/>}
     {(modal === 'new' || modal === 'exit') && <dialog className="suite-dialog inlay-confirm" ref={confirmation}

@@ -243,6 +243,17 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
+## Shape picker fonts
+
+Barlow Bold, DM Serif Display, and Pacifico are provided under the SIL Open
+Font License, Version 1.1. The files and matching copyright notices were taken
+from https://github.com/google/fonts/tree/a3ce071dcb9e6fee84b92523b8064a9eee8742ad/ofl.
+The notices and license texts ship alongside each font:
+
+/assets/fonts/shapes/barlow/OFL.txt
+/assets/fonts/shapes/dmserifdisplay/OFL.txt
+/assets/fonts/shapes/pacifico/OFL.txt
+
 ## OpenType.js
 
 The MIT License (MIT)

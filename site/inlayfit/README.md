@@ -4,9 +4,10 @@ Open [InlayFit](https://fileandform.app/inlayfit/) from the landing page. The
 first project is **Moon garden**, a small editable sample. **New project**
 can restore the sample or open an empty board.
 
-- **Design** builds the picture from individually editable regions. Add
-  procedural shapes, filled SVG elements, bitmap or 3D silhouette and tone
-  traces, outline text, or a character from a local TTF file. Upper regions
+- **Design** builds the picture from individually editable regions. Use
+  **Add shape** to preview a procedural shape, import filled SVG elements or
+  trace a bitmap or 3D model, and convert text from bundled or local TrueType
+  fonts to outlines. Upper regions
   take precedence when they overlap. Select a region to assign stock and
   rotate its grain. Move it on the board by dragging, using the arrow keys,
   or editing its coordinates. Separate loose pieces to give each one
@@ -50,6 +51,6 @@ Fit profiles are stored separately from project files.
 
 Run `npm test` for geometry tests. Run `npm run build` and
 `npm run preview -- --port 4184`, then `npm run inlayfit:test:browser`
-with Chrome installed. Set `INLAY_TTF_FILE` to a local TrueType font for
-the optional glyph check. The prototype's fabrication paths have been tested
+with Chrome installed. Set `INLAY_TTF_FILE` to use a different local TrueType
+font with an uppercase O in the font upload check. The prototype's fabrication paths have been tested
 in the browser. Physical fit and CAM output still need shop testing.
