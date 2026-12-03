@@ -80,7 +80,7 @@ export function MapCanvases() {
       </figure>
       <figure className="preview-tile">
         <figcaption>{t("Color map")}</figcaption>
-        <canvas ref={colorRef} role="img" aria-label={t("Color map")} className="preview-canvas" />
+        <canvas ref={colorRef} role="img" aria-label={t("Color map")} className="preview-canvas color-map" />
       </figure>
       <p className="muted map-size">{t("Preview: {width} × {height} px", { width, height })}</p>
     </div>

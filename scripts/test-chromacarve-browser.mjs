@@ -39,6 +39,15 @@ async function download(page, button) {
   return readFile(await file.path());
 }
 
+async function viewerCoverage(viewer) {
+  const { data, channels, width, height } = decode(await viewer.screenshot());
+  let visiblePixels = 0;
+  for (let i = 0; i < data.length; i += channels) {
+    if (data[i] !== 255 || data[i + 1] !== 0 || data[i + 2] !== 255) visiblePixels += 1;
+  }
+  return visiblePixels / (width * height);
+}
+
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 }, locale: 'en-US' });
   const errors = [];
@@ -250,6 +259,36 @@ try {
   await tab('Design').click();
   await expect(button('Background')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('slider', { name: 'Brightness' })).toBeVisible();
+
+  console.log('Checking transparent background in the 3D preview, color map, and PNG');
+  const backdrop = await page.addStyleTag({ content: '.stage:has(.viewer3d) { background: #ff00ff; }' });
+  const viewer = page.locator('.viewer3d canvas');
+  const enableBackground = page.getByRole('checkbox', { name: 'Enable background', exact: true });
+  await expect.poll(() => viewerCoverage(viewer)).toBeGreaterThan(.3);
+  const withBackground = await viewerCoverage(viewer);
+  await enableBackground.uncheck();
+  await expect.poll(() => viewerCoverage(viewer)).toBeLessThan(withBackground - .1);
+  assert(await viewerCoverage(viewer) > .02, 'The foreground stays visible over the viewport backdrop');
+  await enableBackground.check();
+  await expect.poll(() => viewerCoverage(viewer)).toBeCloseTo(withBackground, 1);
+  await enableBackground.uncheck();
+  await backdrop.evaluate(element => element.remove());
+  await page.screenshot({ path: 'test-results/chromacarve-transparent.png' });
+
+  await tab('Output').click();
+  const colorMap = page.getByRole('img', { name: 'Color map', exact: true });
+  await expect(colorMap).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect.poll(() => colorMap.evaluate(canvas => {
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    return data[3] === 0 && data.some((value, i) => i % 4 === 3 && value === 255);
+  })).toBe(true);
+  const png = decode(await download(page, button('Download color PNG')));
+  assert.equal(png.channels, 4);
+  assert.equal(png.data[3], 0);
+  assert(png.data.some((value, i) => i % 4 === 3 && value === 255), 'PNG includes the opaque foreground');
+  await tab('Design').click();
+  await enableBackground.check();
+
   await button('Foreground').click();
   await button('Select 3D model').click();
   await modelDialog.getByRole('button', { name: 'Sample models', exact: true }).click();

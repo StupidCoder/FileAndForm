@@ -52,14 +52,17 @@ varying vec3 vNormal;
 varying vec3 vWorldPos;
 varying vec2 vUv;
 void main() {
+  vec4 sampleColor = texture2D(uColor, vUv);
+  if (sampleColor.a <= 0.5) discard;
+
   vec3 N = normalize(vNormal);
   vec3 L = normalize(uLightPos - vWorldPos);
   vec3 V = normalize(uCamPos - vWorldPos);
   vec3 R = reflect(-L, N);
   float diff = max(dot(N, L), 0.0);
   float spec = pow(max(dot(R, V), 0.0), uShininess);
-  vec4 sampleColor = texture2D(uColor, vUv);
-  vec3 base = mix(vec3(0.73, 0.69, 0.60), sampleColor.rgb, sampleColor.a);
+  // Filtering blends covered texels with transparent black at the silhouette.
+  vec3 base = sampleColor.rgb / sampleColor.a;
   vec3 col = base * (uAmbient + diff * (1.0 - uAmbient)) + vec3(1.0) * spec * uSpecular;
   gl_FragColor = vec4(col, 1.0);
 }
