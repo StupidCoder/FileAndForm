@@ -47,6 +47,20 @@ try {
   const button = name => page.getByRole('button', { name, exact: true });
   const tab = name => page.getByRole('tab', { name, exact: true });
   const dialog = name => page.getByRole('dialog', { name, exact: true });
+  const depthMin = page.getByRole('slider', { name: 'Depth min', exact: true });
+  const depthMax = page.getByRole('slider', { name: 'Depth max', exact: true });
+
+  async function checkDepthSliders(initialMax) {
+    for (const [slider, initial] of [[depthMin, 0], [depthMax, initialMax]]) {
+      await expect(slider).toHaveAttribute('min', '0');
+      await expect(slider).toHaveAttribute('max', '100');
+      await expect(slider).toHaveAttribute('aria-valuetext', `${initial}%`);
+    }
+    await depthMin.press('ArrowRight');
+    await depthMax.press('ArrowLeft');
+    await expect(depthMin).toHaveValue('1');
+    await expect(depthMax).toHaveAttribute('aria-valuetext', `${initialMax - 1}%`);
+  }
 
   console.log('Opening the relief editor from the File & Form landing page');
   await page.goto(origin);
@@ -100,6 +114,7 @@ try {
   await page.getByText('Pose and placement', { exact: true }).click();
   await page.getByText('Depth and relief', { exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Geometry mode' })).toHaveValue('relief');
+  await checkDepthSliders(100);
   await expect(page.getByRole('slider', { name: 'Depth curve (γ)' })).toHaveCount(0);
   await page.getByText('Fine depth adjustments', { exact: true }).click();
   await expect(page.getByRole('slider', { name: 'Depth curve (γ)' })).toBeVisible();
@@ -179,6 +194,7 @@ try {
   const saved = JSON.parse(projectFile);
   assert.equal(saved.project.output.previewMaxDepthMm, 10);
   assert.equal(saved.project.output.previewPixelsPerMm, 5.5);
+  assert.deepEqual(saved.project.foreground.model.depth, { min: .01, max: .99 });
   assert.equal(saved.project.foreground.model.selection.source.name, 'animated.glb');
   assert.equal(saved.project.foreground.model.animationIndex, 0);
   assert.equal(saved.project.foreground.model.animationTime, 1);
@@ -271,6 +287,17 @@ try {
   await expect(page.getByText('Frame profile', { exact: true })).toHaveCount(0);
   await page.getByRole('checkbox', { name: 'Enable frame' }).check();
   await expect(page.getByRole('spinbutton', { name: 'Border width (mm)' })).toBeVisible();
+  await checkDepthSliders(50);
+
+  console.log('Checking percentage depth range for a tiled background model');
+  await button('Background').click();
+  await page.getByRole('combobox', { name: 'Source', exact: true }).selectOption('model');
+  await button('Select 3D model').click();
+  await modelDialog.getByRole('button', { name: 'Procedural models' }).click();
+  await modelDialog.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('sphere');
+  await button('Use model').click();
+  await page.getByText('Depth and relief', { exact: true }).click();
+  await checkDepthSliders(50);
 
   console.log('Reopening procedural model parameters from a saved project');
   await button('Foreground').click();
@@ -281,7 +308,10 @@ try {
   await button('Use model').click({ timeout: 20000 });
   await expect(page.getByText('Torus knot', { exact: true })).toBeVisible();
   const proceduralProject = await download(page, button('Save project'));
-  assert.equal(JSON.parse(proceduralProject).project.foreground.model.selection.source.parameters.procP, 3);
+  const { foreground, background, border } = JSON.parse(proceduralProject).project;
+  assert.equal(foreground.model.selection.source.parameters.procP, 3);
+  assert.deepEqual(background.model.depth, { min: .01, max: .49 });
+  assert.deepEqual(border.depth, { min: .01, max: .49 });
   const reopened = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
   await reopened.goto(new URL('/chromacarve/', origin).href);
   await pickFile(reopened, reopened.getByRole('button', { name: 'Open', exact: true }),

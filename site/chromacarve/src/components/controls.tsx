@@ -50,15 +50,17 @@ export function Slider({
   onChange: (v: number) => void;
   format?: (v: number) => string;
 }) {
+  const formattedValue = format?.(value);
   return (
     <div className="field">
       <div className="field__label">
         <span>{t(label)}</span>
-        <span className="field__value">{format ? format(value) : value}</span>
+        <span className="field__value">{formattedValue ?? value}</span>
       </div>
       <input
         type="range"
         aria-label={t(label)}
+        aria-valuetext={formattedValue}
         min={min}
         max={max}
         step={step}
@@ -756,19 +758,26 @@ export function DepthRangeField({
   max: number;
   onChange: (range: { min: number; max: number }) => void;
 }) {
+  const formatPercent = (value: number) => `${value}%`;
   return (
     <div className="row">
-      <NumberField
+      <Slider
         label="Depth min"
-        value={min}
-        step={0.01}
-        onChange={(v) => onChange({ min: v, max })}
+        value={Math.round(min * 100)}
+        min={0}
+        max={100}
+        step={1}
+        format={formatPercent}
+        onChange={(percent) => onChange({ min: percent / 100, max })}
       />
-      <NumberField
+      <Slider
         label="Depth max"
-        value={max}
-        step={0.01}
-        onChange={(v) => onChange({ min, max: v })}
+        value={Math.round(max * 100)}
+        min={0}
+        max={100}
+        step={1}
+        format={formatPercent}
+        onChange={(percent) => onChange({ min, max: percent / 100 })}
       />
     </div>
   );
