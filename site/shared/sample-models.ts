@@ -1,7 +1,7 @@
 export const sampleModels = [
     { id: 'horse', label: 'Horse', assetName: 'horse-v2', direction: [.94, .12, .34] },
     { id: 'rose', label: 'Rose' },
-    { id: 'koi', label: 'Koi' },
+    { id: 'koi', label: 'Koi', assetName: 'koi-v2', direction: [.94, .30, .34] },
     { id: 'trinity-knot', label: 'Trinity knot' },
     { id: 'roman-bust', label: 'Roman bust', assetName: 'roman-bust-v2', direction: [.42, .12, .91] },
     { id: 'lighthouse', label: 'Lighthouse', assetName: 'lighthouse-v2', direction: [-.34, .42, .94] },
