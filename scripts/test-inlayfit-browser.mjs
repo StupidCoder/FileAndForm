@@ -145,7 +145,11 @@ try {
   assert.equal(JSON.parse(projectFile).stocks[0].kerf, 0);
   assert.equal(JSON.parse(projectFile).clearance, .15);
 
-  await page.reload();
+  await page.getByRole('textbox', { name: 'Project name' }).fill('Recovered inlay');
+  await button('Exit InlayFit').click();
+  await expect(page).toHaveURL(new URL('/', origin).href);
+  await page.getByRole('link', { name: 'InlayFit', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('Recovered inlay');
   await tab('Fit test').click();
   await expect(page.getByLabel('Saved profiles').locator('option', { hasText: 'Workshop veneer' })).toHaveCount(1);
   await page.getByLabel('Saved profiles').selectOption({ label: 'Workshop veneer' });

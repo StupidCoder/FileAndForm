@@ -289,6 +289,21 @@ try {
   await tab('Design').click();
   await enableBackground.check();
 
+  console.log('Reopening the working copy from the landing page with its model and bitmap');
+  await button('Exit ChromaCarve').click();
+  await expect(page).toHaveURL(new URL('/', origin).href);
+  await page.getByRole('link', { name: 'ChromaCarve', exact: true }).click();
+  await expect(page.getByText('animated.glb', { exact: true })).toBeVisible({ timeout: 20000 });
+  await expect(page.locator('.viewer3d canvas')).toBeVisible();
+  await button('Background').click();
+  await expect(page.getByText('background.png', { exact: true })).toBeVisible();
+  await tab('Output').click();
+  await expect.poll(() => page.getByRole('img', { name: 'Color map', exact: true }).evaluate(canvas => {
+    const [red, green, blue, alpha] = canvas.getContext('2d').getImageData(0, 0, 1, 1).data;
+    return alpha === 255 && red > green + 100 && red > blue + 100;
+  })).toBe(true);
+  await tab('Design').click();
+
   await button('Foreground').click();
   await button('Select 3D model').click();
   await modelDialog.getByRole('button', { name: 'Sample models', exact: true }).click();
@@ -324,6 +339,8 @@ try {
   await expect(modelDialog.getByText(/Missing or unreadable files/)).toHaveCount(0);
   await button('Use model').click();
   await expect(modelDialog).toHaveCount(0, { timeout: 20000 });
+  await page.reload();
+  await expect(page.getByText('plate.obj', { exact: true })).toBeVisible({ timeout: 20000 });
   await page.getByText('Color and material', { exact: true }).click();
   await expect(fill).toHaveValue('model-colors');
   await expect(studioLighting).toHaveCount(0);
@@ -390,11 +407,15 @@ try {
   await button('Frame').click();
   await page.getByRole('spinbutton', { name: 'Border width (mm)' }).fill('8');
 
-  console.log('Checking the exit confirmation and mobile settings');
-  await button('Exit ChromaCarve').click();
+  console.log('Checking the new-project confirmation, reload recovery, and mobile settings');
+  await button('New').click();
   await expect(dialog('Discard changes?')).toBeVisible();
   await dialog('Discard changes?').getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(dialog('Discard changes?')).not.toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Torus knot', { exact: true })).toBeVisible({ timeout: 20000 });
+  await button('Frame').click();
+  await expect(page.getByRole('spinbutton', { name: 'Border width (mm)' })).toHaveValue('8');
   await page.screenshot({ path: 'test-results/chromacarve-desktop.png' });
   assert.deepEqual(errors, [], 'Browser errors');
 

@@ -114,9 +114,11 @@ try {
   await expect(tab('Stack')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('heading', { name: /Piece \d+\.1/ })).toBeVisible();
   await tab('Model').click();
-  await expect(page.getByText('Project saved in this browser.', { exact: true })).toBeVisible();
-  await page.reload();
-  await expect(field('Longest side (mm)')).toHaveValue('60');
+  await field('Longest side (mm)').fill('62');
+  await button('Exit SliceStack').click();
+  await expect(page).toHaveURL(new URL('/', origin).href);
+  await page.getByRole('link', { name: 'SliceStack', exact: true }).click();
+  await expect(field('Longest side (mm)')).toHaveValue('62');
   await expect(field('Stock thickness (mm)')).toHaveValue('5');
   await button('Select 3D model').click();
   await expect(dialog.getByRole('button', { name: 'Use model', exact: true })).toBeEnabled();

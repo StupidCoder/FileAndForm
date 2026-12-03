@@ -1,4 +1,4 @@
-import { initial, parseProject, shapeLayer, uid, type ShapeLayer } from '../../cutcharm/src/model';
+import { initial, shapeLayer, uid, validateProject, type ShapeLayer } from '../../cutcharm/src/model';
 
 export const finishes = ['maple', 'walnut', 'oak', 'cherry', 'solid'] as const;
 export type Finish = typeof finishes[number];
@@ -90,7 +90,10 @@ function validStock(stock: Stock, max: number) {
 
 export function parseInlayProject(source: string): InlayProject {
   if (source.length > 18e6) throw Error('Inlay project is larger than 18 MB.');
-  const project = JSON.parse(source) as InlayProject;
+  return validateInlayProject(JSON.parse(source));
+}
+
+export function validateInlayProject(project: InlayProject): InlayProject {
   if (!project || project.version !== 1 || !name(project.name) || !validStock(project.base, 400) ||
       !Array.isArray(project.stocks) || project.stocks.length < 1 || project.stocks.length > 6 ||
       !project.stocks.every(stock => validStock(stock, 1000)) ||
@@ -105,7 +108,7 @@ export function parseInlayProject(source: string): InlayProject {
   }
   // Reuse CutCharm's validation for shape parameters and imported paths. Photo
   // data is validated separately and stays outside the shape payload.
-  const shapes = parseProject(JSON.stringify(initial(project.regions.map(region => region.shape)))).woods[0].layers as ShapeLayer[];
+  const shapes = validateProject(initial(project.regions.map(region => region.shape))).woods[0].layers as ShapeLayer[];
   if (shapes.some(shape => !/^[a-z0-9-]{1,60}$/i.test(shape.id))) throw Error('The project contains an invalid region.');
   return { ...project, regions: project.regions.map((region, index) => ({ ...region, shape: shapes[index] })) };
 }

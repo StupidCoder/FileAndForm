@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ProceduralShapeFields } from '../../cutcharm/src/EditorControls';
 import { bounds, components } from '../../cutcharm/src/geometry';
@@ -75,7 +75,9 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   const draftRef = useRef<InlayProject | undefined>(undefined);
   const fileInput = useRef<HTMLInputElement>(null);
   const kindRef = useRef<ImportKind>('project');
-  const saved = useRef<InlayProject | undefined>(undefined);
+  const working = useRef({ project: history.project, profiles });
+  working.current = { project: history.project, profiles };
+  const localSave = useRef<{ project: InlayProject; profiles: FitProfile[]; promise: Promise<boolean> }>(undefined);
   const confirmation = useRef<HTMLDialogElement>(null);
   const project = draft ?? history.project;
   const geometry = useMemo(() => compile(project), [project]);
@@ -85,25 +87,43 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   const active = [project.base, ...project.stocks].find(stock => stock.id === stockId) ?? project.stocks[0];
   const canExport = !!geometry.parts.length && !geometry.issues.length && !draft;
 
+  const saveLocal = useCallback((project: InlayProject, profiles: FitProfile[]) => {
+    if (localSave.current?.project === project && localSave.current.profiles === profiles) return localSave.current.promise;
+    setStatus('Saving in this browser…');
+    const promise = saveInlay(project, profiles).then(() => {
+      if (localSave.current?.promise === promise) setStatus('Project saved in this browser.');
+      return true;
+    }).catch(() => {
+      if (localSave.current?.promise === promise) {
+        localSave.current = undefined;
+        setStatus('Browser storage is unavailable. Download a project file to keep your work.');
+      }
+      return false;
+    });
+    localSave.current = { project, profiles, promise };
+    return promise;
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void restoreInlay().then(data => {
       if (cancelled) return;
       if (data.project) setHistory({ project: data.project, undo: [], redo: [] });
       setProfiles(data.profiles);
-    }).catch(() => { if (!cancelled) setStatus('Working copy could not be restored.'); })
+      localSave.current = { project: data.project ?? working.current.project, profiles: data.profiles, promise: Promise.resolve(true) };
+      if (data.projectInvalid) setStatus('Working copy could not be restored.');
+      else if (data.project) setStatus('Project saved in this browser.');
+    }).catch(() => {
+      if (cancelled) return;
+      localSave.current = { ...working.current, promise: Promise.resolve(true) };
+      setStatus('Working copy could not be restored.');
+    })
       .finally(() => { if (!cancelled) setLoaded(true); });
     return () => { cancelled = true; };
   }, []);
   useEffect(() => {
-    if (!loaded) return;
-    let cancelled = false;
-    setStatus('Saving in this browser…');
-    void saveInlay(history.project, profiles).then(() => {
-      if (!cancelled) { saved.current = history.project; setStatus('Project saved in this browser.'); }
-    }).catch(() => { if (!cancelled) setStatus('Browser storage is unavailable. Download a project file to keep your work.'); });
-    return () => { cancelled = true; };
-  }, [loaded, history.project, profiles]);
+    if (loaded) void saveLocal(history.project, profiles);
+  }, [loaded, history.project, profiles, saveLocal]);
   useEffect(() => {
     const dialog = confirmation.current;
     if (dialog && (modal === 'new' || modal === 'exit')) dialog.showModal();
@@ -263,9 +283,18 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     [regions[index], regions[index + delta]] = [regions[index + delta], regions[index]];
     commit({ ...project, regions });
   }
-  function requestExit() {
-    if (saved.current === history.project) window.location.assign('/');
-    else setModal('exit');
+  async function requestExit() {
+    if (loaded) {
+      let copy: typeof working.current;
+      do {
+        copy = working.current;
+        if (!await saveLocal(copy.project, copy.profiles)) {
+          setModal('exit');
+          return;
+        }
+      } while (copy.project !== working.current.project || copy.profiles !== working.current.profiles);
+    }
+    window.location.assign('/');
   }
 
   return <>
@@ -449,7 +478,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     {(modal === 'new' || modal === 'exit') && <dialog className="suite-dialog inlay-confirm" ref={confirmation}
       aria-labelledby="inlay-confirm-title" onCancel={() => setModal(undefined)}>
       <h2 id="inlay-confirm-title">{t(modal === 'new' ? 'New inlay project' : 'Leave InlayFit?')}</h2>
-      <p>{t(modal === 'new' ? 'Start with an empty board or reopen the sample design.' : 'The latest edits are still being saved in this browser.')}</p>
+      <p>{t(modal === 'new' ? 'Start with an empty board or reopen the sample design.' : 'The latest changes could not be kept in this browser.')}</p>
       <div className="inlay-inline">
         <button type="button" className="suite-button" onClick={() => setModal(undefined)}>{t('Cancel')}</button>
         {modal === 'new' ? [false, true].map(example => <button type="button" key={String(example)} className="suite-button"

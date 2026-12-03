@@ -30,11 +30,15 @@ files for OBJ. The source viewport in the import dialog uses the shared model
 lighting. The editor preview and export apply ChromaCarve's own material,
 lighting, and relief settings.
 
-## Projects from the standalone editor
+## Working copy and project files
+
+ChromaCarve reopens the last working copy in the same browser, including local
+models, OBJ material and texture files, and background images. This working
+copy is separate from the settings JSON downloaded with **Save project**.
 
 Use **Open** to load an existing ChromaCarve settings JSON. The JSON references
-uploaded images and models by filename. Open those files again with their
-original names to restore them. Saved names of built-in models resolve to the
+uploaded images and models. Keep the original source files to restore that
+project in another browser. Saved names of built-in models resolve to the
 corresponding GLBs in the shared sample library.
 
 This editor is the relief workspace from

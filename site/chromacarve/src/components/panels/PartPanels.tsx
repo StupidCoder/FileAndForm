@@ -273,7 +273,7 @@ export function BackgroundControls() {
         {image.assetRef && !getImageAsset(image.assetRef) && <p className="muted">{t('Reopen {file} to restore the background image.', { file: image.assetRef })}</p>}
         {bitmap && <BitmapImport file={bitmap} initial={image} aspect={output.widthMm / output.heightMm} onClose={() => setBitmap(undefined)}
           onImport={(asset, adjustments) => {
-            setImageAsset(bitmap.name, asset);
+            setImageAsset(bitmap.name, asset, bitmap);
             update(p => Object.assign(p.background.image, adjustments, { assetRef: bitmap.name }));
             bumpAssets();
             setBitmap(undefined);

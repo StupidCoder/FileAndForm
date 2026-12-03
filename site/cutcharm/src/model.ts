@@ -283,7 +283,10 @@ function validatePaths(paths: Paths) {
 
 export function parseProject(text: string): Project {
     if (text.length > 2e6) throw Error('Project exceeds the 2 MB limit.');
-    const saved = JSON.parse(text) as Project | SingleWoodProject;
+    return validateProject(JSON.parse(text));
+}
+
+export function validateProject(saved: Project | SingleWoodProject): Project {
     if (!saved || (saved.version !== 2 && saved.version !== 3))
         throw Error('Choose a project saved in the shape editor.');
     let p: Project;

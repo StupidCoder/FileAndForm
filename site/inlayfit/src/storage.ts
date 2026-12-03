@@ -1,38 +1,40 @@
-import { parseInlayProject, type FitProfile, type InlayProject } from './model';
+import { validateInlayProject, type FitProfile, type InlayProject } from './model';
+
+let database: Promise<IDBDatabase> | undefined;
 
 function openDb() {
-  return new Promise<IDBDatabase>((resolve, reject) => {
+  database ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('file-and-form-inlayfit', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('workspace');
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => { db.close(); database = undefined; };
+      resolve(db);
+    };
+    request.onerror = () => reject(request.error);
+  }).catch(error => { database = undefined; throw error; });
+  return database;
+}
+
+export async function restoreInlay(): Promise<{ project?: InlayProject; profiles: FitProfile[]; projectInvalid: boolean }> {
+  const db = await openDb();
+  const values = await new Promise<{ project?: InlayProject; profiles?: FitProfile[] } | undefined>((resolve, reject) => {
+    const request = db.transaction('workspace').objectStore('workspace').get('current');
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
-}
-
-export async function restoreInlay(): Promise<{ project?: InlayProject; profiles: FitProfile[] }> {
-  const db = await openDb();
-  try {
-    const values = await new Promise<{ project?: InlayProject; profiles?: FitProfile[] } | undefined>((resolve, reject) => {
-      const request = db.transaction('workspace').objectStore('workspace').get('current');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    let project: InlayProject | undefined;
-    try { if (values?.project) project = parseInlayProject(JSON.stringify(values.project)); }
-    catch { /* Leave an invalid working copy outside the editor. */ }
-    return { project, profiles: Array.isArray(values?.profiles) ? values.profiles : [] };
-  } finally { db.close(); }
+  let project: InlayProject | undefined;
+  try { if (values?.project) project = validateInlayProject(values.project); }
+  catch { /* Keep the previous copy in storage until there are new edits. */ }
+  return { project, profiles: Array.isArray(values?.profiles) ? values.profiles : [], projectInvalid: !!values?.project && !project };
 }
 
 export async function saveInlay(project: InlayProject, profiles: FitProfile[]) {
   const db = await openDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction('workspace', 'readwrite');
-      transaction.objectStore('workspace').put({ project, profiles }, 'current');
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-  } finally { db.close(); }
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction('workspace', 'readwrite');
+    transaction.objectStore('workspace').put({ project, profiles }, 'current');
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+  });
 }

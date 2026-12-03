@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import { fetchSampleModel, type SampleModelId } from '../../../shared/sample-models';
 import type { ModelAsset, PosedModel } from '../../../shared/posed-model';
-import { loadModelSelection, type PreparedModel } from '../../../shared/model-selection';
+import { loadModelSelection, type ModelFiles, type PreparedModel } from '../../../shared/model-selection';
 import type { ModelSettings } from '../state/store';
 import { parseModelFile } from '../../../shared/model-file';
 
-/** JSON references loaded images and models by filename. The binary assets stay in memory. */
+/** Loaded source assets and their renderable copies. */
 interface ImageAsset {
   image: HTMLImageElement;
   texture: THREE.Texture;
+  file: File;
 }
 
 const images = new Map<string, ImageAsset>();
@@ -30,24 +31,31 @@ export function removePreparedModel(ref: string | null) {
   models.delete(ref);
 }
 
-export async function restorePreparedModel(settings: ModelSettings) {
+export async function restorePreparedModel(settings: ModelSettings, files?: ModelFiles) {
   const { selection: recipe, assetRef } = settings;
-  if (!recipe || !assetRef) return;
+  if (!assetRef) return;
+  if (!recipe) {
+    if (files && !getModelInput(assetRef)) {
+      const { file, materialFiles } = files;
+      models.set(assetRef, { asset: await parseModelFile(file, materialFiles), ...files });
+    }
+    return;
+  }
   const previous = getPreparedModel(assetRef);
   if (previous && JSON.stringify(previous.recipe) === JSON.stringify(recipe)) return;
   const source = recipe.source;
-  const files = source.kind === 'file' && previous?.files?.file.name === source.name ? previous.files : undefined;
-  if (source.kind === 'file' && !files) return;
-  registerPreparedModel(assetRef, await loadModelSelection({ recipe, files }));
+  const input = files ?? previous?.files;
+  if (source.kind === 'file' && input?.file.name !== source.name) return;
+  registerPreparedModel(assetRef, await loadModelSelection({ recipe, files: source.kind === 'file' ? input : undefined }));
 }
 
-export function setImageAsset(ref: string, image: HTMLImageElement) {
+export function setImageAsset(ref: string, image: HTMLImageElement, file: File) {
   images.get(ref)?.texture.dispose();
   const texture = new THREE.Texture(image);
   texture.colorSpace = THREE.NoColorSpace;
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
-  images.set(ref, { image, texture });
+  images.set(ref, { image, texture, file });
 }
 
 /** Register a parsed model only after it has a valid initial surface. */

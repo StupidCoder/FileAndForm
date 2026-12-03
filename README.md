@@ -132,9 +132,9 @@ OBJ, select MTL and textures with the model or attach them in the dialog.
 The three-tool selector and its model handoff live in [site/shared](site/shared).
 Reopen the same selector to adjust the active model. Projects save the sample
 ID, procedural parameters, or local file reference together with pose and
-smoothing settings. ChromaCarve and CutCharm projects that refer to a local
-file can reopen that file to restore the import after a browser reload.
-SliceStack stores local files with its browser working copy.
+smoothing settings. ChromaCarve and SliceStack keep local model files with
+their browser working copy. ChromaCarve also keeps the imported background image.
+CutCharm can reopen the original file to edit a local model trace after a reload.
 
 ### Bitmap import dialog
 

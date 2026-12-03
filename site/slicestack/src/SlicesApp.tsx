@@ -16,7 +16,7 @@ import { omitPieces } from './geometry/omissions';
 import { DEFAULT_SHEETS } from './geometry/sheetSettings';
 import { DEFAULT_SLICE_SETUP, type SliceResult, type SliceSetup } from './geometry/types';
 import { t } from './i18n';
-import { applySelectedModel, initializeSlices, setSheetSettings, useSlicesStore } from './store';
+import { applySelectedModel, finishSavingSlices, initializeSlices, setSheetSettings, useSlicesStore } from './store';
 import { selectionFromDocument } from './storage';
 import { useSlicing } from './useSlicing';
 import { workbenchPlan } from './workbench-plan';
@@ -83,7 +83,8 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
   return <>
     {createPortal(<div className="project-toolbar" role="group" aria-label={t('Project controls')}>
       <div className="project-tools project-exit">
-        <ProjectButton icon="exit" label={t('Exit SliceStack')} onClick={() => window.location.assign('/')}/>
+        <ProjectButton icon="exit" label={t('Exit SliceStack')}
+          onClick={() => void finishSavingSlices().then(() => window.location.assign('/'))}/>
       </div>
     </div>, toolbar)}
     <div className="slice-workbench">

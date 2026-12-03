@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLanguage } from '../../shared/locale';
 import { ProjectButton } from '../../shared/ProjectButton';
@@ -11,9 +11,10 @@ import { SettingsPanel, type ReliefPart } from './components/panels/SettingsPane
 import { ProgressBar } from './components/ProgressBar';
 import { t } from './i18n';
 import { exportProjectJson, importProjectJson } from './io/projectJson';
+import { restoreWorkingCopy, saveWorkingCopy } from './io/workingCopy';
 import { getPipeline } from './pipeline/Pipeline';
 import { updateReliefPreview } from './relief/reliefController';
-import { useProjectStore } from './state/store';
+import { useProjectStore, type Project } from './state/store';
 import { Viewer3D } from './three/Viewer3D';
 
 const views = [{ id: 'design', label: 'Design' }, { id: 'output', label: 'Output' }] as const;
@@ -37,13 +38,53 @@ export default function App({ toolbar }: { toolbar: Element }) {
   const [fit, setFit] = useState(0);
   const [webgl] = useState(canRender);
   const [error, setError] = useState('');
+  const [storageError, setStorageError] = useState('');
+  const [restoring, setRestoring] = useState(true);
   const [saved, setSaved] = useState(project);
+  const localSave = useRef<{ project: Project; promise: Promise<boolean> }>(undefined);
   const [pendingAction, setPendingAction] = useState<'new' | 'open' | 'exit'>();
   const confirmDialog = useRef<HTMLDialogElement>(null);
   const { foreground, background, border } = project;
   const hasArtwork = border.enabled || (foreground.enabled && hasModel(foreground.model)) ||
     (background.enabled && hasBackground(background));
   const changed = saved !== project;
+
+  const saveLocal = useCallback((project: Project) => {
+    if (localSave.current?.project === project) return localSave.current.promise;
+    const promise = saveWorkingCopy(project).then(() => {
+      if (localSave.current?.project === project) setStorageError('');
+      return true;
+    }).catch(() => {
+      if (localSave.current?.project === project) {
+        localSave.current = undefined;
+        setStorageError('Browser storage could not save your working copy. Use Save project to keep your settings.');
+      }
+      return false;
+    });
+    localSave.current = { project, promise };
+    return promise;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void restoreWorkingCopy().then(copy => {
+      if (!active || !copy) return;
+      useProjectStore.getState().setProject(copy.project);
+      setSaved(useProjectStore.getState().project);
+      if (copy.assetFailed) setError('Some source files could not be restored. Reopen them to complete the working copy.');
+    }).catch(() => {
+      if (active) setStorageError('The working copy could not be restored.');
+    }).finally(() => {
+      if (!active) return;
+      localSave.current = { project: useProjectStore.getState().project, promise: Promise.resolve(true) };
+      setRestoring(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!restoring) void saveLocal(project);
+  }, [restoring, project, saveLocal]);
 
   useEffect(() => {
     setAssetLoadedCallback(() => useProjectStore.getState().bumpAssets());
@@ -93,8 +134,25 @@ export default function App({ toolbar }: { toolbar: Element }) {
   }
 
   function request(action: 'new' | 'open' | 'exit') {
+    if (action === 'exit') {
+      void leave();
+      return;
+    }
     if (changed) setPendingAction(action);
     else run(action);
+  }
+
+  async function leave() {
+    if (restoring) { run('exit'); return; }
+    let latest: Project;
+    do {
+      latest = useProjectStore.getState().project;
+      if (!await saveLocal(latest)) {
+        setPendingAction('exit');
+        return;
+      }
+    } while (latest !== useProjectStore.getState().project);
+    run('exit');
   }
 
   async function open(file: File) {
@@ -114,10 +172,10 @@ export default function App({ toolbar }: { toolbar: Element }) {
   return <>
     {createPortal(<div className="project-toolbar" role="group" aria-label={t('Project controls')}>
       <div className="project-tools">
-        <ProjectButton icon="new" label={t('New')} onClick={() => request('new')}/>
-        <ProjectButton icon="open" label={t('Open')} onClick={() => request('open')}/>
-        <ProjectButton icon="save" label={t('Save project')} onClick={() => { exportProjectJson(project); setSaved(project); }}/>
-        <ProjectButton icon="export" label={t('Export options')} onClick={() => go('output')}/>
+        <ProjectButton icon="new" label={t('New')} disabled={restoring} onClick={() => request('new')}/>
+        <ProjectButton icon="open" label={t('Open')} disabled={restoring} onClick={() => request('open')}/>
+        <ProjectButton icon="save" label={t('Save project')} disabled={restoring} onClick={() => { exportProjectJson(project); setSaved(project); }}/>
+        <ProjectButton icon="export" label={t('Export options')} disabled={restoring} onClick={() => go('output')}/>
       </div>
       <div className="project-tools project-exit">
         <ProjectButton icon="exit" label={t('Exit ChromaCarve')} onClick={() => request('exit')}/>
@@ -128,10 +186,11 @@ export default function App({ toolbar }: { toolbar: Element }) {
       event.currentTarget.value = '';
       if (file) void open(file);
     }}/>
-    <div className="relief-workbench">
+    {restoring ? <p className="muted" role="status">{t('Restoring working copy…')}</p> : <div className="relief-workbench">
       <WorkspaceTabs prefix="relief" label={t('ChromaCarve workflow')} active={view} onSelect={go}
         tabs={views.map(({ id, label }) => ({ id, label: t(label) }))}/>
       <div id="relief-panel" className="relief-content" role="tabpanel" aria-labelledby={`relief-tab-${view}`}>
+        {storageError && <p className="workbench-error" role="status">{t(storageError)}</p>}
         {error && <div className="workbench-error" role="alert">
           <span>{t(error)}</span><button type="button" className="suite-button" onClick={() => setError('')}>{t('Dismiss')}</button>
         </div>}
@@ -177,11 +236,12 @@ export default function App({ toolbar }: { toolbar: Element }) {
           </section>
         </div>
       </div>
-    </div>
+    </div>}
     <dialog ref={confirmDialog} className="suite-dialog relief-confirm" aria-labelledby="discard-title"
       onCancel={event => { event.preventDefault(); setPendingAction(undefined); }}>
       <h2 id="discard-title">{t('Discard changes?')}</h2>
-      <p>{t('Changes since the last save will be lost.')}</p>
+      <p>{t(pendingAction === 'exit' ? 'The latest changes could not be kept in this browser.' :
+        'Changes since the last save will be lost.')}</p>
       <div className="confirm-buttons">
         <button type="button" className="suite-button" autoFocus onClick={() => setPendingAction(undefined)}>{t('Cancel')}</button>
         <button type="button" className="suite-button" onClick={() => pendingAction && run(pendingAction)}>{t('Discard changes')}</button>

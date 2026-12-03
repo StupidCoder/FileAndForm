@@ -22,16 +22,25 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 let operation = 0;
 let saveRevision = 0;
 let initializing: Promise<void> | undefined;
+let pendingSave: Promise<void> | undefined;
 
-async function persist(document: SlicesDocument) {
+function persist(document: SlicesDocument) {
   const revision = ++saveRevision;
   useSlicesStore.setState({ saveStatus: 'saving' });
-  try {
-    await saveSlicesDocument(document);
+  pendingSave = saveSlicesDocument(document).then(() => {
     if (revision === saveRevision) useSlicesStore.setState({ saveStatus: 'saved' });
-  } catch {
+  }).catch(() => {
     if (revision === saveRevision) useSlicesStore.setState({ saveStatus: 'unavailable' });
-  }
+  });
+  return pendingSave;
+}
+
+export async function finishSavingSlices() {
+  let saving: Promise<void> | undefined;
+  do {
+    saving = pendingSave;
+    await saving;
+  } while (saving !== pendingSave);
 }
 
 function sample(model: PosedModel, pose: SlicePose, smoothing: SlicesDocument['smoothing']): ModelAsset {
