@@ -124,6 +124,8 @@ try {
   const scoreFill = preview.locator('.score-fill');
   const canvas = page.locator('.three-preview canvas');
   const stack = page.locator('.layer-name strong');
+  const editModel = page.getByRole('complementary', { name: 'Properties', exact: true })
+    .getByRole('button', { name: 'Edit 3D Model', exact: true });
   const exportSvg = button('Export SVG');
   const woodAt = (x, y) => material.evaluate((path, [x, y]) => path.isPointInFill(new DOMPoint(x, y)), [x, y]);
   const ready = () => expect(notice).not.toHaveText('Updating geometry…');
@@ -1234,8 +1236,9 @@ try {
   await expect(bitmap.getByRole('button', { name: /^Add / })).toBeDisabled();
   await bitmap.getByRole('button', { name: 'Cancel' }).click();
 
-  console.log('Checking the shared sample library and on-demand file loading');
+  console.log('Checking the shared sample library and separate add and edit flows');
   await button('New').click();
+  await expect(editModel).toHaveCount(0);
   const sampleRequests = [];
   const sampleRequest = request => {
     const pathname = new URL(request.url()).pathname;
@@ -1267,7 +1270,8 @@ try {
   await sampleImport.getByRole('combobox', { name: 'Details', exact: true }).selectOption('none');
   await sampleImport.getByRole('button', { name: 'Add layer', exact: true }).click();
   await expect(stack).toContainText('Rose silhouette');
-  await pickShape(page, '3D model');
+  const roseId = await stack.first().locator('xpath=ancestor::li[@data-layer-id]').getAttribute('data-layer-id');
+  await editModel.click();
   await expect(samplePicker.getByRole('button', { name: 'Rose', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await samplePicker.getByRole('button', { name: 'Vectorize', exact: true }).click();
   await expect(samplePicker.getByRole('combobox', { name: 'Details' })).toHaveValue('none');
@@ -1278,19 +1282,23 @@ try {
   await samplePicker.getByRole('button', { name: 'Update traced layers' }).click();
   await expect(stack).toHaveCount(1);
   const editedRose = JSON.parse(await downloadText(page, button('Save project'), 'ornament.ornament.json'));
+  assert.equal(editedRose.woods[0].layers[0].id, roseId);
   assert.equal(editedRose.woods[0].layers[0].size, 85);
   await pickShape(page, '3D model');
+  await expect(samplePicker.getByRole('button', { name: 'Open a file', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(samplePicker.getByRole('button', { name: 'Vectorize', exact: true })).toBeDisabled();
   await samplePicker.getByRole('button', { name: 'Procedural models', exact: true }).click();
   await samplePicker.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('torus');
   await samplePicker.getByRole('spinbutton', { name: 'Tube thickness' }).fill('0.2');
   await samplePicker.getByRole('button', { name: 'Vectorize', exact: true }).click();
-  await samplePicker.getByRole('checkbox', { name: 'Update the existing traced layers' }).uncheck();
+  await expect(samplePicker.getByRole('checkbox', { name: 'Update the existing traced layers' })).toHaveCount(0);
   await samplePicker.getByRole('button', { name: 'Add layer', exact: true }).click();
   await expect(stack).toHaveCount(2);
   const savedModels = await downloadText(page, button('Save project'), 'ornament.ornament.json');
+  assert.deepEqual(JSON.parse(savedModels).woods[0].layers[0], editedRose.woods[0].layers[0]);
   await fileAction(page, button('Open'), 'models.ornament.json', savedModels, 'application/json');
   await expect(stack).toHaveCount(2);
-  await pickShape(page, '3D model');
+  await editModel.click();
   await expect(samplePicker.getByRole('spinbutton', { name: 'Tube thickness' })).toHaveValue('0.2');
   await samplePicker.getByRole('button', { name: 'Cancel', exact: true }).click();
   page.off('request', sampleRequest);
@@ -1325,6 +1333,10 @@ try {
   await expect(exportSvg).toBeEnabled();
   const modelSvg = await downloadText(page, exportSvg, 'ornament.svg');
   assert(modelSvg.includes('id="cut"') && modelSvg.includes('id="score-fill"'));
+  await stack.filter({ hasText: 'fixture tone 1' }).click();
+  await editModel.click();
+  await expect(poseTime).toHaveValue('1');
+  await glb.getByRole('button', { name: 'Cancel', exact: true }).click();
   await button('Undo').click();
   await expect(stack).toHaveCount(0);
 
@@ -1617,6 +1629,7 @@ try {
   await fileAction(page, middlePicker.getByRole('button', { name: 'Vector (SVG)', exact: true }), 'core.svg', ringSvg);
   await expect(page.getByRole('list', { name: 'Shapes in Middle' })).toContainText('core');
   await expect(page.getByRole('list', { name: 'Shapes in Back' })).not.toContainText('core');
+  await expect(editModel).toHaveCount(0);
 
   await woodRow('Front').click({ button: 'right' });
   await page.getByRole('menu', { name: 'Actions for Front' }).getByRole('menuitem', { name: 'Add shape…' }).click();

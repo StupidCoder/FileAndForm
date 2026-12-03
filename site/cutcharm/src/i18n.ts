@@ -5,6 +5,7 @@ export const t = createTranslator({
     de: {
         ...importMessages.de,
         "3D model": "3D-Modell",
+        "Edit 3D Model": "3D-Modell bearbeiten",
         "3D needs WebGL. You can continue editing in Design.": "Die 3D-Vorschau benötigt WebGL. Du kannst im Entwurf weiterarbeiten.",
         "3D preview": "3D-Vorschau",
         "Accept {count}": "{count} übernehmen",

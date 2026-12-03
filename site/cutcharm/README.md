@@ -180,16 +180,15 @@ as one undoable edit.
 
 ## 3D model import
 
-Choose **Add shape → Import → 3D model**. Open a self-contained GLB 2.0
+To add a new model, choose **Add shape → Import → 3D model**. Open a self-contained GLB 2.0
 file up to 512 MB, or a binary or ASCII STL or a polygonal OBJ up to
 160 MB. STL and OBJ open as static meshes. You can also choose a bundled
 sample or configure a procedural model. Click **Vectorize** to preview and
 adjust the cut silhouette and optional scoring layers.
 
-To edit a previous model trace, select one of its generated layers and open
-**Add shape → Import → 3D model** again. Update the linked layers in place or add a new
-set of layers. For a project reopened after a browser reload, reselect the
-original file if the model came from a local import.
+To edit a previous model trace, select one of its generated layers and click
+**Edit 3D Model** in **Properties**. For a project reopened after a browser
+reload, reselect the original file if the model came from a local import.
 
 For a textured OBJ, select the OBJ, its MTL files, and the referenced textures
 together. You can also open the OBJ first and use **Add MTL or textures…** in

@@ -126,7 +126,7 @@ OBJ, select MTL and textures with the model or attach them in the dialog.
 | --- | --- |
 | **ChromaCarve** | The posed mesh and materials go to the relief renderer. Scale, roll, and relief settings remain in Design. |
 | **SliceStack** | The posed mesh goes to Model Setup. Stock thickness, slicing orientation, and repairs are set there. |
-| **CutCharm** | **Vectorize** shows a live vector preview. Apply the result as cut and scoring layers. Select any related layer and reopen **3D model** from **Add shape** to update the trace or add new layers. |
+| **CutCharm** | **Vectorize** shows a live vector preview. Apply the result as new cut and scoring layers. To revise a trace, select one of its layers and click **Edit 3D Model** in **Properties**. |
 | **InlayFit** | Its bitmap and model trace editor produces editable silhouettes and tone regions. |
 
 The three-tool selector and its model handoff live in [site/shared](site/shared).

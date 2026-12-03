@@ -394,13 +394,14 @@ export function ProceduralShapeFields({ layer, onChange }: { layer: ShapeLayer; 
     </div>;
 }
 
-export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove }: {
+export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove, onEditModel }: {
     layer?: Layer;
     woods: WoodLayer[];
     woodId: string;
     onMove: (woodId: string) => void;
     onChange: (layer: Layer) => void;
     onText: (text: string, font: 'outline' | 'single') => void;
+    onEditModel?: () => void;
 }) {
     if (!layer) return <section><h2>{t("Properties")}</h2><p className="hint">{t("Select a shape on the canvas or in the list.")}</p></section>;
     const pattern = layer.type === 'shape' ? layerFillPattern(layer) : undefined;
@@ -410,6 +411,9 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
         {woods.length > 1 && <label className="field"><span>{t("Material layer")}</span><select value={woodId} onChange={e => onMove(e.currentTarget.value)}>
             {[...woods].reverse().map(wood => <option key={wood.id} value={wood.id}>{wood.name}</option>)}
         </select></label>}
+        {onEditModel && <div className="property-section">
+            <button type="button" className="suite-button" aria-haspopup="dialog" onClick={onEditModel}>{t("Edit 3D Model")}</button>
+        </div>}
         {layer.type === 'shape' && <>
             <ProceduralShapeFields layer={layer} onChange={onChange}/>
             <div className="property-section">

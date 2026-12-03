@@ -133,6 +133,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     activeWoodRef.current = activeWood.id;
     const pickerMaterial = p.woods.find(wood => wood.id === pickerMaterialId);
     const chosen = activeWood.layers.find(layer => layer.id === selected);
+    const chosenModelTrace = chosen && p.modelTraces?.find(trace => Object.values(trace.layers).includes(chosen.id));
     const chosenBridge = activeWood.bridges.find(bridge => bridge.id === selectedBridge);
     const layerCount = p.woods.reduce((sum, wood) => sum + wood.layers.length, 0);
     const bridgeCount = p.woods.reduce((sum, wood) => sum + wood.bridges.length, 0);
@@ -383,13 +384,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
 
     function append(layer: Layer, materialId = activeWood.id) {
         appendLayers([layer], materialId);
-    }
-
-    function selectModel(materialId: string) {
-        const previous = materialId === activeWood.id && chosen
-            ? p.modelTraces?.find(trace => Object.values(trace.layers).includes(chosen.id))
-            : undefined;
-        setModelImport({ materialId, trace: previous });
     }
 
     function applyModelTrace(selection: ModelSelection, artwork: TracedArtwork, vectorization: VectorizationSettings, replace: boolean) {
@@ -813,7 +807,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                         onChoose: () => chooseImport(kind, pickerMaterial.id),
                     })),
                     { id: 'model', label: t("3D model"), icon: shapeIcons.model,
-                        onChoose: () => selectModel(pickerMaterial.id) },
+                        onChoose: () => setModelImport({ materialId: pickerMaterial.id }) },
                 ] },
             ]}/>}
         {modelImport && <Suspense><ModelSelector t={t} onClose={() => setModelImport(undefined)}
@@ -1004,6 +998,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                     onChange={next => patchWood({ bridges: activeWood.bridges.map(item => item.id === next.id ? next : item) })}
                     onDelete={() => deleteBridge(chosenBridge.id)} onEdit={setEditingBridge}/> :
                     chosen ? <LayerProperties key={chosen.id} layer={chosen} woods={p.woods} woodId={activeWood.id}
+                        onEditModel={chosenModelTrace && (() => setModelImport({ materialId: activeWood.id, trace: chosenModelTrace }))}
                         onMove={woodId => placeLayer(chosen.id, { woodId, after: false })} onChange={edit} onText={(text, font) => {
                         if (chosen?.type === 'score') act(() => edit({ ...chosen, text, font, paths: textPaths(text, font === 'single') }));
                     }}/> : <WoodProperties key={activeWood.id} wood={activeWood} onChange={patchWood}/>}
