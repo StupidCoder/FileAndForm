@@ -114,26 +114,26 @@ language, register its name in `preferences.js`, add the shared strings in
 
 ### 3D model import dialog
 
-Use one dialog for opening a GLB, STL, or OBJ model and orbiting the live preview.
-For animated GLBs, users can choose an animation and scrub to a pose.
-The shared preview includes optional normal-guided subdivision of the selected pose.
-For OBJ, users can select MTL and texture files with the model or attach them
-in the preview.
-Give each tool its own output controls
-inside the same dialog.
+**Select 3D model** opens the same selector in ChromaCarve, SliceStack, and
+CutCharm. Choose a local GLB, STL, or OBJ, a bundled sample, or a procedural
+model. Procedural models expose their shape parameters in the selector.
+Animated GLBs offer animation and pose controls. Orient the preview by orbiting
+the model and optionally smooth the mesh before applying the selection. For
+OBJ, select MTL and textures with the model or attach them in the dialog.
 
-| Tool | What it gets from the import |
+| Tool | What happens when you apply the selection |
 | --- | --- |
-| **CutCharm** | A vector outline and optional scoring layers traced from the rendered pose. |
-| **ChromaCarve** | A bitmap of the rendered pose, with controls such as framing and resolution. |
-| **SliceStack** | The posed mesh for slicing. |
-| **InlayFit** | Editable silhouettes and tone regions traced from the rendered pose. |
+| **ChromaCarve** | The posed mesh and materials go to the relief renderer. Scale, roll, and relief settings remain in Design. |
+| **SliceStack** | The posed mesh goes to Model Setup. Stock thickness, slicing orientation, and repairs are set there. |
+| **CutCharm** | **Vectorize** shows a live vector preview. Apply the result as cut and scoring layers. Select any related layer and open **Select 3D model** again to update the trace or add new layers. |
+| **InlayFit** | Its bitmap and model trace editor produces editable silhouettes and tone regions. |
 
-All four tools use [the shared import dialog](site/shared/ImportDialog.tsx)
-and [3D model preview](site/shared/ModelPreview.tsx). CutCharm traces the
-rendered pose into vectors. ChromaCarve keeps the model, pose, and framing
-for its color and depth renderer. SliceStack makes cross-sections from the
-selected pose at the specified stock thickness.
+The three-tool selector and its model handoff live in [site/shared](site/shared).
+Reopen the same selector to adjust the active model. Projects save the sample
+ID, procedural parameters, or local file reference together with pose and
+smoothing settings. ChromaCarve and CutCharm projects that refer to a local
+file can reopen that file to restore the import after a browser reload.
+SliceStack stores local files with its browser working copy.
 
 ### Bitmap import dialog
 
@@ -147,8 +147,8 @@ and dialog for background bitmaps with color adjustment controls.
 
 - Offer the same sample model picker across the tools, starting with
   ChromaCarve’s AI-generated, royalty-free GLBs. Share the files, thumbnails,
-  and usage notes. Selecting a sample opens it in the same GLB dialog as a
-  local file.
+  and usage notes. Selecting a sample loads it on demand in the same model
+  selector as a local file.
 - CutCharm uses the [shared shape picker](site/shared/ShapePicker.tsx) and
   [shape icons](site/shared/shape-icons.tsx). Tools supply their choices and
   the actions those choices trigger. InlayFit shares the procedural property

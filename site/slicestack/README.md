@@ -1,9 +1,10 @@
 # SliceStack
 
 Open [SliceStack](https://fileandform.app/slicestack/) from the File & Form
-landing page. Import a GLB, STL, OBJ, or a bundled sample. The shared model
-dialog lets you orbit the model, select a GLB pose, attach OBJ materials,
-and optionally smooth the posed surface.
+landing page. Click **Select 3D model** to open a GLB, STL, OBJ, bundled
+sample, or procedural model. The same button reopens the current selection
+for adjusting the pose, geometry smoothing, OBJ materials, or procedural
+parameters before slicing.
 
 1. **Model** sets the longest side, measured stock thickness, and slicing
    direction. The preview shows the sampling planes and the estimated layer

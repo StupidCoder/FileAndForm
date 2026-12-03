@@ -1,14 +1,14 @@
-import { useId, useRef, useState } from 'react';
-import { isModelFile, isOBJMaterialFile, modelAccept } from '../../../../shared/model-files';
-import { SampleModelPicker } from '../../../../shared/SampleModelPicker';
+import { lazy, Suspense, useRef, useState } from 'react';
+import { Quaternion, Vector3 } from 'three';
+import { cameraQuaternion } from '../../../../shared/model-preview';
+import { modelSourceName, type ModelSelection, type ModelSource } from '../../../../shared/model-selection';
+import { isPrimitive } from '../../../../shared/procedural-model';
 import { sampleModels } from '../../../../shared/sample-models';
-import { getSourceModel, getModelInput, getImageAsset, setImageAsset } from '../../assets/assetStore';
+import { getSourceModel, getModelInput, getPreparedModel, getImageAsset, registerPreparedModel, removePreparedModel, setImageAsset } from '../../assets/assetStore';
 import { t } from '../../i18n';
 import { BitmapImport } from '../BitmapImport';
-import { ModelImport, type ModelInput } from '../ModelImport';
-import { useProjectStore, type BackgroundSettings, type ModelSettings, type ModelSource } from '../../state/store';
+import { useProjectStore, type BackgroundSettings, type ModelSettings } from '../../state/store';
 import { ObjRotationViewport } from '../ObjRotationViewport';
-import { ModelPoseControls } from '../../../../shared/ModelPoseControls';
 import { SplineEditor } from '../SplineEditor';
 import {
   DepthRangeField,
@@ -20,184 +20,93 @@ import {
   Toggle,
 } from '../controls';
 
-const PRIMITIVE_OPTIONS: { value: ModelSource; label: string }[] = [
-  { value: 'torus', label: 'Torus' },
-  { value: 'sphere', label: 'Sphere' },
-  { value: 'torusknot', label: 'Torus knot' },
-  { value: 'cube', label: 'Cube' },
-];
+const ModelSelector = lazy(() => import('../../../../shared/ModelSelector'));
 
 type SetModel = (mut: (m: ModelSettings) => void) => void;
 
-const sampleLabel = (source: ModelSource) => sampleModels.find(({ id }) => id.replaceAll('-', '_') === source)?.label;
-export const hasModel = (model: ModelSettings) => model.source !== 'obj' || !!getSourceModel(model.assetRef);
+function selectedModel(model: ModelSettings): ModelSelection | undefined {
+  const record = getModelInput(model.assetRef);
+  const files = record?.file ? { file: record.file, materialFiles: record.materialFiles } : undefined;
+  const orientation = cameraQuaternion(new Vector3(0, 0, 1).applyQuaternion(new Quaternion(...model.rotationQuat)));
+  if (model.selection) {
+    const source = model.selection.source;
+    const available = source.kind === 'file' && files?.file.name === source.name ? files : undefined;
+    return { recipe: { ...model.selection, orientation }, files: available };
+  }
+  const sample = sampleModels.find(({ id }) => id.replaceAll('-', '_') === model.source);
+  let source: ModelSource;
+  if (isPrimitive(model.source)) {
+    const { procTube, procP, procQ, procSquash, procBoxW, procBoxD } = model;
+    source = { kind: 'procedural', id: model.source, parameters: { procTube, procP, procQ, procSquash, procBoxW, procBoxD } };
+  } else if (sample) {
+    source = { kind: 'sample', id: sample.id };
+  } else if (model.assetRef) {
+    source = { kind: 'file', name: model.assetRef };
+  } else {
+    return undefined;
+  }
+  return { files, recipe: { source, orientation,
+    pose: { index: model.animationIndex ?? -1, seconds: model.animationTime ?? 0 },
+    smoothing: { enabled: model.smoothGeometry ?? false, segments: model.smoothingSegments ?? 4, strength: model.smoothingStrength ?? 1 },
+  } };
+}
+
+export const hasModel = (model: ModelSettings) => model.selection
+  ? JSON.stringify(getPreparedModel(model.assetRef)?.recipe) === JSON.stringify(model.selection)
+  : model.source !== 'obj' || !!getSourceModel(model.assetRef);
 export const hasBackground = (background: BackgroundSettings) => background.type === 'solid' ||
   (background.type === 'image' ? !!getImageAsset(background.image.assetRef) : hasModel(background.model));
 
 export function describeModel(model: ModelSettings) {
-  if (model.source === 'obj') {
-    if (!model.assetRef) return t('No model selected');
-    return hasModel(model) ? model.assetRef : t('Model needs reopening');
-  }
-  return t(PRIMITIVE_OPTIONS.find(option => option.value === model.source)?.label ?? sampleLabel(model.source) ?? 'Model');
+  const selection = selectedModel(model);
+  return selection ? hasModel(model) ? modelSourceName(selection.recipe.source, t) : t('Model needs reopening') : t('No model selected');
 }
 
-function ModelSourcePicker({
-  model,
-  setModel,
-  bumpAssets,
-}: {
-  model: ModelSettings;
-  setModel: SetModel;
-  bumpAssets: () => void;
-}) {
-  const output = useProjectStore((s) => s.project.output);
-  useProjectStore((s) => s.assetVersion);
-  const sourceId = useId();
-  const localInput = useRef<HTMLInputElement>(null);
-  const [dialog, setDialog] = useState<ModelInput>();
-  const [samplePicker, setSamplePicker] = useState(false);
-  const [error, setError] = useState('');
-  const existing = model.source === 'obj' ? getModelInput(model.assetRef) : undefined;
-  const legacy = sampleLabel(model.source);
-  return (
-    <>
-      <div className="asset-controls">
-        <input ref={localInput} type="file" accept={modelAccept} multiple hidden onChange={event => {
-          const files = Array.from(event.currentTarget.files ?? []);
-          event.currentTarget.value = '';
-          if (!files.length) return;
-          const primary = files.filter(isModelFile);
-          if (primary.length !== 1) {
-            setError('Choose one GLB, STL or OBJ model, with any MTL and textures for an OBJ.');
-            return;
-          }
-          setError('');
-          setDialog({ file: primary[0], materialFiles: files.filter(isOBJMaterialFile) });
-        }}/>
-        <button className="suite-button relief-primary" type="button" onClick={() => localInput.current?.click()}>{t("Open 3D model")}</button>
-        <button className="suite-button" type="button" onClick={() => { setError(''); setSamplePicker(true); }}>{t("3D model samples")}</button>
-      </div>
-      <div className="field">
-        <label className="field__label" htmlFor={sourceId}>{t("Model source")}</label>
-        <select
-          id={sourceId}
-          value={model.source}
-          onChange={(e) =>
-            // Switching to a different model resets the gizmo orientation so the
-            // new model shows in its default pose (not the previous orbit).
-            setModel((m) => {
-              m.source = e.target.value as ModelSource;
-              m.rotationQuat = [0, 0, 0, 1];
-              m.roll = 0;
-            })
-          }
-        >
-          <option value="obj">{t("Imported model")}</option>
-          <optgroup label={t("Primitives")}>
-            {PRIMITIVE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{t(o.label)}</option>
-            ))}
-          </optgroup>
-          {legacy && <option value={model.source}>{t(legacy)}</option>}
-        </select>
-      </div>
-      {model.source === 'obj' && model.assetRef && !existing && <p className="muted">{t('Reopen {file} to restore the model.', { file: model.assetRef })}</p>}
-      {existing && <button type="button" onClick={() => setDialog(existing)}>{t('Edit model import…')}</button>}
-      {error && <p className="warn" role="alert">{t(error)}</p>}
-      {samplePicker && <SampleModelPicker t={t} onClose={() => setSamplePicker(false)} onSelect={(file, id) => {
-        setSamplePicker(false);
-        setDialog({ file: new File([file], `${id}.glb`, { type: file.type }) });
-      }}/>}
-      {dialog && <ModelImport input={dialog} model={model} aspect={output.widthMm / Math.max(1, output.heightMm)}
-        onClose={() => setDialog(undefined)} onImport={settings => {
-          setModel(m => Object.assign(m, settings));
-          bumpAssets();
-          setDialog(undefined);
-        }}/>}
-    </>
-  );
+function ModelSourcePicker({ model, setModel, bumpAssets }: { model: ModelSettings; setModel: SetModel; bumpAssets: () => void }) {
+  const [dialog, setDialog] = useState(false);
+  return <>
+    <button className="suite-button relief-primary" type="button" onClick={() => setDialog(true)}>{t('Select 3D model')}</button>
+    {dialog && <Suspense><ModelSelector initial={selectedModel(model)} t={t} onClose={() => setDialog(false)}
+      onApply={prepared => {
+        const { recipe } = prepared;
+        const prior = selectedModel(model);
+        const sameSource = prior && JSON.stringify(prior.recipe.source) === JSON.stringify(recipe.source);
+        const assetRef = crypto.randomUUID();
+        registerPreparedModel(assetRef, prepared);
+        const direction = new Vector3(0, 0, 1).applyQuaternion(new Quaternion(...recipe.orientation));
+        setModel(m => {
+          m.source = 'obj';
+          m.assetRef = assetRef;
+          m.selection = recipe;
+          m.rotationQuat = cameraQuaternion(direction, m.roll ?? 0);
+          m.animationIndex = recipe.pose.index;
+          m.animationTime = recipe.pose.seconds;
+          m.smoothGeometry = recipe.smoothing.enabled;
+          m.smoothingSegments = recipe.smoothing.segments;
+          m.smoothingStrength = recipe.smoothing.strength;
+          if (!sameSource || m.useModelColors === undefined) m.useModelColors = prepared.model.hasModelColors;
+        });
+        const { foreground, background } = useProjectStore.getState().project;
+        if (model.selection && model.assetRef !== foreground.model.assetRef && model.assetRef !== background.model.assetRef)
+          removePreparedModel(model.assetRef);
+        bumpAssets();
+        setDialog(false);
+      }}/></Suspense>}
+  </>;
 }
 
 function ModelPose({ model, setModel }: { model: ModelSettings; setModel: SetModel }) {
   const aspect = useProjectStore(s => Math.max(.4, Math.min(2.5, s.project.output.widthMm / s.project.output.heightMm)));
-  useProjectStore(s => s.assetVersion);
-  const gltf = model.source === 'obj' ? getSourceModel(model.assetRef) : undefined;
   const width = Math.min(248, 220 * aspect);
   const height = Math.min(220, width / aspect);
-  return (
-    <>
-      {gltf && <ModelPoseControls animations={gltf.animations}
-        pose={{ index: model.animationIndex ?? -1, seconds: model.animationTime ?? 0 }} t={t}
-        onChange={(animationIndex, animationTime) => setModel(m => Object.assign(m, { animationIndex, animationTime }))}/>}
-      <ObjRotationViewport model={model}
-        onQuat={q => setModel(m => void (m.rotationQuat = q))}
-        onScale={scale => setModel(m => void (m.scale = scale))}
-        width={Math.round(width)} height={Math.round(height)}/>
-      <Slider label="Roll" value={model.roll ?? 0} min={-180} max={180} step={1}
-        format={v => `${Math.round(v)}°`} onChange={v => setModel(m => void (m.roll = v))}/>
-      {(model.source === 'torus' || model.source === 'torusknot') && (
-        <Slider
-          label="Tube thickness"
-          value={model.procTube}
-          min={0.02}
-          max={0.4}
-          step={0.01}
-          onChange={(v) => setModel((m) => void (m.procTube = v))}
-        />
-      )}
-      {model.source === 'torusknot' && (
-        <div className="row">
-          <NumberField
-            label="Winding p"
-            value={model.procP}
-            min={1}
-            max={12}
-            step={1}
-            onChange={(v) => setModel((m) => void (m.procP = Math.round(v)))}
-          />
-          <NumberField
-            label="Winding q"
-            value={model.procQ}
-            min={1}
-            max={12}
-            step={1}
-            onChange={(v) => setModel((m) => void (m.procQ = Math.round(v)))}
-          />
-        </div>
-      )}
-      {model.source === 'sphere' && (
-        <Slider
-          label="Squash"
-          value={model.procSquash}
-          min={0.2}
-          max={3}
-          step={0.05}
-          onChange={(v) => setModel((m) => void (m.procSquash = v))}
-        />
-      )}
-      {model.source === 'cube' && (
-        <div className="row">
-          <NumberField
-            label="Width"
-            value={model.procBoxW}
-            min={0.1}
-            max={5}
-            step={0.1}
-            onChange={(v) => setModel((m) => void (m.procBoxW = v))}
-          />
-          <NumberField
-            label="Depth"
-            value={model.procBoxD}
-            min={0.1}
-            max={5}
-            step={0.1}
-            onChange={(v) => setModel((m) => void (m.procBoxD = v))}
-          />
-        </div>
-      )}
-    </>
-  );
+  return <>
+    <ObjRotationViewport model={model}
+      onQuat={q => setModel(m => { m.rotationQuat = q; })}
+      onScale={scale => setModel(m => { m.scale = scale; })}
+      width={Math.round(width)} height={Math.round(height)}/>
+    <Slider label="Roll" value={model.roll ?? 0} min={-180} max={180} step={1}
+      format={v => `${Math.round(v)}°`} onChange={v => setModel(m => { m.roll = v; })}/>
+  </>;
 }
 
 /**

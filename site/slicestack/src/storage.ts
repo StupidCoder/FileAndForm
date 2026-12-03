@@ -1,3 +1,4 @@
+import { defaultSmoothing, validModelRecipe, type ModelRecipe, type ModelSelection } from '../../shared/model-selection';
 import type { GeometrySmoothing } from '../../shared/model-preview';
 import { validSheetSettings, type SheetSettings } from './geometry/sheetSettings';
 import { validMarkingSettings, type MarkingSettings } from './geometry/markingSettings';
@@ -10,7 +11,8 @@ export interface SlicePose {
 
 export interface SlicesDocument {
   version: 1;
-  source: ModelFile;
+  source?: ModelFile;
+  selection?: ModelRecipe;
   materialFiles?: ModelFile[];
   smoothing?: GeometrySmoothing;
   pose: SlicePose;
@@ -23,6 +25,20 @@ export interface SlicesDocument {
 
 type ModelFile = { name: string; data: Blob };
 const isModelFile = (file: ModelFile | undefined) => !!file && typeof file.name === 'string' && file.data instanceof Blob;
+
+const restoreFile = ({ name, data }: ModelFile) => data instanceof File && data.name === name ? data :
+  new File([data], name, { type: data.type });
+
+export function selectionFromDocument(document: SlicesDocument): ModelSelection {
+  const { source, materialFiles, pose, viewQuaternion, smoothing } = document;
+  return {
+    recipe: document.selection ?? {
+      source: { kind: 'file', name: source!.name }, pose: { index: pose.animationIndex, seconds: pose.animationTime },
+      smoothing: smoothing ?? defaultSmoothing, orientation: viewQuaternion,
+    },
+    files: source ? { file: restoreFile(source), materialFiles: materialFiles?.map(restoreFile) } : undefined,
+  };
+}
 
 const CURRENT = 'current';
 let database: Promise<IDBDatabase> | undefined;
@@ -65,7 +81,8 @@ export async function readSlicesDocument(): Promise<SlicesDocument | undefined> 
   });
   if (result === undefined) return undefined;
   const doc = result as SlicesDocument;
-  if (doc?.version !== 1 || !isModelFile(doc.source)
+  if (doc?.version !== 1 || (doc.selection !== undefined && !validModelRecipe(doc.selection))
+    || ((!doc.selection || doc.selection.source.kind === 'file') && !isModelFile(doc.source))
     || (doc.materialFiles !== undefined && (!Array.isArray(doc.materialFiles) || !doc.materialFiles.every(isModelFile)))
     || !Number.isInteger(doc.pose?.animationIndex) || doc.pose.animationIndex < -1
     || !Number.isFinite(doc.pose.animationTime) || doc.pose.animationTime < 0

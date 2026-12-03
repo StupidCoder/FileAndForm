@@ -1,6 +1,6 @@
 import { t } from './i18n';
 import { useLanguage } from '../../shared/locale';
-import { useState, useEffect, useRef, useCallback, useMemo, type PointerEvent as ReactPointerEvent } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
@@ -14,17 +14,19 @@ import { Preview } from './Preview';
 import { perimeter } from './perimeter';
 import { useGeometry, bridgeSuggestions } from './useGeometry';
 import { LayerStack, LayerProperties, WoodProperties, Num, type LayerDrop } from './EditorControls';
-import { TraceImport, type TraceSource } from './TraceImport';
+import { TraceImport, traceLayer, type TraceSource } from './TraceImport';
 import { ShapePicker } from '../../shared/ShapePicker';
-import { SampleModelPicker } from '../../shared/SampleModelPicker';
+import type { ModelFiles, ModelSelection } from '../../shared/model-recipe';
+import type { TracedArtwork, VectorizationSettings } from '../../shared/TraceDialog';
+import type { ModelTrace } from './ModelTrace';
 import { shapeIcons } from '../../shared/shape-icons';
-import { isModelFile, isOBJMaterialFile, modelAccept } from '../../shared/model-files';
 import { ProjectToolbar } from './ProjectToolbar';
 import { mountHeader } from '../../shared/header.js';
 import { mountFooter } from '../../shared/footer.js';
 import '../../shared/editor-header.css';
 import './style.css';
 
+const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
 const brandMark = new URL('./ornament-mark.svg', import.meta.url).href;
 const recoveryKey = 'playground-ornament-v2';
 const recoveryDirtyKey = 'cutcharm.recoveryDirty';
@@ -39,7 +41,6 @@ const importOptions = {
     bitmap: { label: "Bitmap (PNG, JPG)", accept: 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp' },
     svg: { label: "Vector (SVG)", accept: '.svg,image/svg+xml' },
     scoring: { label: "Vector as scoring (SVG)", accept: '.svg,image/svg+xml' },
-    model: { label: "3D model (GLB, STL, OBJ)", accept: modelAccept },
 } as const;
 type ImportKind = keyof typeof importOptions;
 type ImportRequest = { materialId: string; kind: ImportKind };
@@ -112,7 +113,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [guides, setGuides] = useState<Partial<Point>>({});
     const [searchingBridges, setSearchingBridges] = useState(false);
     const [pickerMaterialId, setPickerMaterialId] = useState<string>();
-    const [sampleMaterialId, setSampleMaterialId] = useState<string>();
+    const [modelImport, setModelImport] = useState<{ materialId: string; trace?: ModelTrace }>();
+    const modelFiles = useRef(new Map<string, ModelFiles>());
     const [traceSource, setTraceSource] = useState<TraceSource & { materialId: string }>();
     const undo = useRef<Project[]>([]), redo = useRef<Project[]>([]);
     const svg = useRef<SVGSVGElement>(null);
@@ -305,7 +307,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             const isField = event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]');
-            if (event.defaultPrevented || isField || pickerMaterial || sampleMaterialId || traceSource || exitDialog.current?.open) return;
+            if (event.defaultPrevented || isField || pickerMaterial || modelImport || traceSource || exitDialog.current?.open) return;
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
                 event.preventDefault();
                 applyHistory(!event.shiftKey);
@@ -383,6 +385,60 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         appendLayers([layer], materialId);
     }
 
+    function selectModel() {
+        const previous = chosen && p.modelTraces?.find(trace => Object.values(trace.layers).includes(chosen.id));
+        setModelImport({ materialId: activeWood.id, trace: previous });
+    }
+
+    function applyModelTrace(selection: ModelSelection, artwork: TracedArtwork, vectorization: VectorizationSettings, replace: boolean) {
+        if (!modelImport) return;
+        const previous = replace ? modelImport.trace : undefined;
+        const knownLayers = new Map(p.woods.flatMap(wood => wood.layers.map(layer => [layer.id, layer] as const)));
+        const replacements = new Map<string, Layer>();
+        const additions: Layer[] = [];
+        const related: Record<string, string> = {};
+        for (const region of artwork.regions) {
+            const generated = traceLayer(artwork, region);
+            const id = previous?.layers[region.key];
+            const existing = id ? knownLayers.get(id) : undefined;
+            if (existing?.type === 'shape' && generated.type === 'shape') {
+                const size = clamp(existing.size * generated.size / previous!.vectorization.settings.size, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE);
+                replacements.set(existing.id, { ...existing, size, paths: generated.paths, svgViewBox: generated.svgViewBox });
+                related[region.key] = existing.id;
+            } else if (existing?.type === 'score' && generated.type === 'score') {
+                replacements.set(existing.id, { ...existing, paths: generated.paths });
+                related[region.key] = existing.id;
+            } else {
+                additions.push(generated);
+                related[region.key] = generated.id;
+            }
+        }
+        const replaced = new Set(previous ? Object.values(previous.layers) : []);
+        const woods = p.woods.map(wood => ({
+            ...wood,
+            layers: [
+                ...wood.layers.flatMap(layer => {
+                    const next = replacements.get(layer.id);
+                    return next ? [next] : replaced.has(layer.id) ? [] : [layer];
+                }),
+                ...(wood.id === modelImport.materialId ? additions : []),
+            ],
+        }));
+        const visibleIds = new Set(woods.flatMap(wood => wood.layers.map(layer => layer.id)));
+        if (visibleIds.size > 40) throw Error('This project has reached the 40-shape limit.');
+        const traces = p.modelTraces?.filter(trace => trace !== previous && Object.values(trace.layers).some(id => visibleIds.has(id))) ?? [];
+        // Each revision keeps its source association so Undo restores the previous import settings and file.
+        const id = uid();
+        traces.push({ id, model: selection.recipe, vectorization, layers: related });
+        if (selection.files) modelFiles.current.set(id, selection.files);
+        update({ ...p, woods, modelTraces: traces });
+        setWoodId(modelImport.materialId);
+        selectLayer(Object.values(related)[0]);
+        setModelImport(undefined);
+        selectView('material');
+        if (!previous) fitPending.current = true;
+    }
+
     function addWood() {
         if (p.woods.length >= WOOD_LIMIT) return;
         let number = p.woods.length + 1;
@@ -446,7 +502,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         const input = file.current!;
         importRequest.current = { kind, materialId };
         input.accept = importOptions[kind].accept;
-        input.multiple = kind === 'model';
         input.click();
     }
 
@@ -458,13 +513,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         input.value = '';
         if (!source || !request) return;
         const { kind, materialId } = request;
-        if (kind === 'model') {
-            const models = files.filter(isModelFile);
-            if (models.length !== 1) { setMessage('Select one GLB, STL or OBJ model.'); return; }
-            const [file] = models;
-            setTraceSource({ kind, file, materialId, materialFiles: files.filter(isOBJMaterialFile) });
-            return;
-        }
         if (kind === 'bitmap') {
             setTraceSource({ kind, file: source, materialId });
             return;
@@ -762,15 +810,17 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                         id: kind, label: t(importOptions[kind].label), icon: shapeIcons[kind],
                         onChoose: () => chooseImport(kind, pickerMaterial.id),
                     })),
-                    { id: 'sample-models', label: t("3D model samples"), icon: shapeIcons.model,
-                        onChoose: () => setSampleMaterialId(pickerMaterial.id) },
                 ] },
             ]}/>}
-        {sampleMaterialId && <SampleModelPicker t={t} onClose={() => setSampleMaterialId(undefined)}
-            onSelect={file => {
-                setTraceSource({ kind: 'model', file, materialId: sampleMaterialId });
-                setSampleMaterialId(undefined);
-            }}/>}
+        {modelImport && <Suspense><ModelSelector t={t} onClose={() => setModelImport(undefined)}
+            initial={modelImport.trace && { recipe: modelImport.trace.model, files: modelFiles.current.get(modelImport.trace.id) }}
+            vector={{
+                slots: 40 - layerCount,
+                replaceSlots: modelImport.trace && p.woods.flatMap(wood => wood.layers)
+                    .filter(layer => Object.values(modelImport.trace!.layers).includes(layer.id)).length,
+                configuration: modelImport.trace?.vectorization,
+                onApply: (selection, artwork, configuration, replace) => act(() => applyModelTrace(selection, artwork, configuration, replace)),
+            }}/></Suspense>}
         {traceSource && <TraceImport source={traceSource} slots={40 - layerCount} onClose={() => setTraceSource(undefined)} onImport={layers => act(() => {
             appendLayers(layers, traceSource.materialId);
             fitPending.current = true;
@@ -846,6 +896,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                             {t("Add shape")}
                         </button>
+                        <button type="button" className="suite-button" onClick={selectModel}>{t('Select 3D model')}</button>
                         <div className="tabs" aria-label={t("Views")}>
                             <button aria-pressed={view === 'material'} onClick={() => selectView('material')}>{t("Design")}</button>
                             <button aria-pressed={view === 'cut'} onClick={() => selectView('cut')}>{t("Cut layout")}</button>

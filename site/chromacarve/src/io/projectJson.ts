@@ -1,3 +1,4 @@
+import { validModelRecipe } from '../../../shared/model-selection';
 import { migrateFill, PROJECT_SCHEMA_VERSION, type Project } from '../state/store';
 
 /** Download the project settings as JSON (binary assets are referenced by name only). */
@@ -22,6 +23,9 @@ export async function importProjectJson(file: File): Promise<Project> {
   const project = (obj?.project ?? obj) as Project;
   if (!project?.output || !project?.background || !project?.border || !project?.foreground) {
     throw new Error('Not a valid ChromaCarve project file.');
+  }
+  for (const { model } of [project.foreground, project.background]) {
+    if (model.selection !== undefined && !validModelRecipe(model.selection)) throw new Error('Invalid 3D model selection.');
   }
   // Migrate legacy fills (2D marble/noise -> volumetric stone/solid, wood
   // microReliefAmount -> microRelief) everywhere a Fill can appear.

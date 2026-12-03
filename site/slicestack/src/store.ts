@@ -3,8 +3,8 @@ import { validMarkingSettings, type MarkingSettings } from './geometry/markingSe
 import { create } from 'zustand';
 import { smoothModel } from '../../shared/model-smoothing';
 import type { ModelAsset, PosedModel } from '../../shared/posed-model';
-import { parseModelFile } from '../../shared/model-file';
-import { readSlicesDocument, saveSlicesDocument, type SlicePose, type SlicesDocument } from './storage';
+import { defaultPose, defaultSmoothing, loadModelSelection, type PreparedModel } from '../../shared/model-selection';
+import { readSlicesDocument, saveSlicesDocument, selectionFromDocument, type SlicePose, type SlicesDocument } from './storage';
 import { DEFAULT_MIN_FEATURE_MM, DEFAULT_SLICE_SETUP, validSliceSetup, type SliceSetup, type LayerRepair } from './geometry/types';
 
 interface SlicesState {
@@ -39,19 +39,14 @@ function sample(model: PosedModel, pose: SlicePose, smoothing: SlicesDocument['s
   return smoothing?.enabled ? smoothModel(asset, smoothing.segments, smoothing.strength) : asset;
 }
 
-async function install(document: SlicesDocument, token: number): Promise<void> {
-  const source = new File([document.source.data], document.source.name, { type: document.source.data.type });
-  const materials = document.materialFiles?.map(({ name, data }) => new File([data], name, { type: data.type }));
-  const model = await parseModelFile(source, materials);
+async function install(document: SlicesDocument, token: number, prepared?: PreparedModel): Promise<void> {
+  const { model, asset } = prepared ?? await loadModelSelection(selectionFromDocument(document));
   if (token !== operation) { model.dispose(); return; }
   const clip = model.animations[document.pose.animationIndex];
   const pose = {
     animationIndex: clip ? document.pose.animationIndex : -1,
     animationTime: clip ? Math.min(document.pose.animationTime, clip.duration) : 0,
   };
-  let asset: ModelAsset;
-  try { asset = sample(model, pose, document.smoothing); }
-  catch (error) { model.dispose(); throw error; }
   const previous = useSlicesStore.getState().model;
   const setup = document.setup ?? DEFAULT_SLICE_SETUP;
   // Legacy omissions are tied to the unfiltered piece IDs.
@@ -81,29 +76,47 @@ export function initializeSlices(): Promise<void> {
   return initializing;
 }
 
-export async function importSlicesModel(file: File, materialFiles: File[] = [], options: {
-  pose?: SlicePose; setup?: SliceSetup; viewQuaternion?: SlicesDocument['viewQuaternion']; smoothing?: SlicesDocument['smoothing'];
-  editing?: SlicesDocument;
-} = {}) {
+export function applySelectedModel(prepared: PreparedModel, previous?: SlicesDocument) {
+  const { recipe, files } = prepared;
+  const previousSelection = previous && selectionFromDocument(previous);
+  const priorSource = previousSelection?.recipe.source;
+  const sameSource = priorSource?.kind === 'procedural' && recipe.source.kind === 'procedural'
+    ? priorSource.id === recipe.source.id
+    : !!priorSource && JSON.stringify(priorSource) === JSON.stringify(recipe.source) && previousSelection?.files?.file === files?.file;
+  const sameFiles = files?.file === previousSelection?.files?.file &&
+    (files?.materialFiles ?? []).length === (previousSelection?.files?.materialFiles ?? []).length &&
+    (files?.materialFiles ?? []).every((file, index) => file === previousSelection?.files?.materialFiles?.[index]);
+  const sameGeometry = previousSelection && sameFiles &&
+    JSON.stringify(recipe.source) === JSON.stringify(previousSelection.recipe.source) &&
+    JSON.stringify(recipe.pose) === JSON.stringify(previousSelection.recipe.pose) &&
+    ((!recipe.smoothing.enabled && !previousSelection.recipe.smoothing.enabled) ||
+      JSON.stringify(recipe.smoothing) === JSON.stringify(previousSelection.recipe.smoothing));
+  return install({
+    ...previous, version: 1, selection: recipe,
+    source: files && { name: files.file.name, data: files.file },
+    materialFiles: files?.materialFiles?.map(file => ({ name: file.name, data: file })),
+    pose: { animationIndex: recipe.pose.index, animationTime: recipe.pose.seconds },
+    viewQuaternion: recipe.orientation,
+    setup: sameSource && previous?.setup ? (sameGeometry ? previous.setup : { ...previous.setup, layerRepairs: undefined }) : {
+      ...DEFAULT_SLICE_SETUP,
+      thicknessMm: previous?.setup?.thicknessMm ?? DEFAULT_SLICE_SETUP.thicknessMm,
+      minimumFeatureMm: previous?.setup?.minimumFeatureMm ?? DEFAULT_MIN_FEATURE_MM,
+    },
+    smoothing: recipe.smoothing,
+    omittedPieceIds: sameGeometry ? previous?.omittedPieceIds : undefined,
+  }, ++operation, prepared);
+}
+
+export async function importSlicesModel(file: File, materialFiles: File[] = []) {
   const token = ++operation;
   useSlicesStore.setState({ busy: true, error: undefined });
   try {
-    const previous = options.editing;
-    const pose = options.pose ?? { animationIndex: -1, animationTime: 0 };
-    const sameGeometry = previous && pose.animationIndex === previous.pose.animationIndex &&
-      pose.animationTime === previous.pose.animationTime && JSON.stringify(options.setup) === JSON.stringify(previous.setup) &&
-      ((!options.smoothing?.enabled && !previous.smoothing?.enabled) ||
-        JSON.stringify(options.smoothing) === JSON.stringify(previous.smoothing));
-    await install({
-      ...previous,
-      version: 1, source: { name: file.name, data: file },
-      materialFiles: materialFiles.map(file => ({ name: file.name, data: file })),
-      pose,
-      viewQuaternion: options.viewQuaternion ?? [0, 0, 0, 1],
-      setup: options.setup && (sameGeometry ? options.setup : { ...options.setup, layerRepairs: undefined }),
-      smoothing: options.smoothing,
-      omittedPieceIds: sameGeometry ? previous.omittedPieceIds : undefined,
-    }, token);
+    const prepared = await loadModelSelection({
+      files: { file, materialFiles },
+      recipe: { source: { kind: 'file', name: file.name }, pose: defaultPose, orientation: [0, 0, 0, 1], smoothing: defaultSmoothing },
+    });
+    if (token !== operation) { prepared.model.dispose(); return; }
+    await applySelectedModel(prepared);
   } catch (error) {
     if (token === operation) useSlicesStore.setState({ busy: false, error: message(error) });
   }
@@ -118,7 +131,10 @@ export function setSlicesPose(pose: SlicePose) {
     animationTime: clip && Number.isFinite(pose.animationTime) ? Math.max(0, Math.min(pose.animationTime, clip.duration)) : 0,
   };
   if (normalized.animationIndex === document.pose.animationIndex && normalized.animationTime === document.pose.animationTime) return;
-  const next = { ...document, pose: normalized, omittedPieceIds: [],
+  const selection = document.selection && {
+    ...document.selection, pose: { index: normalized.animationIndex, seconds: normalized.animationTime },
+  };
+  const next = { ...document, selection, pose: normalized, omittedPieceIds: [],
     setup: document.setup && { ...document.setup, layerRepairs: undefined } };
   try {
     const asset = sample(model, normalized, document.smoothing);

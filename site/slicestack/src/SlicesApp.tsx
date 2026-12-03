@@ -1,16 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ModelPoseControls } from '../../shared/ModelPoseControls';
+import { Vector3 } from 'three';
+import { modelSourceName } from '../../shared/model-selection';
 import { ProjectButton } from '../../shared/ProjectButton';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
-import { SampleModelPicker } from '../../shared/SampleModelPicker';
 import { useLanguage } from '../../shared/locale';
-import { isModelFile, isOBJMaterialFile, modelAccept } from '../../shared/model-files';
 import type { ModelAsset } from '../../shared/posed-model';
 import { CuttingSheets } from './CuttingSheets';
 import { ModelViewport } from './ModelViewport';
 import { PhysicalSetup } from './PhysicalSetup';
-import { SliceImport, type SliceInputFile } from './SliceImport';
 import { StackReview, type Selection } from './StackReview';
 import type { StackCamera } from './StackViewport';
 import { DEFAULT_MARKINGS } from './geometry/markingSettings';
@@ -18,23 +16,24 @@ import { omitPieces } from './geometry/omissions';
 import { DEFAULT_SHEETS } from './geometry/sheetSettings';
 import { DEFAULT_SLICE_SETUP, type SliceResult, type SliceSetup } from './geometry/types';
 import { t } from './i18n';
-import { initializeSlices, setSheetSettings, setSlicesPose, useSlicesStore } from './store';
+import { applySelectedModel, initializeSlices, setSheetSettings, useSlicesStore } from './store';
+import { selectionFromDocument } from './storage';
 import { useSlicing } from './useSlicing';
 import { workbenchPlan } from './workbench-plan';
 
+const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
 const views = [['model', 'Model'], ['stack', 'Stack'], ['cut', 'Cut layout']] as const;
 type View = typeof views[number][0];
 
 export default function SlicesApp({ toolbar }: { toolbar: Element }) {
   useLanguage();
-  const { asset, model, document, busy, error, saveStatus } = useSlicesStore();
+  const { asset, document, busy, error, saveStatus } = useSlicesStore();
   const [showColors, setShowColors] = useState(true);
   const [view, setView] = useState<View>('model');
   const [selection, select] = useState<Selection>();
-  const [importing, setImporting] = useState<SliceInputFile>();
-  const [samples, setSamples] = useState(false);
-  const [fileError, setFileError] = useState('');
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const source = document ? selectionFromDocument(document) : undefined;
+  const sourceName = source ? modelSourceName(source.recipe.source, t) : '';
   const camera = useRef<StackCamera | undefined>(undefined);
   const lastResult = useRef<{ asset: ModelAsset; setup: SliceSetup; result: SliceResult }>(undefined);
   useEffect(() => { void initializeSlices(); }, []);
@@ -51,30 +50,10 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
   const pending = computation.status === 'running' || computation.status === 'queued';
   const canCut = !!computation.result?.valid && !!retained?.pieceCount && !!retained.assembly && !retained.assembly.error;
   const plan = useMemo(() => asset && workbenchPlan(asset, setup, computation.result), [asset, setup, computation.result]);
-  const open = () => fileInput.current?.click();
 
   function go(next: View) {
     setView(next);
     if (window.matchMedia('(max-width: 720px)').matches) window.scrollTo(0, 0);
-  }
-
-  function selectFiles(input: HTMLInputElement) {
-    const files = [...input.files ?? []];
-    input.value = '';
-    if (!files.length) return;
-    const source = files.filter(isModelFile);
-    if (source.length !== 1) {
-      setFileError('Choose one GLB, STL or OBJ model, with any MTL and textures for an OBJ.');
-      return;
-    }
-    setFileError('');
-    setImporting({ file: source[0], materialFiles: files.filter(isOBJMaterialFile) });
-  }
-
-  function editImport() {
-    if (!document) return;
-    const restoreFile = ({ name, data }: { name: string; data: Blob }) => new File([data], name, { type: data.type });
-    setImporting({ file: restoreFile(document.source), materialFiles: document.materialFiles?.map(restoreFile), editing: document });
   }
 
   function reviewIssues() {
@@ -86,17 +65,10 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
   const modelControls = <aside className="slices-sidebar" aria-label={t('Model settings')}>
     <section className="workbench-panel" aria-labelledby="source-heading">
       <h2 id="source-heading">{t('Source model')}</h2>
-      {document && <p className="slices-filename" title={document.source.name}>{document.source.name}</p>}
-      <div className="slices-source-actions">
-        <button type="button" className="suite-button" disabled={busy} onClick={open}>{t(document ? 'Replace model' : 'Choose model')}</button>
-        <button type="button" className="suite-button" disabled={busy} onClick={() => setSamples(true)}>{t('3D model samples')}</button>
-      </div>
-      {(fileError || error) && <p className="warn" role="alert">{t(fileError || error || '')}</p>}
+      {document && <p className="slices-filename" title={sourceName}>{sourceName}</p>}
+      <button type="button" className="suite-button" disabled={busy} onClick={() => setImporting(true)}>{t('Select 3D model')}</button>
+      {error && <p className="warn" role="alert">{t(error)}</p>}
       {document && <>
-        {model && <ModelPoseControls animations={model.animations} t={t}
-          pose={{ index: document.pose.animationIndex, seconds: document.pose.animationTime }}
-          onChange={(animationIndex, animationTime) => setSlicesPose({ animationIndex, animationTime })}/>}
-        <button type="button" disabled={busy} onClick={editImport}>{t('Edit model import…')}</button>
         {asset?.materials && <label className="toggle">
           <input type="checkbox" checked={showColors} onChange={event => setShowColors(event.currentTarget.checked)}/>
           {t('Show model colors')}</label>}
@@ -110,12 +82,10 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
 
   return <>
     {createPortal(<div className="project-toolbar" role="group" aria-label={t('Project controls')}>
-      <div className="project-tools"><ProjectButton icon="open" label={t('Open 3D model')} onClick={open} disabled={busy}/></div>
       <div className="project-tools project-exit">
         <ProjectButton icon="exit" label={t('Exit SliceStack')} onClick={() => window.location.assign('/')}/>
       </div>
     </div>, toolbar)}
-    <input ref={fileInput} type="file" accept={modelAccept} multiple hidden onChange={event => selectFiles(event.currentTarget)}/>
     <div className="slice-workbench">
       <WorkspaceTabs prefix="slices" label={t('SliceStack workflow')} active={view} onSelect={go}
         tabs={views.map(([id, label]) => ({ id, label: t(label), disabled: !asset && id !== 'model' }))}/>
@@ -124,14 +94,13 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
           {modelControls}
           <section className="slices-preview model-stage" aria-label={t('Model preview')} aria-busy={busy}>
             {asset && document ? <>
-              <ModelViewport key={document.source.name} asset={asset} setup={setup} plan={plan}
+              <ModelViewport key={sourceName} asset={asset} setup={setup} plan={plan}
                 viewQuaternion={document.viewQuaternion} showColors={showColors}/>
               <p className="slices-preview-help">{t('Drag to orbit · Scroll to zoom · Right-drag to pan')}</p>
             </> : <div className="slices-empty">
               <span className="slicestack-mark" aria-hidden="true"/>
               <h2>{t('Slice a 3D model')}</h2>
               <p>{t('Open a GLB, STL or OBJ to make cutting sheets for a stacked model.')}</p>
-              <button type="button" className="suite-button" disabled={busy} onClick={open}>{t('Open model')}</button>
             </div>}
             {busy && <div className="slices-busy" role="status">{t('Opening model…')}</div>}
           </section>
@@ -152,7 +121,7 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
         {view === 'cut' && asset && document && (
           canCut && retained ? <CuttingSheets result={retained} settings={document.sheetSettings ?? DEFAULT_SHEETS}
             markingSettings={document.markingSettings ?? DEFAULT_MARKINGS} onSettingsChange={setSheetSettings}
-            exportContext={{ sourceName: document.source.name, setup, omittedIds: document.omittedPieceIds ?? [] }}
+            exportContext={{ sourceName, setup, omittedIds: document.omittedPieceIds ?? [] }}
             onLocatePiece={(piece, layer) => { select({ piece, layer }); go('stack'); }}/>
             : <section className="slices-empty workbench-message">
               <h2>{t(pending ? 'Preparing stack…' : 'Review your stack first')}</h2>
@@ -163,10 +132,14 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
         )}
       </div>
     </div>
-    {samples && <SampleModelPicker t={t} onClose={() => setSamples(false)} onSelect={file => {
-      setSamples(false); setFileError(''); setImporting({ file });
-    }}/>}
-    {importing && <SliceImport input={importing} thickness={setup.thicknessMm} minimumFeatureMm={setup.minimumFeatureMm} onClose={() => setImporting(undefined)}
-      onApply={() => { camera.current = undefined; select(undefined); setImporting(undefined); go('model'); }}/>}
+    {importing && <Suspense><ModelSelector initial={source} initialDirection={new Vector3(1, .6, 1.3).normalize()}
+      t={t} allowWithoutPreview onClose={() => setImporting(false)}
+      onApply={prepared => {
+        void applySelectedModel(prepared, document);
+        camera.current = undefined;
+        select(undefined);
+        setImporting(false);
+        go('model');
+      }}/></Suspense>}
   </>;
 }

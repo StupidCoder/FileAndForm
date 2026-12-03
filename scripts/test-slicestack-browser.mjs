@@ -29,8 +29,9 @@ rawBox.dispose();
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 await mkdir('test-results', { recursive: true });
 
-async function useModel(page, open, apply, file = model) {
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), open.click()]);
+async function useModel(page, open, apply, file = model, fileLabel = 'Choose model files…') {
+  await open.click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: fileLabel, exact: true }).click()]);
   await chooser.setFiles(file);
   await expect(apply).toBeEnabled({ timeout: 15000 });
 }
@@ -62,8 +63,8 @@ try {
   await expect(button('Settings')).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
 
-  const dialog = page.getByRole('dialog', { name: 'Import 3D model', exact: true });
-  await useModel(page, button('Open 3D model'), button('Use model'));
+  const dialog = page.getByRole('dialog', { name: 'Select 3D model', exact: true });
+  await useModel(page, button('Select 3D model'), button('Use model'));
   await button('Use model').click();
   await expect(dialog).toHaveCount(0, { timeout: 15000 });
   await field('Longest side (mm)').fill('60');
@@ -117,17 +118,18 @@ try {
   await page.reload();
   await expect(field('Longest side (mm)')).toHaveValue('60');
   await expect(field('Stock thickness (mm)')).toHaveValue('5');
-  await button('Edit model import…').click();
+  await button('Select 3D model').click();
   await expect(dialog.getByRole('button', { name: 'Use model', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await button('3D model samples').click();
-  await page.getByRole('dialog', { name: '3D model samples', exact: true }).getByRole('button', { name: 'Rose', exact: true }).click();
+  await button('Select 3D model').click();
+  await dialog.getByRole('button', { name: 'Sample models', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Rose', exact: true }).click();
   await expect(button('Use model')).toBeEnabled({ timeout: 15000 });
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByText('block.stl', { exact: true })).toBeVisible();
 
   console.log('Verifying the partial stack and gated export with an open contour');
-  await useModel(page, button('Replace model'), button('Use model'), brokenModel);
+  await useModel(page, button('Select 3D model'), button('Use model'), brokenModel);
   await button('Use model').click();
   await expect(dialog).toHaveCount(0, { timeout: 15000 });
   await expect(field('Stock thickness (mm)')).toHaveValue('5');
@@ -146,8 +148,9 @@ try {
   await expect(page.getByRole('img', { name: 'Layer 4 cross-section' })).toBeVisible();
   console.log('Previewing, applying and undoing local branch repairs on the Roman bust at 5 mm');
   await tab('Model').click();
-  await button('3D model samples').click();
-  await page.getByRole('dialog', { name: '3D model samples', exact: true }).getByRole('button', { name: 'Roman bust', exact: true }).click();
+  await button('Select 3D model').click();
+  await dialog.getByRole('button', { name: 'Sample models', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Roman bust', exact: true }).click();
   await button('Use model').click({ timeout: 30000 });
   await expect(dialog).toHaveCount(0, { timeout: 30000 });
   await expect(field('Stock thickness (mm)')).toHaveValue('5');
@@ -249,13 +252,29 @@ try {
   assert(roman.data.includes('sheet-01.svg') && roman.data.includes('assembly-guide.html'));
   assert.deepEqual(errors, [], 'Browser errors');
 
+  console.log('Restoring and editing a procedural model using the same selector');
+  await tab('Model').click();
+  await button('Select 3D model').click();
+  await dialog.getByRole('button', { name: 'Procedural models' }).click();
+  await dialog.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('cube');
+  await dialog.getByRole('spinbutton', { name: 'Width', exact: true }).fill('1.5');
+  await dialog.getByRole('button', { name: 'Use model', exact: true }).click({ timeout: 15000 });
+  await expect(page.getByText('Cube', { exact: true })).toBeVisible();
+  await expect(page.getByText('Project saved in this browser.', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Cube', { exact: true })).toBeVisible();
+  await button('Select 3D model').click();
+  await expect(dialog.getByRole('spinbutton', { name: 'Width', exact: true })).toHaveValue('1.5');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+
   const localModel = process.env.SLICES_CAPTAIN_TOAD_GLB;
   if (localModel) {
     console.log('Applying a proposed repair to a single layer of the supplied local GLB');
     const local = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
     await local.goto(new URL('/slicestack/', origin).href);
     const localButton = name => local.getByRole('button', { name, exact: true });
-    const [chooser] = await Promise.all([local.waitForEvent('filechooser'), localButton('Open 3D model').click()]);
+    await localButton('Select 3D model').click();
+    const [chooser] = await Promise.all([local.waitForEvent('filechooser'), localButton('Choose model files…').click()]);
     await chooser.setFiles(localModel);
     await localButton('Use model').click({ timeout: 15000 });
     await local.getByRole('tab', { name: 'Stack', exact: true }).click({ timeout: 15000 });
@@ -283,9 +302,9 @@ try {
   await expect(mobile.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(mobile.getByRole('heading', { name: 'File & Form - SliceStack' })).toBeVisible();
   await expect(mobile.getByRole('heading', { name: 'Quellmodell', exact: true })).toBeVisible();
-  const choose = mobile.getByRole('button', { name: '3D-Modell öffnen', exact: true });
+  const choose = mobile.getByRole('button', { name: '3D-Modell auswählen', exact: true });
   const apply = mobile.getByRole('button', { name: 'Modell übernehmen', exact: true });
-  await useModel(mobile, choose, apply);
+  await useModel(mobile, choose, apply, model, 'Modelldateien auswählen …');
   await apply.click();
   await expect(mobile.getByRole('spinbutton', { name: 'Materialdicke (mm)', exact: true })).toBeVisible();
   await mobile.getByRole('tab', { name: 'Stapel', exact: true }).click();

@@ -1,3 +1,4 @@
+import type { ModelRecipe } from '../../../shared/model-selection';
 import { create } from 'zustand';
 
 /**
@@ -711,6 +712,7 @@ export interface ModelSettings {
   /** Where the geometry comes from: a loaded OBJ or a procedural primitive. */
   source: ModelSource;
   assetRef: string | null;
+  selection?: ModelRecipe;
   /** Procedural params: tube thickness (torus, knot) and knot winding (p, q). */
   procTube: number;
   procP: number;

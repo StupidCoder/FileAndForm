@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { fetchSampleModel, type SampleModelId } from '../../../shared/sample-models';
 import type { ModelAsset, PosedModel } from '../../../shared/posed-model';
+import { loadModelSelection, type PreparedModel } from '../../../shared/model-selection';
+import type { ModelSettings } from '../state/store';
 import { parseModelFile } from '../../../shared/model-file';
 
 /** JSON references loaded images and models by filename. The binary assets stay in memory. */
@@ -10,11 +12,34 @@ interface ImageAsset {
 }
 
 const images = new Map<string, ImageAsset>();
-const models = new Map<string, { asset: PosedModel; file: File; materialFiles: File[] }>();
+const models = new Map<string, { asset: PosedModel; file?: File; materialFiles?: File[]; prepared?: PreparedModel }>();
+export const getPreparedModel = (ref: string | null) => ref ? models.get(ref)?.prepared : undefined;
 
 export const getImageAsset = (ref: string | null) => ref ? images.get(ref) : undefined;
 export const getModelInput = (ref: string | null) => ref ? models.get(ref) : undefined;
 export const getSourceModel = (ref: string | null) => getModelInput(ref)?.asset;
+
+export function registerPreparedModel(ref: string, prepared: PreparedModel) {
+  removePreparedModel(ref);
+  models.set(ref, { asset: prepared.model, ...prepared.files, prepared });
+}
+
+export function removePreparedModel(ref: string | null) {
+  if (!ref || !models.has(ref)) return;
+  models.get(ref)?.asset.dispose();
+  models.delete(ref);
+}
+
+export async function restorePreparedModel(settings: ModelSettings) {
+  const { selection: recipe, assetRef } = settings;
+  if (!recipe || !assetRef) return;
+  const previous = getPreparedModel(assetRef);
+  if (previous && JSON.stringify(previous.recipe) === JSON.stringify(recipe)) return;
+  const source = recipe.source;
+  const files = source.kind === 'file' && previous?.files?.file.name === source.name ? previous.files : undefined;
+  if (source.kind === 'file' && !files) return;
+  registerPreparedModel(assetRef, await loadModelSelection({ recipe, files }));
+}
 
 export function setImageAsset(ref: string, image: HTMLImageElement) {
   images.get(ref)?.texture.dispose();

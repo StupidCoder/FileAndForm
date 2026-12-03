@@ -180,14 +180,16 @@ as one undoable edit.
 
 ## 3D model import
 
-Choose **3D model (GLB, STL, OBJ)** in the shape picker. Import a self-contained
-GLB 2.0 file up to 512 MB, or a binary or ASCII STL or a polygonal OBJ up to
-160 MB. STL and OBJ open as static meshes.
+Click **Select 3D model** above the canvas. Open a self-contained GLB 2.0
+file up to 512 MB, or a binary or ASCII STL or a polygonal OBJ up to
+160 MB. STL and OBJ open as static meshes. You can also choose a bundled
+sample or configure a procedural model. Click **Vectorize** to preview and
+adjust the cut silhouette and optional scoring layers.
 
-Choose **3D model samples** from the shape picker to open Horse, Rose, Koi,
-Trinity knot, Roman bust, or Lighthouse in the same preview. The picker
-downloads the selected GLB on demand. The GLBs were converted from
-[ChromaCarve's bundled meshes](https://github.com/StupidCoder/ChromaCarve/tree/bb52c4926d6253647d291b1bb812e66e0fe7d16a/public/models).
+To edit a previous model trace, select one of its generated layers and open
+**Select 3D model** again. Update the linked layers in place or add a new
+set of layers. For a project reopened after a browser reload, reselect the
+original file if the model came from a local import.
 
 For a textured OBJ, select the OBJ, its MTL files, and the referenced textures
 together. You can also open the OBJ first and use **Add MTL or textures…** in

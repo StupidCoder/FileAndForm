@@ -17,8 +17,13 @@ const backgroundNames = {
 const ink = ['#452d20', '#795031', '#a2734b', '#bd956d', '#d0b18b'];
 const ModelPreview = lazy(() => import('./ModelPreview'));
 export type TraceSource = { kind: 'bitmap' | 'model'; file: File; materialFiles?: File[] };
-export type TraceRegion = { kind: 'silhouette' | 'tone' | 'edges'; paths: Paths; name: string };
+export type TraceRegion = { key: string; kind: 'silhouette' | 'tone' | 'edges'; paths: Paths; name: string };
 export type TracedArtwork = { regions: TraceRegion[]; size: number; frame: Bounds };
+export interface VectorizationSettings {
+    settings: BitmapSettings;
+    includeSilhouette: boolean;
+    selectedTones: number[] | null;
+}
 type LoadedImage = { url: string; pixels: BitmapPixels };
 type TraceJob = { image: BitmapPixels; settings: BitmapSettings };
 type TraceResult = { result?: BitmapTrace; error?: string };
@@ -62,15 +67,10 @@ export function TraceDialog({ source: { file, kind, materialFiles }, slots, outp
     onImport: (artwork: TracedArtwork) => void;
 }) {
     const model = kind === 'model';
-    const inlays = output === 'inlays';
     const [loaded, setLoaded] = useState<LoadedImage>();
     const [projection, setProjection] = useState<BitmapPixels>();
     const [projectionPending, setProjectionPending] = useState(false);
     const [readError, setReadError] = useState('');
-    const [settings, setSettings] = useState<BitmapSettings>(() => ({ ...defaults, background: model ? 'alpha' : defaults.background, details: inlays ? 'none' : defaults.details }));
-    const [includeSilhouette, setIncludeSilhouette] = useState(true);
-    const [selectedTones, setSelectedTones] = useState<number[] | null>(null);
-    const change = (changes: Partial<BitmapSettings>) => setSettings(current => ({ ...current, ...changes }));
     const onProjectionPending = useCallback(() => setProjectionPending(true), []);
     const onPixels = useCallback((pixels: BitmapPixels) => {
         setReadError('');
@@ -93,26 +93,9 @@ export function TraceDialog({ source: { file, kind, materialFiles }, slots, outp
         };
     }, [file, model]);
 
-    const image = model ? projection : loaded?.pixels;
-    const { trace, error, busy: tracing } = useTrace(image, settings);
-    const toneSelection = selectedTones ?? (inlays ? trace?.tones.map(tone => tone.index) ?? [] : trace?.tones.length ? [trace.tones[0].index] : []);
-    const tones = settings.details === 'tones' ? trace?.tones.filter(tone => toneSelection.includes(tone.index)) ?? [] : [];
-    const edges = settings.details === 'edges' ? trace?.edges ?? [] : [];
-    const count = Number(includeSilhouette) + tones.length + Number(edges.length > 0);
-    const busy = projectionPending || tracing;
-    const traceError = model && error?.startsWith('No subject found.') ? 'No silhouette at this angle. Rotate the model and try again.' : error;
-    const problem = readError || (!busy && traceError) || '';
-    const frame = trace?.frame;
     const name = file.name.replace(/\.[^.]+$/, '').slice(0, 62) || t(model ? "Model" : "Bitmap");
-    function addLayers() {
-        if (!trace || !count || count > slots || busy || problem) return;
-        const regions: TraceRegion[] = [];
-        if (includeSilhouette) regions.push({ kind: 'silhouette', name: t("{name} silhouette", { name }), paths: trace.silhouette });
-        for (const tone of tones) regions.push({ kind: 'tone', name: t("{name} tone {number}", { name, number: tone.index + 1 }), paths: tone.paths });
-        if (edges.length) regions.push({ kind: 'edges', name: t("{name} edges", { name }), paths: edges });
-        onImport({ regions, size: settings.size, frame: trace.frame });
-    }
-
+    const controls = useTraceControls({ image: model ? projection : loaded?.pixels, model, name, slots, output, t,
+        pending: projectionPending, readError, onClose, onImport });
     return <ImportDialog title={t(model ? "Import 3D model" : "Import bitmap")} fileName={file.name}
         closeLabel={t(model ? "Close model import" : "Close bitmap import")} onClose={onClose}
         source={model ? <Suspense fallback={<figure><figcaption>{t("Model")}</figcaption><div className="bitmap-sheet"/></figure>}>
@@ -121,7 +104,50 @@ export function TraceDialog({ source: { file, kind, materialFiles }, slots, outp
             </Suspense> : <figure><figcaption>{t("Original")}</figcaption><div className="bitmap-sheet">
                 {loaded && <img src={loaded.url} alt={t("Original bitmap")}/>}
             </div></figure>}
-        output={<figure><figcaption>{t("Vector preview")}</figcaption><div className="bitmap-sheet vector-sheet" aria-busy={busy}>
+        {...controls}/>;
+}
+
+/** Shared vector preview and controls for bitmap imports and the model selector. */
+export function useTraceControls({ image, model, name, slots, output, t, pending, readError, initial, applyLabel, onClose, onBack, onImport }: {
+    image?: BitmapPixels;
+    model: boolean;
+    name: string;
+    slots: number;
+    output: 'scoring' | 'inlays';
+    t: ReturnType<typeof createTranslator>;
+    pending?: boolean;
+    readError?: string;
+    initial?: VectorizationSettings;
+    applyLabel?: string;
+    onClose: () => void;
+    onBack?: () => void;
+    onImport: (artwork: TracedArtwork, configuration: VectorizationSettings) => void;
+}) {
+    const inlays = output === 'inlays';
+    const [settings, setSettings] = useState<BitmapSettings>(() => initial?.settings ?? ({ ...defaults, background: model ? 'alpha' : defaults.background, details: inlays ? 'none' : defaults.details }));
+    const [includeSilhouette, setIncludeSilhouette] = useState(initial?.includeSilhouette ?? true);
+    const [selectedTones, setSelectedTones] = useState<number[] | null>(initial?.selectedTones ?? null);
+    const change = (changes: Partial<BitmapSettings>) => setSettings(current => ({ ...current, ...changes }));
+    const { trace, error, busy: tracing } = useTrace(image, settings);
+    const toneSelection = selectedTones ?? (inlays ? trace?.tones.map(tone => tone.index) ?? [] : trace?.tones.length ? [trace.tones[0].index] : []);
+    const tones = settings.details === 'tones' ? trace?.tones.filter(tone => toneSelection.includes(tone.index)) ?? [] : [];
+    const edges = settings.details === 'edges' ? trace?.edges ?? [] : [];
+    const count = Number(includeSilhouette) + tones.length + Number(edges.length > 0);
+    const busy = pending || tracing;
+    const traceError = model && error?.startsWith('No subject found.') ? 'No silhouette at this angle. Rotate the model and try again.' : error;
+    const problem = readError || (!busy && traceError) || '';
+    const frame = trace?.frame;
+    function addLayers() {
+        if (!trace || !count || count > slots || busy || problem) return;
+        const regions: TraceRegion[] = [];
+        if (includeSilhouette) regions.push({ kind: 'silhouette', key: 'silhouette', name: t("{name} silhouette", { name }), paths: trace.silhouette });
+        for (const tone of tones) regions.push({ kind: 'tone', key: `tone-${tone.index}`, name: t("{name} tone {number}", { name, number: tone.index + 1 }), paths: tone.paths });
+        if (edges.length) regions.push({ kind: 'edges', key: 'edges', name: t("{name} edges", { name }), paths: edges });
+        onImport({ regions, size: settings.size, frame: trace.frame }, { settings, includeSilhouette, selectedTones });
+    }
+
+    return {
+        output: <figure><figcaption>{t("Vector preview")}</figcaption><div className="bitmap-sheet vector-sheet" aria-busy={busy}>
                 {trace && frame && <svg aria-label={t("Traced paths")} role="img" viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`}>
                     <path className="bitmap-silhouette" d={pathData(trace.silhouette)} fill={includeSilhouette ? '#d6ad70' : 'none'}
                         stroke="#846d4c" strokeWidth=".65" vectorEffect="non-scaling-stroke" fillRule="evenodd"/>
@@ -130,8 +156,8 @@ export function TraceDialog({ source: { file, kind, materialFiles }, slots, outp
                     {!!edges.length && <path className="bitmap-edges" d={pathData(edges, false)} fill="none" stroke="#634228"
                         strokeWidth=".65" vectorEffect="non-scaling-stroke"/>}
                 </svg>}
-            </div></figure>}
-        settings={<>
+            </div></figure>,
+        settings: <>
             {!model && <><label className="field"><span>{t("Subject")}</span><select value={settings.background} onChange={e => {
                 const background = e.currentTarget.value as BitmapSettings['background'];
                 change({ background, threshold: background === 'light' ? 130 : 170 });
@@ -170,19 +196,20 @@ export function TraceDialog({ source: { file, kind, materialFiles }, slots, outp
                 {settings.details === 'edges' && <Num label={t("Edge contrast")} min={8} max={240} value={settings.contrast}
                     onChange={contrast => change({ contrast })}/>}
             </div>
-        </>}
-        footer={<>
+        </>,
+        footer: <>
             <p role="status">{problem ? t(problem) : (!image && model ? t("Loading model…") : busy || !image ? t(model ? "Tracing model…" : "Tracing bitmap…") :
             count > slots ? t(inlays ? "This project has room for {count} more regions." : "This project has room for {count} more layers.", { count: slots }) :
             !inlays && includeSilhouette && trace && trace.pieces > 1 ? t("The silhouette has {count} pieces. Connect them in Design before exporting.", { count: trace.pieces }) :
             settings.details === 'tones' ? t(inlays ? "Each selected tone becomes an editable region." : "Each selected tone adds a separate scoring layer.") :
             settings.details === 'edges' && !edges.length ? t("No edges found at this contrast.") : '')}</p>
             <div>
+            {onBack && <button type="button" className="suite-button" onClick={onBack}>{t("Back to model")}</button>}
             <button onClick={onClose}>{t("Cancel")}</button>
             <button className="primary" onClick={addLayers} disabled={!trace || !count || count > slots || busy || !!problem}>
-                {count === 1 ? t(inlays ? "Add region" : "Add layer") : t(inlays ? "Add {count} regions" : "Add {count} layers", { count })}
+                {applyLabel ? t(applyLabel) : count === 1 ? t(inlays ? "Add region" : "Add layer") : t(inlays ? "Add {count} regions" : "Add {count} layers", { count })}
             </button>
             </div>
-        </>}
-    />;
+        </>,
+    };
 }

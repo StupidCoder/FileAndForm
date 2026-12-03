@@ -13,8 +13,8 @@ describe('browser project storage', () => {
     project.smoothing = { enabled: true, segments: 4, strength: 0.4 };
     await saveSlicesDocument(project);
     const restored = await readSlicesDocument();
-    expect(restored?.source.name).toBe('current.obj');
-    expect(await restored!.source.data.text()).toBe('source bytes');
+    expect(restored?.source?.name).toBe('current.obj');
+    expect(await restored!.source!.data.text()).toBe('source bytes');
     expect(restored?.pose).toEqual(project.pose);
     expect(restored?.smoothing).toEqual(project.smoothing);
     expect(restored!.materialFiles![0].name).toBe('wood.mtl');

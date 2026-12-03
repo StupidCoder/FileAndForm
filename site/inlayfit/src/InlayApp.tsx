@@ -208,7 +208,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
         const { frame, regions } = importSvgRegions(await file.text());
         const name = file.name.replace(/\.svg$/i, '').slice(0, 58);
         addArtwork({ frame, size: 100, regions: regions.map((paths, index) => ({
-          kind: 'silhouette', paths, name: regions.length === 1 ? name : `${name} ${index + 1}`,
+          key: `outline-${index}`, kind: 'silhouette', paths, name: regions.length === 1 ? name : `${name} ${index + 1}`,
         })) });
       }
     } catch (error) { setMessage((error as Error).message); }

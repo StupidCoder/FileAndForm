@@ -8,7 +8,7 @@ import { bakeSurface, surfaceGeometry, surfaceRanges, surfaceTransfers } from '.
 import { smoothingSegments } from './smooth-geometry';
 import type { SmoothingRequest, SmoothingResult } from './smoothing-worker';
 
-type PreviewModel = Pick<GLTF, 'scene' | 'scenes' | 'animations'> & { cachedBounds?: boolean; missingFiles?: string[] };
+export type PreviewModel = Pick<GLTF, 'scene' | 'scenes' | 'animations'> & { cachedBounds?: boolean; missingFiles?: string[] };
 export type GeometrySmoothing = { enabled: boolean; segments: number; strength: number };
 
 export function cameraQuaternion(direction: T.Vector3, roll = 0): [number, number, number, number] {

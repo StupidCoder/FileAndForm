@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useLanguage } from '../../shared/locale';
 import { ProjectButton } from '../../shared/ProjectButton';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
-import { setAssetLoadedCallback } from './assets/assetStore';
+import { restorePreparedModel, setAssetLoadedCallback } from './assets/assetStore';
 import { Panel } from './components/controls';
 import { hasBackground, hasModel } from './components/panels/PartPanels';
 import { MapCanvases, OutputControls, PreviewSettings } from './components/panels/PreviewPanel';
@@ -99,9 +99,13 @@ export default function App({ toolbar }: { toolbar: Element }) {
 
   async function open(file: File) {
     try {
-      useProjectStore.getState().setProject(await importProjectJson(file));
+      const project = await importProjectJson(file);
+      const restored = await Promise.allSettled([restorePreparedModel(project.foreground.model), restorePreparedModel(project.background.model)]);
+      useProjectStore.getState().setProject(project);
       setSaved(useProjectStore.getState().project);
       resetWorkspace();
+      const failed = restored.find(result => result.status === 'rejected');
+      if (failed) setError(failed.reason instanceof Error ? failed.reason.message : String(failed.reason));
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     }

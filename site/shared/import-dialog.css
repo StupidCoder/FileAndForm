@@ -52,7 +52,7 @@
 .bitmap-options .field :is(input, select) { width: 110px; }
 .bitmap-footer { border-top: 1px solid var(--edge, var(--frame)); background: var(--surface, var(--label)); }
 .bitmap-footer p { margin: 0; color: var(--muted); }
-.bitmap-footer > div { display: flex; gap: 6px; white-space: nowrap; }
+.bitmap-footer > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; white-space: nowrap; }
 
 @media (max-width: 680px) {
     .bitmap-dialog.suite-dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }

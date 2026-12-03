@@ -1,3 +1,5 @@
+import { validModelTrace, type ModelTrace } from './ModelTrace';
+
 export type Point = { X: number; Y: number };
 export type Paths = Point[][];
 export type Bounds = { x: number; y: number; w: number; h: number };
@@ -204,6 +206,7 @@ export interface Project {
     scoreColor: string;
     wasteRelief?: WasteRelief;
     includeLayoutGuides?: boolean;
+    modelTraces?: ModelTrace[];
 }
 
 type SingleWoodProject = Omit<Project, 'version' | 'woods'> & {
@@ -454,5 +457,7 @@ export function parseProject(text: string): Project {
     }
     for (const color of [p.cutColor, p.scoreColor, ...p.woods.map(wood => wood.color)])
         if (!/^#[0-9a-f]{6}$/i.test(color)) throw Error('Invalid color.');
+    if (p.modelTraces !== undefined && (!Array.isArray(p.modelTraces) || p.modelTraces.length > 40 ||
+        !p.modelTraces.every(validModelTrace))) throw Error('Invalid saved model import.');
     return p;
 }

@@ -1,14 +1,10 @@
 import { Mesh } from 'three';
-import { disposeModel, readModel } from './model-preview';
+import { disposeModel, readModel, type PreviewModel } from './model-preview';
 import { PosedModel } from './posed-model';
 
 export async function parseModelFile(file: File, materialFiles: File[] = [], signal = new AbortController().signal) {
   const model = await readModel(file, materialFiles, signal);
-  let colors = /\.glb$/i.test(file.name);
-  model.scene.traverse(node => {
-    if (node instanceof Mesh && (node.geometry.hasAttribute('color') || Array.isArray(node.material))) colors = true;
-  });
-  const asset = new PosedModel(model.scene, model.animations, colors, () => disposeModel(model));
+  const asset = posedModel(model, /\.glb$/i.test(file.name));
   try {
     signal.throwIfAborted();
     asset.sample();
@@ -17,4 +13,11 @@ export async function parseModelFile(file: File, materialFiles: File[] = [], sig
     asset.dispose();
     throw error;
   }
+}
+
+export function posedModel(model: PreviewModel, colors: boolean) {
+  model.scene.traverse(node => {
+    if (node instanceof Mesh && (node.geometry.hasAttribute('color') || Array.isArray(node.material))) colors = true;
+  });
+  return new PosedModel(model.scene, model.animations, colors, () => disposeModel(model));
 }

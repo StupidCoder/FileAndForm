@@ -68,10 +68,15 @@ try {
   await expect(page.getByText('No model selected', { exact: true })).toBeVisible();
   await expect(page.getByText('Depth and relief', { exact: true })).toHaveCount(0);
 
+  const modelDialog = dialog('Select 3D model');
+  const pickModels = async files => {
+    await button('Select 3D model').click();
+    await modelDialog.getByRole('button', { name: 'Open a file', exact: true }).click();
+    await pickFile(page, modelDialog.getByRole('button', { name: 'Choose model files…', exact: true }), files);
+  };
   console.log('Importing and posing a GLB in the shared dialog');
-  await pickFile(page, button('Open 3D model'), { name: 'animated.glb', mimeType: 'model/gltf-binary', buffer: animatedModel() });
-  const modelDialog = dialog('Import 3D model');
-  await expect(modelDialog.getByRole('img', { name: 'Projected color' })).toBeVisible();
+  await pickModels({ name: 'animated.glb', mimeType: 'model/gltf-binary', buffer: animatedModel() });
+  await expect(modelDialog.getByLabel('Model preview. Use the arrow keys to rotate.')).toBeVisible();
   await expect(modelDialog.getByRole('slider', { name: 'Scale', exact: true })).toHaveCount(0);
   await expect(modelDialog.getByRole('slider', { name: 'Roll', exact: true })).toHaveCount(0);
   await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
@@ -159,7 +164,7 @@ try {
   }
   const projectFile = await download(page, button('Save project'));
   const saved = JSON.parse(projectFile);
-  assert.equal(saved.project.foreground.model.assetRef, 'animated.glb');
+  assert.equal(saved.project.foreground.model.selection.source.name, 'animated.glb');
   assert.equal(saved.project.foreground.model.animationIndex, 0);
   assert.equal(saved.project.foreground.model.animationTime, 1);
   assert.equal(saved.project.foreground.model.scale, 1.05);
@@ -168,7 +173,7 @@ try {
   await pickFile(page, button('Open'), { name: 'project.json', mimeType: 'application/json', buffer: projectFile });
   await expect(tab('Design')).toHaveAttribute('aria-selected', 'true');
   await expect(button('Foreground')).toHaveAttribute('aria-pressed', 'true');
-  await button('Edit model import…').click();
+  await button('Select 3D model').click();
   await expect(modelDialog.getByRole('combobox', { name: 'Animation' })).toHaveValue('0');
   await expect(modelDialog.getByRole('slider', { name: 'Pose time' })).toHaveValue('1');
   await expect(modelDialog.getByRole('checkbox', { name: 'Smooth geometry' })).toBeChecked();
@@ -203,14 +208,15 @@ try {
   await expect(button('Background')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('slider', { name: 'Brightness' })).toBeVisible();
   await button('Foreground').click();
-  await button('3D model samples').click();
-  await dialog('3D model samples').getByRole('button', { name: 'Rose', exact: true }).click();
+  await button('Select 3D model').click();
+  await modelDialog.getByRole('button', { name: 'Sample models', exact: true }).click();
+  await modelDialog.getByRole('button', { name: 'Rose', exact: true }).click();
   await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
   await modelDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByText('animated.glb', { exact: true })).toBeVisible();
 
   console.log('Checking OBJ materials and textures, and ASCII STL');
-  await pickFile(page, button('Open 3D model'), [
+  await pickModels([
     { name: 'plate.obj', mimeType: 'text/plain', buffer: Buffer.from(
       'mtllib plate.mtl\nv -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl paint\nf 1/1 2/2 3/3\nf 1/1 3/3 4/4\n') },
     { name: 'plate.mtl', mimeType: 'text/plain', buffer: Buffer.from('newmtl paint\nKd 1 1 1\nmap_Kd texture.png\n') },
@@ -223,7 +229,7 @@ try {
   await page.getByText('Color and material', { exact: true }).click();
   await expect(fill).toHaveValue('model-colors');
   await expect(studioLighting).toHaveCount(0);
-  await pickFile(page, button('Open 3D model'), { name: 'sloped.stl', mimeType: 'model/stl', buffer: Buffer.from(
+  await pickModels({ name: 'sloped.stl', mimeType: 'model/stl', buffer: Buffer.from(
     'solid test\nfacet normal 0 -1 1\nouter loop\nvertex 0 0 0\nvertex 2 0 0\nvertex 0 2 2\nendloop\nendfacet\nendsolid test\n') });
   await expect(button('Use model')).toBeEnabled({ timeout: 20000 });
   await button('Use model').click();
@@ -238,6 +244,27 @@ try {
   await expect(page.getByText('Frame profile', { exact: true })).toHaveCount(0);
   await page.getByRole('checkbox', { name: 'Enable frame' }).check();
   await expect(page.getByRole('spinbutton', { name: 'Border width (mm)' })).toBeVisible();
+
+  console.log('Reopening procedural model parameters from a saved project');
+  await button('Foreground').click();
+  await button('Select 3D model').click();
+  await modelDialog.getByRole('button', { name: 'Procedural models' }).click();
+  await modelDialog.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('torusknot');
+  await modelDialog.getByRole('spinbutton', { name: 'Winding p' }).fill('3');
+  await button('Use model').click({ timeout: 20000 });
+  await expect(page.getByText('Torus knot', { exact: true })).toBeVisible();
+  const proceduralProject = await download(page, button('Save project'));
+  assert.equal(JSON.parse(proceduralProject).project.foreground.model.selection.source.parameters.procP, 3);
+  const reopened = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
+  await reopened.goto(new URL('/chromacarve/', origin).href);
+  await pickFile(reopened, reopened.getByRole('button', { name: 'Open', exact: true }),
+    { name: 'procedural.json', mimeType: 'application/json', buffer: proceduralProject });
+  await expect(reopened.getByText('Torus knot', { exact: true })).toBeVisible();
+  await reopened.getByRole('button', { name: 'Select 3D model', exact: true }).click();
+  await expect(reopened.getByRole('spinbutton', { name: 'Winding p' })).toHaveValue('3');
+  await reopened.close();
+  await button('Frame').click();
+  await page.getByRole('spinbutton', { name: 'Border width (mm)' }).fill('8');
 
   console.log('Checking the exit confirmation and mobile settings');
   await button('Exit ChromaCarve').click();

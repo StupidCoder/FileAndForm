@@ -5,6 +5,9 @@ import { ModelPoseControls } from './ModelPoseControls';
 import { useLanguage } from './locale';
 import { disposeModel, projectModel, readModel, type GeometrySmoothing } from './model-preview';
 import { isOBJMaterialFile, objMaterialAccept } from './model-files';
+import { posedModel } from './model-file';
+import { readModelSource, sourceUsesMaterials, type ModelSource } from './model-selection';
+import type { PosedModel } from './posed-model';
 
 export type ModelView = {
     direction: Vector3;
@@ -13,12 +16,13 @@ export type ModelView = {
     materialFiles: File[];
 };
 
-export default function ModelPreview({ file, materialFiles, initialView, onPixels, onPending, onError, t }: {
-    file: File;
+export default function ModelPreview({ file, source, materialFiles, initialView, onPixels, onPending, onError, t }: {
+    file?: File;
+    source?: ModelSource;
     materialFiles?: File[];
     t: (key: string, values?: Record<string, string | number>) => string;
     initialView?: Omit<ModelView, 'materialFiles'>;
-    onPixels: (pixels: BitmapPixels, view: ModelView) => void;
+    onPixels: (pixels: BitmapPixels, view: ModelView, takeModel: () => PosedModel) => void;
     onPending: () => void;
     onError: (message: string) => void;
 }) {
@@ -37,24 +41,36 @@ export default function ModelPreview({ file, materialFiles, initialView, onPixel
     const [appliedSegments, setAppliedSegments] = useState(1);
     const [smoothingFailed, setSmoothingFailed] = useState(false);
     const [ready, setReady] = useState(false);
-    const obj = /\.obj$/i.test(file.name);
+    const obj = !!file && /\.obj$/i.test(file.name);
 
     useEffect(() => {
         const controller = new AbortController();
         let dispose: (() => void) | undefined;
         setReady(false);
         onPending();
-        void readModel(file, resources, controller.signal).then(model => {
+        const loading = source ? readModelSource(source, file ? { file, materialFiles: resources } : undefined, controller.signal) :
+            file ? readModel(file, resources, controller.signal) : Promise.reject(Error('Choose a model first.'));
+        void loading.then(model => {
             if (controller.signal.aborted) { disposeModel(model); return; }
-            dispose = () => {
+            let transferred = false;
+            const stopPreview = () => {
                 if (projection.current) viewDirection.current = projection.current.viewDirection();
                 projection.current?.dispose();
                 projection.current = undefined;
-                disposeModel(model);
+            };
+            const takeModel = () => {
+                if (transferred || controller.signal.aborted) throw Error('This model selection is no longer available.');
+                stopPreview();
+                transferred = true;
+                return posedModel(model, source ? sourceUsesMaterials(source) : !!file && /\.glb$/i.test(file.name));
+            };
+            dispose = () => {
+                stopPreview();
+                if (!transferred) disposeModel(model);
             };
             projection.current = projectModel(model, host.current!, pixels => {
                 if (projection.current) onPixels(pixels, { direction: projection.current.viewDirection(),
-                    pose: poseRef.current, smoothing: smoothingRef.current, materialFiles: resources });
+                    pose: poseRef.current, smoothing: smoothingRef.current, materialFiles: resources }, takeModel);
             }, onPending, onError, viewDirection.current,
                 () => setSmoothingFailed(true));
             setClips(model.animations);
@@ -72,7 +88,7 @@ export default function ModelPreview({ file, materialFiles, initialView, onPixel
             if (!controller.signal.aborted) onError(error instanceof Error ? error.message : 'This model could not be opened.');
         });
         return () => { controller.abort(); dispose?.(); };
-    }, [file, resources, onPixels, onPending, onError]);
+    }, [file, source, resources, onPixels, onPending, onError]);
 
     useEffect(() => {
         projection.current?.canvas.setAttribute('aria-label', t("Model preview. Use the arrow keys to rotate."));
