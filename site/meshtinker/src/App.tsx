@@ -16,9 +16,10 @@ import { restoreProject, saveProject, type CutMesh, type Project, type WorkingMe
 import Viewport from './Viewport';
 import IssueInspector from './IssueInspector';
 import { defaultSubdivision } from './subdivision';
+import { defaultInflation, type InflationSettings } from './inflation';
 
 const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
-const stages = [['pose', 'Load & Pose'], ['prepare', 'Prepare'], ['cut', 'Cut & Connect'], ['export', 'Export']] as const;
+const stages = [['pose', 'Load & Pose'], ['prepare', 'Prepare'], ['tinker', 'Tinker'], ['cut', 'Cut & Connect'], ['export', 'Export']] as const;
 type Stage = typeof stages[number][0];
 const defaultCut: CutSettings = { yaw: 0, tilt: 0, offset: 0, pin: false, diameter: 5, depth: 4, clearance: .2, across: 0, up: 0 };
 const identity = [0, 0, 0, 1] as const;
@@ -34,13 +35,13 @@ function Action({ label, onClick, disabled, primary }: {
   return <button className={`suite-button${primary ? ' mesh-primary' : ''}`} type="button" onClick={onClick} disabled={disabled}>{t(label)}</button>;
 }
 
-function Range({ label, value, min, max, step = 1, onChange }: {
-  label: string; value: number; min: number; max: number; step?: number; onChange: (value: number) => void;
+function Range({ label, value, min, max, step = 1, disabled, onChange }: {
+  label: string; value: number; min: number; max: number; step?: number; disabled?: boolean; onChange: (value: number) => void;
 }) {
   const id = useId();
   return <label htmlFor={id} className="mesh-range">
     <span>{t(label)}</span><output aria-hidden="true">{Number(value.toFixed(2))}</output>
-    <input id={id} type="range" value={value} min={min} max={max} step={step} onChange={event => onChange(event.currentTarget.valueAsNumber)}/>
+    <input id={id} type="range" value={value} min={min} max={max} step={step} disabled={disabled} onChange={event => onChange(event.currentTarget.valueAsNumber)}/>
   </label>;
 }
 
@@ -66,6 +67,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [issueInspection, setIssueInspection] = useState<{ mesh: MeshData; report: IssueReport }>();
   const [selectedIssue, setSelectedIssue] = useState(-1);
   const [solidifyPreview, setSolidifyPreview] = useState<WorkingMesh>();
+  const [inflation, setInflation] = useState(defaultInflation);
+  const [inflationPreview, setInflationPreview] = useState<{ settings: InflationSettings; result: WorkingMesh }>();
   const [detail, setDetail] = useState(96);
   const [shell, setShell] = useState(false);
   const [percent, setPercent] = useState(45);
@@ -101,6 +104,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
   function invalidateGeometry() {
     cancelOperation();
+    setInflation(defaultInflation);
+    setInflationPreview(undefined);
     setBaked(undefined);
     setWorking(undefined);
     setMeshHistory([]);
@@ -213,8 +218,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
 
   function commitMesh(result: WorkingMesh) {
     setMeshHistory(history => [...history.slice(-3), working]);
-    const { report, ...workingMesh } = result;
-    setWorking(workingMesh);
+    const { report, mesh, diagnostics, patchOverlapsSolid } = result;
+    setWorking({ kind: 'mesh', mesh, diagnostics, patchOverlapsSolid });
     setIssueInspection(report && result.diagnostics.solids === null ? { mesh: result.mesh, report } : undefined);
     setSelectedIssue(-1);
     setCompare(false);
@@ -256,6 +261,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       }
       if (result.kind === 'mesh') {
         if (operation.kind === 'solidify') setSolidifyPreview(result);
+        else if (operation.kind === 'inflate') setInflationPreview({ settings: operation.settings, result });
         else commitMesh(result);
       }
       if (result.kind === 'cut') {
@@ -266,7 +272,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       if (request.current !== running) return;
       const message = issue instanceof Error ? issue.message : String(issue);
       if (operation.kind === 'merge') setMergeError(message);
-      else setError(message);
+      else {
+        if (operation.kind === 'inflate') setInflationPreview(undefined);
+        setError(message);
+      }
     }).finally(() => {
       if (request.current === running) {
         setPending(undefined);
@@ -275,9 +284,29 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     });
   }
 
+  // The committed mesh stays as the reference for each preview, so moving
+  // a slider back and forth gives the same deformation at the same settings.
+  useEffect(() => {
+    if (stage !== 'tinker' || !closed || !data || inflation.volume === 100) return;
+    const timer = window.setTimeout(() => perform(data, { kind: 'inflate', settings: inflation }), 180);
+    return () => window.clearTimeout(timer);
+  }, [stage, closed, data, inflation]);
+
+  function changeInflation(settings: InflationSettings) {
+    if (pending === 'inflate') cancelOperation();
+    setError('');
+    if (settings.volume === 100) setInflationPreview(undefined);
+    setInflation(settings);
+  }
+
   function go(next: Stage) {
     if (!pose || stage === next) return;
-    if (pending === 'solidify') cancelOperation();
+    if (pending === 'solidify' || pending === 'inflate') cancelOperation();
+    if (stage === 'tinker') {
+      setInflation(previous => ({ ...previous, volume: 100 }));
+      setInflationPreview(undefined);
+      setError('');
+    }
     setSolidifyPreview(undefined);
     if (next !== 'pose' && !baked) {
       try {
@@ -297,8 +326,11 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
 
   function undoMesh(reset = false) {
     cancelOperation();
+    setInflation(previous => ({ ...previous, volume: 100 }));
+    setInflationPreview(undefined);
     setWorking(reset ? undefined : meshHistory.at(-1));
     setMeshHistory(reset ? [] : meshHistory.slice(0, -1));
+    setError('');
     setMergeError('');
     setSolidInspection(undefined);
     setIssueInspection(undefined);
@@ -338,6 +370,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const paired = pose ? pairedJoint(pose, selected) : -1;
   const limit = useMemo(() => data ? Math.max(...bounds(data).getSize(new Vector3()).toArray()) : size, [data, size]);
   const meshOperation = (operation: Operation) => { if (data) perform(data, operation); };
+  const currentInflation = inflationPreview?.settings === inflation ? inflationPreview.result.inflation : undefined;
   const displayCut = (stage === 'cut' || stage === 'export') ? cut : undefined;
   const renderSource = stage === 'pose' || !data;
   const disabled = !!pending || !data;
@@ -496,6 +529,34 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             <Action label="Recalculate normals" disabled={disabled} onClick={() => meshOperation({ kind: 'normals', crease })}/>
           </Section>
         </>}
+        {stage === 'tinker' && <Section title="Inflate / Deflate" defaultOpen>
+          {closed ? <>
+            <Range label="Target volume (%)" min={50} max={300} value={inflation.volume}
+              disabled={!!pending && pending !== 'inflate'} onChange={volume => changeInflation({ ...inflation, volume })}/>
+            <Range label="Stretch resistance" min={0} max={100} value={inflation.stretch}
+              disabled={!!pending && pending !== 'inflate'} onChange={stretch => changeInflation({ ...inflation, stretch })}/>
+            <Range label="Bending resistance" min={0} max={100} value={inflation.bend}
+              disabled={!!pending && pending !== 'inflate'} onChange={bend => changeInflation({ ...inflation, bend })}/>
+            <label className="mesh-check">
+              <input type="checkbox" checked={inflation.rebuild} disabled={!!pending && pending !== 'inflate'}
+                onChange={event => changeInflation({ ...inflation, rebuild: event.target.checked })}/>
+              {t('Rebuild simulation mesh')}
+            </label>
+            <p>{inflation.rebuild ? t('Volume is relative to the rebuilt mesh. Small details and texture seams may shift.') :
+              t('Try rebuilding if the original mesh barely moves.')}</p>
+            {currentInflation?.limited && <p className="mesh-warning" role="status">
+              {t('Surface contact limits the preview to {volume}% volume.', { volume: number.format(Math.round(currentInflation.volume)) })}
+            </p>}
+            <Action label="Apply deformation" primary disabled={!!pending || !currentInflation || Math.abs(currentInflation.volume - 100) < .1}
+              onClick={() => {
+                if (!inflationPreview) return;
+                commitMesh(inflationPreview.result);
+                changeInflation({ ...inflation, volume: 100 });
+              }}/>
+            {inflation.volume !== 100 && <Action label="Reset preview" onClick={() => changeInflation({ ...inflation, volume: 100 })}/>}
+          </> : stats && <p className="mesh-warning">{t('Prepare a closed mesh before inflating it.')}</p>}
+          {!!meshHistory.length && <Action label="Undo mesh operation" disabled={disabled} onClick={() => undoMesh()}/>}
+        </Section>}
         {stage === 'cut' && <>
           <Section title="Cut plane">
             <Range label="Offset (mm)" value={cutSettings.offset} min={-limit} max={limit} step={.1} onChange={value => changeCut('offset', value)}/>
@@ -550,7 +611,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : solidifyPreview?.mesh ?? shownMesh}
+        <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : solidifyPreview?.mesh ?? (stage === 'tinker' ? inflationPreview?.result.mesh : undefined) ?? shownMesh}
           solids={visibleSolids} selectedSolid={selectedSolid} onSolid={setSelectedSolid}
           issues={visibleIssues?.issues} selectedIssue={selectedIssue}
           cut={displayCut} settings={stage === 'cut' && !cut ? cutSettings : undefined}
@@ -564,7 +625,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         </div>}
         {pending && pending !== 'inspect' && <div className="mesh-progress" role="status">
           <progress aria-label={t('Processing mesh…')}/>
-          <Action label="Cancel operation" onClick={cancelOperation}/>
+          <Action label="Cancel operation" onClick={() => {
+            if (pending === 'inflate') changeInflation({ ...inflation, volume: 100 });
+            else cancelOperation();
+          }}/>
         </div>}
       </div>
     </div>

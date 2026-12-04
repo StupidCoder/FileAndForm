@@ -3,6 +3,7 @@ import { BoxGeometry, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry, weld } from './mesh';
 import { operate } from './operations';
+import { defaultInflation } from './inflation';
 import { surfaceAppearance } from './surface-geometry';
 import { transferAppearance } from './transfer-appearance';
 
@@ -37,6 +38,53 @@ describe('MeshTinker geometry', () => {
     expect(smooth.mesh.positions).toBe(source.positions);
     expect(smooth.mesh.indices).toBe(source.indices);
     expect(smooth.mesh.appearance!.attributes.uv).toBe(uv);
+  });
+
+  it('inflates and deflates a closed mesh while retaining its topology and UVs', async () => {
+    const geometry = new SphereGeometry(20, 20, 12);
+    const source = fromGeometry(geometry);
+    const appearance = surfaceAppearance(geometry, source.indices);
+    const input = { ...source, appearance };
+    const original = bounds(input);
+    for (const volume of [175, 70]) {
+      const result = await operate(input, { kind: 'inflate', settings: { ...defaultInflation, volume } });
+      if (result.kind !== 'mesh') throw Error('Expected the deformed mesh');
+      expect(result.inflation?.limited).toBe(false);
+      expect(result.inflation?.volume).toBeCloseTo(volume, 0);
+      expect(result.diagnostics).toEqual({ triangles: source.indices.length / 3, open: 0, branching: 0, solids: 1 });
+      expect(result.mesh.appearance?.attributes.uv).toEqual(appearance.attributes.uv);
+      expect(Math.sign(bounds(result.mesh).max.y - original.max.y)).toBe(Math.sign(volume - 100));
+    }
+  });
+
+  it('stops inflation before two separate solids pass through each other', async () => {
+    const source = fromGeometry(mergeGeometries([
+      new SphereGeometry(10, 16, 10).translate(-10.5, 0, 0),
+      new SphereGeometry(10, 16, 10).translate(10.5, 0, 0),
+    ]));
+    const result = await operate(source, { kind: 'inflate', settings: { ...defaultInflation, volume: 300 } });
+    if (result.kind !== 'mesh') throw Error('Expected the deformed mesh');
+    expect(result.inflation?.volume).toBeGreaterThan(100);
+    expect(result.diagnostics.solids).toBe(2);
+    await expect(operate(result.mesh, { kind: 'merge' })).rejects.toThrow('No solids share volume.');
+  });
+
+  it('can rebuild the simulation mesh while retaining projected materials', async () => {
+    const geometry = new BoxGeometry(50, 40, 30);
+    const source = fromGeometry(geometry);
+    const input = { ...source, appearance: surfaceAppearance(geometry, source.indices) };
+    const result = await operate(input, { kind: 'inflate', settings: { ...defaultInflation, volume: 140, rebuild: true } });
+    if (result.kind !== 'mesh') throw Error('Expected the deformed mesh');
+    expect(result.diagnostics.solids).toBe(1);
+    expect(result.diagnostics.triangles).toBeGreaterThan(source.indices.length / 3);
+    expect(result.inflation?.volume).toBeCloseTo(140, 0);
+    expect(result.mesh.appearance?.attributes.uv.array).toHaveLength(result.mesh.indices.length * 2);
+    expect(result.mesh.appearance?.materials).toContain(0);
+  });
+
+  it('requires a closed mesh for inflation', async () => {
+    const open = { ...cube, indices: cube.indices.slice(0, -6) };
+    await expect(operate(open, { kind: 'inflate', settings: { ...defaultInflation, volume: 140 } })).rejects.toThrow('Prepare a closed mesh');
   });
 
   it('welds the seams of a box and preserves its dimensions when subdividing', async () => {

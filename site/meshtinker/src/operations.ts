@@ -9,6 +9,7 @@ import { combineMeshParts, faceSubset, fillMeshOpening, inspectMeshIssues, keepM
   orientMeshFaces, solidifyMeshSheet, type MeshIssue } from './mesh-inspection';
 import { defaultSubdivision, subdivide, subdivideAppearance, type SubdivisionSettings } from './subdivision';
 import { voxelField } from './voxel';
+import { inflateSurface, type InflationSettings } from './inflation';
 
 export type Operation = { kind: 'inspect' } |
   { kind: 'solids' } |
@@ -21,6 +22,7 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'simplify'; percent: number; error: number } |
   { kind: 'subdivide'; settings?: SubdivisionSettings } |
   { kind: 'normals'; crease: number } |
+  { kind: 'inflate'; settings: InflationSettings } |
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
 
@@ -32,7 +34,7 @@ export type Result =
   { kind: 'inspect'; diagnostics: Diagnostics } |
   { kind: 'solids'; solids: SolidPart[] } |
   { kind: 'issues'; report: IssueReport } |
-  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport; patchOverlapsSolid?: boolean } |
+  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport; patchOverlapsSolid?: boolean; inflation?: { volume: number; limited: boolean } } |
   CutResult |
   { kind: 'restore'; prepared?: MeshData; diagnostics?: Diagnostics; cut?: CutResult; issue?: string };
 
@@ -184,6 +186,26 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
     if (operation.kind === 'inspect') return { kind: 'inspect', diagnostics: inspect(mesh, solid) };
     if (operation.kind === 'normals')
       return { kind: 'mesh', mesh: recalculateNormals(input, operation.crease), diagnostics: inspect(mesh, solid) };
+    if (operation.kind === 'inflate') {
+      if (!usable(solid ?? make(mesh))) throw Error('Prepare a closed mesh before inflating it.');
+      const { settings } = operation;
+      const rebuild = settings.rebuild && settings.volume !== 100;
+      if (rebuild) {
+        const field = voxelField(mesh, 32, false, true);
+        if (!field) throw Error('Could not rebuild a closed simulation mesh.');
+        const simulationMesh = own(module.Manifold.levelSet(field.sdf, field.bounds, field.unit));
+        if (!usable(simulationMesh)) throw Error('Could not rebuild a closed simulation mesh.');
+        mesh = readMesh(simulationMesh);
+      }
+      const result = inflateSurface(mesh, settings);
+      const diagnostics = inspect(result.mesh);
+      if (diagnostics.solids === null) throw Error('The inflation solver did not converge. Try a smaller volume change.');
+      const restAppearance = rebuild ? transferAppearance(input, mesh).appearance :
+        sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces).appearance : input.appearance;
+      const textured = { ...result.mesh, appearance: restAppearance };
+      return { kind: 'mesh', mesh: recalculateNormals(textured, 70), diagnostics,
+        inflation: { volume: result.volume, limited: result.limited } };
+    }
     if (operation.kind === 'solids') {
       const model = solid ?? make(mesh, sourceId, sourceFaces);
       if (!usable(model)) throw Error('A closed mesh is required to inspect its solids.');

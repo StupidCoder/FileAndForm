@@ -2,7 +2,7 @@ import { Box3, Triangle, Vector3 } from 'three';
 import type { Box, Vec3 } from 'manifold-3d';
 import { bounds, type MeshData } from './mesh';
 
-export function voxelField(mesh: MeshData, detail: number, shell: boolean) {
+export function voxelField(mesh: MeshData, detail: number, shell: boolean, smooth = false) {
   const box = bounds(mesh);
   const size = box.getSize(new Vector3());
   const unit = Math.max(size.x, size.y, size.z) / detail;
@@ -66,10 +66,12 @@ export function voxelField(mesh: MeshData, detail: number, shell: boolean) {
     if (!cells.includes(0)) return undefined;
   }
 
+  const density = smooth ? smoothDensity(cells, [nx, ny, nz], shell) : undefined;
+
   function sample(x: number, y: number, z: number) {
     if (x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz) return 0;
-    const status = cells[x + y * nx + z * slab];
-    return shell ? Number(status === 1) : Number(status !== 2);
+    const index = x + y * nx + z * slab;
+    return density ? density[index] : occupied(cells[index], shell);
   }
 
   function sdf(point: Vec3) {
@@ -86,4 +88,22 @@ export function voxelField(mesh: MeshData, detail: number, shell: boolean) {
 
   const fieldBounds: Box = { min: min.toArray(), max: min.clone().add(new Vector3(nx, ny, nz).multiplyScalar(unit)).toArray() };
   return { sdf, bounds: fieldBounds, unit };
+}
+
+function occupied(cell: number, shell: boolean) {
+  return shell ? Number(cell === 1) : Number(cell !== 2);
+}
+
+function smoothDensity(cells: Uint8Array, [nx, ny, nz]: [number, number, number], shell: boolean) {
+  let input = Float32Array.from(cells, cell => occupied(cell, shell));
+  let output = new Float32Array(cells.length);
+  const slab = nx * ny;
+  for (const stride of [1, nx, slab]) {
+    for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+      const index = x + y * nx + z * slab;
+      output[index] = (input[index - stride] + 2 * input[index] + input[index + stride]) / 4;
+    }
+    [input, output] = [output, input];
+  }
+  return input;
 }

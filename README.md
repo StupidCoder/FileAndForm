@@ -103,13 +103,20 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    smooths shading across edges within the crease angle. **Subdivide ×4** rounds the shape with Loop
    subdivision. Adjust the smoothing strength, crease angle, and open
    boundary behavior in Prepare. Each pass preserves the texture layout.
-3. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
+3. **Tinker** inflates or deflates the posed, closed mesh. Adjust target volume,
+   stretch resistance, and bending resistance. The preview stops when surface
+   contact limits the deformation. Apply the result or reset the preview.
+   Subdivision in Prepare can help coarse meshes bend more smoothly. Rebuilding
+   the simulation mesh can help when narrow seams or uneven triangles block
+   movement. It can soften small details and reprojects the original textures.
+   The target volume is relative to the rebuilt mesh when this option is enabled.
+4. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
    and socket have adjustable diameter, depth, position, and radial clearance.
    MeshTinker checks for material on both sides and enough wall thickness
    around the connector.
    The original surfaces retain their material and texture coordinates.
    Cut faces, pins, and sockets use a solid neutral color.
-4. **Export** downloads one binary STL per cut part or a GLB containing the
+5. **Export** downloads one binary STL per cut part or a GLB containing the
    current mesh or both parts at their assembled positions. STL coordinates
    use millimetres. GLB uses metres and includes the materials and textures
    shown in the preview. The current pose is baked into the export. The

@@ -126,6 +126,23 @@ try {
   await page.getByRole('checkbox', { name: 'Show source mesh' }).check();
   await page.getByRole('checkbox', { name: 'Show source mesh' }).uncheck();
   await button('Undo mesh operation').click();
+
+  console.log('Previewing, applying and undoing inflation');
+  await tab('Tinker').click();
+  const volume = page.getByRole('slider', { name: 'Target volume (%)' });
+  await expect(volume).toHaveValue('100');
+  await expect(button('Apply deformation')).toBeDisabled();
+  await setRange(volume, 160);
+  await expect(button('Apply deformation')).toBeEnabled({ timeout: 30000 });
+  await button('Reset preview').click();
+  await expect(volume).toHaveValue('100');
+  await expect(button('Apply deformation')).toBeDisabled();
+  await setRange(volume, 160);
+  await button('Apply deformation').click({ timeout: 30000 });
+  await expect(volume).toHaveValue('100');
+  await button('Undo mesh operation').click();
+  await expect(button('Undo mesh operation')).toBeHidden();
+
   await tab('Cut & Connect').click();
   await openPanels(page, 'Cut plane', 'Alignment pin');
   await page.getByRole('checkbox', { name: 'Add pin and socket' }).check();
