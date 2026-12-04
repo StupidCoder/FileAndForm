@@ -8,7 +8,7 @@ export const t = createTranslator({ de: {
   'Repair for printing': 'Für den Druck reparieren',
   'Checked the original surfaces for openings and crossings.': 'Die Originalflächen wurden auf Öffnungen und Überschneidungen geprüft.',
   'Reconstructed damaged surfaces and checked for openings and crossings.': 'Beschädigte Flächen wurden neu aufgebaut und auf Öffnungen und Überschneidungen geprüft.',
-  'Automatic repair could not make a closed, intersection-free mesh.': 'Die automatische Reparatur konnte kein geschlossenes Netz ohne Überschneidungen erzeugen.',
+  'Could not repair this mesh while preserving its shape. Try a local repair or adjust Rebuild solid.': 'Die Form ließ sich bei der Reparatur nicht erhalten. Versuche eine lokale Reparatur oder passe die Einstellungen für den Neuaufbau an.',
   'Surface detail': 'Oberflächendetail',
   'Wrapping thickens the surface and can leave the interior hollow.': 'Beim Umhüllen wird die Oberfläche verdickt. Das Innere kann dabei hohl bleiben.',
   'Surface wrapping did not produce a closed, intersection-free mesh. Try a lower detail.':

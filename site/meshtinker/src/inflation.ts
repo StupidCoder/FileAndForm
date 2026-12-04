@@ -271,6 +271,26 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
       onStep?.({ positions: snapshot(), volume: actual * 100 });
       step = Math.min(increment, step * 1.3);
     }
+    // On fine meshes the last contact solve can leave the measured volume
+    // short even after every requested pressure step succeeded. Settle that
+    // residual in small, collision-checked increments.
+    if (Math.abs(goal - reach) < 1e-7) {
+      let increment = .01;
+      for (let pass = 0; pass < 24 && Math.abs(goal - actual) > .00005; pass++) {
+        const target = actual + MathUtils.clamp(goal - actual, -increment, increment);
+        for (const shell of shells) volume.project(shell, target);
+        const measured = collision.resolveCrossings(previous, inverseMass) ? measureVolume() : NaN;
+        if (!Number.isFinite(measured) || Math.abs(goal - measured) >= Math.abs(goal - actual)) {
+          positions.set(previous);
+          increment *= .5;
+          if (increment < .00005) break;
+          continue;
+        }
+        actual = measured;
+        previous.set(positions);
+        onStep?.({ positions: snapshot(), volume: actual * 100 });
+      }
+    }
   } finally { collision.dispose(); }
 
   return { mesh: { ...mesh, positions: snapshot() }, volume: actual * 100, limited: Math.abs(goal - actual) > tolerance };

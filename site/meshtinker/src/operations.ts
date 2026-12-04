@@ -12,9 +12,10 @@ import { defaultSubdivision, subdivide, subdivideAppearance, type SubdivisionSet
 import { voxelField } from './voxel';
 import { inflateSurface, type InflationSettings, type InflationStep } from './inflation';
 import { brickify, type BrickLayout, type BrickMaterialSample, type BrickSettings } from './brickify';
-import { printRepairGroups, repairPart, simplifyRebuild, verifiedSolid, type PrintRepairMethod } from './print-repair';
+import { printRepairGroups, relaxReconstruction, repairPart, simplifyRebuild, verifiedSolid, type PrintRepairMethod } from './print-repair';
 import { bakeRepairTextures, type RepairMaterialSample, type RepairTexture } from './repair-textures';
 import { bakeRepairAtlas } from './repair-atlas';
+import { followsVisibleSurface } from './repair-fidelity';
 import { alphaWrap } from './alpha-wrap';
 
 export type Operation = { kind: 'inspect' } |
@@ -199,44 +200,73 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
     return recalculateNormals(baked?.mesh ?? transferAppearance(source, mesh), 65);
   }
 
-  async function reconstruct(source: MeshData, detail: number, shell: boolean) {
-    const size = bounds(source).getSize(new Vector3());
-    const span = Math.max(size.x, size.y, size.z);
-    if (!span) return;
-    if (!shell) {
-      try {
-        const alpha = size.length() / Math.max(12, Math.round(detail / 2.8));
-        for (const radius of [alpha, alpha * 1.35]) {
-          const wrapped = await alphaWrap(source, radius, radius / 30);
-          if (wrapped && valid(wrapped)) return { mesh: wrapped, method: 'wrap' as const };
-        }
-      } catch (error) {
-        // The worker can still rebuild a surface if the optional wrapping
-        // kernel failed to load or ran out of WebAssembly memory.
-        if (!(error instanceof Error)) throw error;
-      }
+  async function reconstruct(input: MeshData, detail: number, shell: boolean, preserveShape = false) {
+    const box = bounds(input);
+    const size = box.getSize(new Vector3());
+    const physicalSpan = Math.max(size.x, size.y, size.z);
+    if (!physicalSpan) return;
+    // Imports can be millimetres or metres across. Work in a common frame so
+    // welding and grid-saddle decisions do not depend on the printing scale.
+    const span = 100;
+    const center = box.getCenter(new Vector3()).toArray();
+    const scale = span / physicalSpan;
+    const source = { indices: input.indices, positions: input.positions.map((value, i) =>
+      Math.round((value - center[i % 3]) * scale * 1e4) / 1e4) };
+    const resolution = preserveShape ? Math.max(96, detail) : detail;
+    function accepted(candidate: MeshData, method: 'wrap' | 'rebuild') {
+      if (!valid(candidate)) return;
+      const mesh = { indices: candidate.indices, positions: candidate.positions.map((v, i) => v / scale + center[i % 3]) };
+      if (valid(mesh) && (!preserveShape || followsVisibleSurface(input, mesh, physicalSpan * 2 / resolution)))
+        return { mesh, method };
     }
     if (!shell) {
       await MeshoptSimplifier.ready;
-      if (MeshoptSimplifier.supported) for (const flags of [['Solve'] as const, [] as const]) {
-        const positions = MeshoptSimplifier.remesh(source.indices, source.positions, 3, detail, [...flags]);
-        if (!positions.length) continue;
-        const rebuilt = weld({ positions, indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i) });
-        const model = make(rebuilt);
-        if (!usable(model)) continue;
-        const candidate = await simplifyRebuild(readMesh(model), span, valid);
-        if (valid(candidate)) return { mesh: candidate, method: 'rebuild' as const };
+      if (MeshoptSimplifier.supported) {
+        // Moving the lattice slightly can resolve a non-manifold grid saddle
+        // without increasing the distance to the source surface.
+        const resolutions = preserveShape ? [resolution, resolution + 1, resolution - 1] : [resolution];
+        for (const cells of resolutions) for (const flags of [['Solve'] as const, [] as const]) {
+          const positions = MeshoptSimplifier.remesh(source.indices, source.positions, 3, cells, [...flags]);
+          if (!positions.length) continue;
+          const indices = Uint32Array.from({ length: positions.length / 3 }, (_, i) => i);
+          const rebuilt = weld({ positions, indices });
+          let model = make(rebuilt);
+          if (!usable(model)) {
+            // Dual contouring can emit coincident, oppositely wound facets at
+            // a grid saddle. Deduplicating those faces can tear an open edge.
+            const soup = new module.Mesh({ numProp: 3, vertProperties: positions, triVerts: indices });
+            soup.merge();
+            try { model = own(new module.Manifold(soup)); }
+            catch (error) { if (!(error instanceof Error) || error.name !== 'ManifoldError') throw error; }
+          }
+          if (!usable(model)) continue;
+          const candidate = await simplifyRebuild(relaxReconstruction(readMesh(model)), span, valid);
+          const result = accepted(candidate, 'rebuild');
+          if (result) return result;
+        }
+      }
+      try {
+        const radius = preserveShape ? span * 1.5 / resolution : size.length() * scale / Math.max(12, Math.round(detail / 2.8));
+        const wrapped = await alphaWrap(source, radius, radius / 40);
+        if (wrapped) {
+          const candidate = await simplifyRebuild(wrapped, span, valid);
+          const result = accepted(candidate, 'wrap');
+          if (result) return result;
+        }
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
       }
     }
     // At some resolutions opposing grid cells meet at a point or an edge.
     // Try a slightly coarser fit before returning a failed reconstruction.
-    for (const resolution of new Set([detail, Math.max(24, Math.round(detail * 5 / 6))])) {
-      const field = voxelField(source, resolution, shell, true);
+    for (const cells of new Set([resolution, Math.max(24, Math.round(resolution * 5 / 6))])) {
+      const field = voxelField(source, cells, shell, true);
       if (!field) continue;
       const model = own(module.Manifold.levelSet(field.sdf, field.bounds, field.unit));
       if (!usable(model)) continue;
       const candidate = await simplifyRebuild(readMesh(model), span, valid);
-      if (valid(candidate)) return { mesh: candidate, method: 'rebuild' as const };
+      const result = accepted(candidate, 'rebuild');
+      if (result) return result;
     }
   }
   try {
@@ -288,18 +318,28 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         const exact = await mergeClosed(group.mesh);
         if (exact) return exact;
         const repaired: MeshData[] = [];
+        const patchStart = patches.length;
+        let partMethod: PrintRepairMethod = 'local';
         for (const part of group.parts) {
           const fixed = await repairPart(part, checks, span);
-          if (!fixed) break;
-          repaired.push(fixed);
+          if (fixed) { repaired.push(fixed); continue; }
+          if (group.parts.length === 1) break;
+          const rebuilt = await reconstruct(part, detail, false, true);
+          if (!rebuilt) break;
+          repaired.push(paintReconstruction(part, rebuilt.mesh, materials, patches));
+          partMethod = rebuilt.method;
         }
         if (repaired.length === group.parts.length) {
           const joined = await mergeClosed(repaired.reduce(combineMeshParts));
-          if (joined) return joined;
+          if (joined) {
+            if (partMethod !== 'local') method = partMethod;
+            return joined;
+          }
         }
-        const rebuilt = await reconstruct(group.mesh, detail, false);
+        patches.length = patchStart;
+        const rebuilt = await reconstruct(group.mesh, detail, false, true);
         if (!rebuilt) return;
-        if (method === 'local' || rebuilt.method === 'rebuild') method = rebuilt.method;
+        method = rebuilt.method;
         return paintReconstruction(group.mesh, rebuilt.mesh, materials, patches);
       }
       const groups = printRepairGroups(original);
@@ -313,13 +353,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         const joined = await mergeClosed(parts.reduce(combineMeshParts));
         if (joined) return result(joined, method);
       }
-      // Separate reconstruction is only accepted if the combined model
-      // still passes the same checks as a single piece.
-      if (groups.length > 1) {
-        const rebuilt = await reconstruct(original, detail, false);
-        if (rebuilt) return result(paintReconstruction(original, rebuilt.mesh, materials, patches), rebuilt.method);
-      }
-      throw Error('Automatic repair could not make a closed, intersection-free mesh.');
+      throw Error('Could not repair this mesh while preserving its shape. Try a local repair or adjust Rebuild solid.');
     }
     if (operation.kind === 'inflate') {
       if (!usable(solid ?? make(mesh))) throw Error('Prepare a closed mesh before inflating it.');

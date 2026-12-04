@@ -1,7 +1,8 @@
-import { BoxGeometry, PlaneGeometry, Vector3 } from 'three';
+import { BoxGeometry, ExtrudeGeometry, PlaneGeometry, Shape, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { bounds, fromGeometry, weld, type MeshData } from './mesh';
-import { combineMeshParts } from './mesh-inspection';
+import { followsVisibleSurface } from './repair-fidelity';
+import { combineMeshParts, meshComponents } from './mesh-inspection';
 import { operate } from './operations';
 import { bakeRepairAtlas } from './repair-atlas';
 import { bakeRepairTextures, type RepairMaterialSample } from './repair-textures';
@@ -23,7 +24,7 @@ describe('Repair for printing', () => {
     separate.dispose();
   });
 
-  it('wraps a non-manifold component without rebuilding a detached solid', async () => {
+  it('reconstructs a non-manifold component without rebuilding a detached solid', async () => {
     const box = new BoxGeometry(20, 20, 20);
     const source = weld(fromGeometry(box));
     const [a, b] = source.indices;
@@ -32,7 +33,7 @@ describe('Repair for printing', () => {
     const damaged = { ...source, indices: Uint32Array.of(...source.indices, a, b, opposite) };
     const separate = new BoxGeometry(4, 4, 4).translate(30, 0, 0);
     const output = await operate(combineMeshParts(damaged, fromGeometry(separate)), { kind: 'auto-repair', detail: 48 });
-    expect(output).toMatchObject({ kind: 'mesh', printRepair: 'wrap', diagnostics: { open: 0, branching: 0, solids: 2 } });
+    expect(output).toMatchObject({ kind: 'mesh', printRepair: 'rebuild', diagnostics: { open: 0, branching: 0, solids: 2 } });
     if (output.kind !== 'mesh') throw Error('Expected the wrapped solids');
     expect(await operate(output.mesh, { kind: 'issues' })).toMatchObject({ report: { issues: [], intersectionsChecked: true } });
     const isolated = await operate(output.mesh, { kind: 'solids' });
@@ -40,6 +41,32 @@ describe('Repair for printing', () => {
     expect(bounds(isolated.solids[1].surfaces[0]).getSize(new Vector3()).toArray()).toEqual([4, 4, 4]);
     box.dispose();
     separate.dispose();
+  });
+
+  it('keeps the gap between the arms of a damaged U and a loose cube inside that gap', async () => {
+    const outline = new Shape();
+    outline.moveTo(0, 0);
+    for (const [x, y] of [[30, 0], [30, 35], [24, 35], [24, 6], [6, 6], [6, 35], [0, 35]]) outline.lineTo(x, y);
+    outline.closePath();
+    const u = new ExtrudeGeometry(outline, { depth: 8, bevelEnabled: false });
+    const body = weld(fromGeometry(u));
+    const [a, b] = body.indices;
+    // An extra interior facet makes the input non-manifold.
+    const extra = Array.from({ length: body.positions.length / 3 }, (_, v) => v)
+      .find(v => body.positions[3 * v + 2] !== body.positions[3 * a + 2])!;
+    const damaged = { ...body, indices: Uint32Array.of(...body.indices, a, b, extra) };
+    const cube = new BoxGeometry(4, 4, 4).translate(15, 20, 4);
+    const original = combineMeshParts(body, fromGeometry(cube));
+    const result = await operate(combineMeshParts(damaged, fromGeometry(cube)), { kind: 'auto-repair', detail: 24 });
+    expect(result).toMatchObject({ kind: 'mesh', diagnostics: { open: 0, branching: 0, solids: 2 } });
+    if (result.kind !== 'mesh') throw Error('Expected two repaired solids');
+    expect(followsVisibleSurface(original, result.mesh, .8)).toBe(true);
+    expect(meshComponents(result.mesh).components.some(faces => faces.length === 12)).toBe(true);
+
+    const hull = new BoxGeometry(30, 35, 8).translate(15, 17.5, 4);
+    expect(followsVisibleSurface(original, fromGeometry(hull), .8)).toBe(false);
+    expect(followsVisibleSurface(original, body, .8)).toBe(false);
+    u.dispose(); cube.dispose(); hull.dispose();
   });
 
   it('bakes a nearby alpha-textured sheet onto its host and keeps a detached sheet', () => {

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { decode } from 'fast-png';
 import { chromium, devices, expect } from '@playwright/test';
-import { BoxGeometry, Mesh, PlaneGeometry } from 'three';
+import { BoxGeometry, DoubleSide, Mesh, PlaneGeometry, Ray, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { MeshBVH } from 'three-mesh-bvh';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 
 const origin = process.argv[2] ?? 'http://127.0.0.1:4185';
@@ -67,6 +69,31 @@ function vectorBytes({ json, binary }, attribute = 'POSITION', size = 3) {
   assert.equal(accessor.componentType, 5126);
   assert.equal(accessor.type, `VEC${size}`);
   return binary.subarray(offset, offset + accessor.count * size * 4);
+}
+
+// Compare what is visible from outside, including rays through empty gaps.
+function compareKinopioSurfaces(original, repaired) {
+  const tree = data => new MeshBVH(new STLLoader().parse(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)));
+  const before = tree(original), after = tree(repaired);
+  before.geometry.computeBoundingBox();
+  const center = before.geometry.boundingBox.getCenter(new Vector3());
+  let error = 0, shared = 0, mismatch = 0;
+  try {
+    for (const elevation of [0, .5, -.5]) for (let view = 0; view < 8; view++) {
+      const angle = view * Math.PI / 4;
+      const ray = new Ray(new Vector3(), new Vector3(Math.sin(angle), elevation, Math.cos(angle)).normalize());
+      const right = new Vector3(0, 1, 0).cross(ray.direction).normalize();
+      const up = ray.direction.clone().cross(right);
+      for (let x = -54; x <= 54; x += 2) for (let y = -54; y <= 54; y += 2) {
+        ray.origin.copy(center).addScaledVector(ray.direction, -110).addScaledVector(right, x).addScaledVector(up, y);
+        const a = before.raycastFirst(ray, DoubleSide), b = after.raycastFirst(ray, DoubleSide);
+        if (a && b) { shared++; error += Math.abs(a.distance - b.distance); }
+        else if (a || b) mismatch++;
+      }
+    }
+    assert.ok(shared > 0 && error / shared < .4, `Visible surface depth changed by ${error / shared} mm on average`);
+    assert.ok(mismatch / (shared + mismatch) < .01, 'Repair changed more than 1% of the projected silhouette');
+  } finally { before.geometry.dispose(); after.geometry.dispose(); }
 }
 
 async function setRange(range, value) {
@@ -590,6 +617,8 @@ try {
     const controls = getControls(local);
     await controls.field('Largest dimension (mm)').fill('100');
     await controls.field('Largest dimension (mm)').press('Enter');
+    await controls.tab('Export').click();
+    const sourceSTL = (await download(local, 'Download STL')).data;
     await controls.tab('Prepare').click();
     await controls.button('Repair for printing').click();
     await expect(local.getByText('Reconstructed damaged surfaces and checked for openings and crossings.')).toBeVisible({ timeout: 60000 });
@@ -601,7 +630,8 @@ try {
     await controls.tab('Export').click();
     const { data: stl } = await download(local, 'Download STL');
     const count = stl.readUInt32LE(80);
-    assert.ok(count > 2000 && count < 8000, `Unexpected repaired triangle count ${count}`);
+    assert.ok(count > 2000 && count < 20000, `Unexpected repaired triangle count ${count}`);
+    compareKinopioSurfaces(sourceSTL, stl);
     assert.equal(stl.length, 84 + 50 * count);
     const edgeCounts = new Map();
     for (let triangle = 0; triangle < count; triangle++) {
@@ -621,7 +651,7 @@ try {
     }
     assert.ok([...edgeCounts.values()].every(edge => edge.count === 2 && edge.winding === 0));
     const { json } = glbContents((await download(local, 'Download GLB')).data);
-    assert.equal(json.images.length, 1);
+    assert.ok(json.images.length >= 1);
     assert.ok(json.materials.every(material => !material.alphaMode || material.alphaMode === 'OPAQUE'));
     await local.reload();
     await controls.tab('Tinker').click();
