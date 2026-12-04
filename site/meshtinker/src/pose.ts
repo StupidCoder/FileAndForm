@@ -45,15 +45,26 @@ export function applyPose(pose: ModelPose, edits: PoseEdits) {
   pose.frame.updateMatrixWorld(true);
 }
 
-export function bakePose(pose: ModelPose) {
+export function bakePoseSurface(pose: ModelPose) {
   pose.frame.updateMatrixWorld(true);
   const ranges = surfaceRanges(pose.prepared.model.scene, new Layers());
   const count = ranges.reduce((sum, range) => sum + range.count, 0);
   const source = surfaceGeometry(bakeSurface(ranges, count));
   const { smoothing } = pose.prepared.recipe;
-  const result = smoothing.enabled ? smoothModel({ geometry: source, radius: 0 }, smoothing.segments, smoothing.strength).geometry : source;
-  try { return fromGeometry(result); }
-  finally { source.dispose(); }
+  const dispose = () => source.dispose();
+  try {
+    const geometry = smoothing.enabled ? smoothModel({ geometry: source, radius: 0 }, smoothing.segments, smoothing.strength).geometry : source;
+    return { geometry, materials: ranges.map(range => range.material), dispose };
+  } catch (issue) {
+    dispose();
+    throw issue;
+  }
+}
+
+export function bakePose(pose: ModelPose) {
+  const surface = bakePoseSurface(pose);
+  try { return fromGeometry(surface.geometry); }
+  finally { surface.dispose(); }
 }
 
 export function pairedJoint(pose: ModelPose, selected: number) {

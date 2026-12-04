@@ -41,6 +41,21 @@ async function download(page, label) {
   return { filename: file.suggestedFilename(), data: await readFile(await file.path()) };
 }
 
+function glbContents(data) {
+  assert.equal(data.toString('ascii', 0, 4), 'glTF');
+  const end = 20 + data.readUInt32LE(12);
+  return { json: JSON.parse(data.toString('utf8', 20, end)), binary: data.subarray(end + 8) };
+}
+
+function positionBytes({ json, binary }) {
+  const accessor = json.accessors[json.meshes[0].primitives[0].attributes.POSITION];
+  const view = json.bufferViews[accessor.bufferView];
+  const offset = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
+  assert.equal(accessor.componentType, 5126);
+  assert.equal(accessor.type, 'VEC3');
+  return binary.subarray(offset, offset + accessor.count * 12);
+}
+
 async function setRange(range, value) {
   await range.fill(String(value));
   await expect(range).toHaveValue(String(value));
@@ -98,8 +113,7 @@ try {
     assert.equal(file.data.length, 84 + 50 * file.data.readUInt32LE(80));
   }
   const glb = await download(page, 'Download GLB');
-  assert.equal(glb.data.toString('ascii', 0, 4), 'glTF');
-  const json = JSON.parse(glb.data.toString('utf8', 20, 20 + glb.data.readUInt32LE(12)));
+  const { json } = glbContents(glb.data);
   assert.equal(json.meshes.length, 2);
   const root = json.nodes[json.scenes[json.scene].nodes[0]];
   assert.deepEqual(root.scale ?? [root.matrix[0], root.matrix[5], root.matrix[10]], [.001, .001, .001]);
@@ -128,6 +142,9 @@ try {
     assert.ok(Number(await slider.inputValue()) > 0);
   });
   const rigControls = getControls(rig);
+  await rigControls.tab('Export').click();
+  const basePose = glbContents((await download(rig, 'Download GLB')).data);
+  await rigControls.tab('Load & Pose').click();
   await rig.getByRole('combobox', { name: 'Joint', exact: true }).selectOption({ label: 'Forearm.L' });
   const axis = rig.getByRole('slider', { name: 'Local X (°)' });
   await setRange(axis, 28);
@@ -146,6 +163,22 @@ try {
   }
   assert.ok(warm > pixels.width * pixels.height * .005, 'The viewport should draw the robot, including its orange body parts');
   await rig.screenshot({ path: `${artifacts}/meshtinker-pose-desktop.png` });
+
+  console.log('Checking that GLB export bakes manual joint edits and embeds the source textures');
+  await rigControls.tab('Export').click();
+  const posedRobot = await download(rig, 'Download GLB');
+  const posed = glbContents(posedRobot.data);
+  const primitive = posed.json.meshes[0].primitives[0];
+  const material = posed.json.materials[primitive.material];
+  assert.equal(material.name, 'Toy Robot · Original Texture');
+  assert.ok(Number.isInteger(primitive.attributes.TEXCOORD_0));
+  for (const texture of [material.pbrMetallicRoughness.baseColorTexture, material.pbrMetallicRoughness.metallicRoughnessTexture]) {
+    const image = posed.json.images[posed.json.textures[texture.index].source];
+    assert.ok(posed.json.bufferViews[image.bufferView].byteLength > 0);
+  }
+  assert.notDeepEqual(positionBytes(posed), positionBytes(basePose));
+  assert.equal(posed.json.skins, undefined);
+
   await rigControls.tab('Prepare').click();
   await expect(rigControls.button('Rebuild solid')).toBeEnabled({ timeout: 30000 });
   await rigControls.button('Rebuild solid').click();

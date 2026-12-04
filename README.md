@@ -91,8 +91,10 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    MeshTinker checks that the connector fits inside the available material.
 4. **Export** downloads one binary STL per cut part or a GLB containing the
    current mesh or both parts at their assembled positions. STL coordinates
-   use millimetres. GLB uses metres and a neutral material. The working copy
-   keeps the original rig and materials for further editing in the browser.
+   use millimetres. GLB uses metres and bakes the current pose. A pose export
+   retains the source materials and textures. Rebuilt, simplified, subdivided,
+   and cut meshes use a neutral material. The working copy keeps the original
+   rig and materials for further editing in the browser.
 
 On a local server at port 4185, use `npm run meshtinker:test:browser`.
 Set `MESHTINKER_RIG_GLB` to an optional local rigged GLB to test that asset

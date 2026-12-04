@@ -73,6 +73,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
   const data = working?.mesh ?? baked;
+  const exportSourceMaterials = !working && !cut;
   const stats = working?.diagnostics ?? diagnostics;
   const shownStats = stage === 'prepare' && compare ? diagnostics : stats;
   const shownClosed = shownStats && shownStats.solids !== null && shownStats.solids > 0;
@@ -261,8 +262,12 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setExporting(true);
     setError('');
     try {
-      const { downloadMesh } = await import('./export');
+      const { downloadMesh, downloadPosedGlb } = await import('./export');
       const base = name.replace(/\.(glb|obj|stl)$/i, '') || 'mesh';
+      if (format === 'glb' && exportSourceMaterials && pose) {
+        await downloadPosedGlb(pose, base);
+        return;
+      }
       const parts = cut ? cut.parts.map((mesh, i) => ({ mesh, name: i === 0 ? 'Part A' : 'Part B' })) : [{ mesh: data, name: base }];
       await downloadMesh(index === undefined ? parts : [parts[index]], index === undefined ? base : `${base}-${index === 0 ? 'A' : 'B'}`, format);
     } catch (issue) {
@@ -293,7 +298,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         {stage === 'pose' && <>
           <Section title="Source model">
             {name && <p className="mesh-filename">{name}</p>}
-            <Action label="Select 3D model" onClick={() => setImporting(true)} disabled={restoring} primary/>
+            <Action label="Select 3D model" onClick={() => setImporting(true)} disabled={restoring || exporting} primary/>
             {pose && <NumberField label={t('Largest dimension (mm)')} min={.1} max={10000} step={.1} value={size} onChange={value => {
               if (value === size || value < .1 || value > 10000 || !confirmDiscard()) return;
               pose.setSize(value);
@@ -396,7 +401,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           </Section>}
         </>}
         {stage === 'export' && <Section title="Export mesh">
-          <p>{t('STL dimensions are in millimetres. GLB exports the current geometry with a neutral material.')}</p>
+          <p>{t(exportSourceMaterials ? 'GLB keeps the current pose and source materials. STL dimensions are in millimetres.' :
+            'GLB uses a neutral material for edited geometry. STL dimensions are in millimetres.')}</p>
           {stats && !closed && <p className="mesh-warning">{t('Rebuild the mesh in Prepare to get a closed solid for printing.')}</p>}
           {closed && stats.solids! > 1 && !cut && <p className="mesh-warning">{t('The mesh has separate solids. Check their fit or spacing in your slicer.')}</p>}
           {cutOutdated && <p className="mesh-warning">{t('The cut settings changed. Preview the cut again to export updated parts.')}</p>}
