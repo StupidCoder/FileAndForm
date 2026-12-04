@@ -2,10 +2,10 @@ import { MathUtils, Vector3 } from 'three';
 import { bounds, type MeshData } from './mesh';
 import { inflationCollisions } from './inflation-collisions';
 
-export type InflationSettings = { volume: number; stretch: number; bend: number; rebuild: boolean };
+export type InflationSettings = { volume: number; stretch: number; stiffening: number; bend: number; rebuild: boolean };
 export type InflationStep = { positions: Float32Array; volume: number };
 export const inflationVolumeRange = { min: 25, max: 500 };
-export const defaultInflation: InflationSettings = { volume: 100, stretch: 45, bend: 30, rebuild: false };
+export const defaultInflation: InflationSettings = { volume: 100, stretch: 45, stiffening: 60, bend: 30, rebuild: false };
 
 type Edge = { a: number; b: number; c: number; d: number; restLength: number; restAngle: number; tension: number; bend: number };
 type Shell = { vertices: number[]; faces: number[]; volume: number };
@@ -106,11 +106,25 @@ function hingeSolver(positions: Float64Array, mass: Float64Array) {
   };
 }
 
-function stretchEdge(positions: Float64Array, mass: Float64Array, edge: Edge, compliance: number, relaxation: number) {
+const stiffeningOnset = 1.35;
+
+function strainStiffness(excessSquared: number, strength: number) {
+  return 1 + strength * Math.min(511, 32 * excessSquared * (1 + excessSquared));
+}
+
+function stretchEdge(positions: Float64Array, mass: Float64Array, edge: Edge, compliance: number, relaxation: number,
+    stiffening: number, strain?: Float64Array) {
   const { a, b, restLength } = edge;
   const x = positions[a] - positions[b], y = positions[a + 1] - positions[b + 1], z = positions[a + 2] - positions[b + 2];
   const length = Math.sqrt(x * x + y * y + z * z);
   if (length < 1e-10) return;
+  if (strain && restLength > 0) {
+    const excess = Math.max(0, length - stiffeningOnset * restLength);
+    const squared = excess * excess;
+    strain[a / 3] += squared;
+    strain[b / 3] += squared;
+    compliance /= Math.sqrt(strainStiffness(squared / (restLength * restLength), stiffening));
+  }
   const firstMass = mass[a / 3], secondMass = mass[b / 3];
   const impulse = (restLength - length - compliance * edge.tension) / (firstMass + secondMass + compliance) * relaxation;
   edge.tension += impulse;
@@ -185,11 +199,6 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
   // material controls usable after subdividing or changing the model size.
   positions.forEach((value, i) => { positions[i] = value / meanEdge; });
   const hinge = hingeSolver(positions, inverseMass);
-  const volume = volumeSolver(positions, mesh.indices, inverseMass);
-  for (const shell of shells) {
-    shell.volume = volume.volume(shell);
-    if (Math.abs(shell.volume) < 1e-8) throw Error('Inflate needs a mesh with nonzero volume.');
-  }
   for (const edge of edges) {
     edge.restLength /= meanEdge;
     edge.restAngle = hinge.angle(edge);
@@ -197,6 +206,21 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
   const resistance = (value: number, fallback: number) => Number.isFinite(value) ? MathUtils.clamp(value, 0, 100) : fallback;
   const stretch = .12 * 10 ** (2.5 * (1 - resistance(settings.stretch, defaultInflation.stretch) / 100));
   const bend = .15 * 10 ** (3 * (1 - resistance(settings.bend, defaultInflation.bend) / 100));
+  const stiffening = resistance(settings.stiffening, defaultInflation.stiffening) / 100;
+  const strain = stiffening ? new Float64Array(inverseMass.length) : undefined;
+  const restLengthSquared = strain?.slice();
+  const volumeMass = strain ? inverseMass.slice() : inverseMass;
+  if (restLengthSquared) {
+    for (const { a, b, restLength } of edges) {
+      restLengthSquared[a / 3] += restLength * restLength;
+      restLengthSquared[b / 3] += restLength * restLength;
+    }
+  }
+  const volume = volumeSolver(positions, mesh.indices, volumeMass);
+  for (const shell of shells) {
+    shell.volume = volume.volume(shell);
+    if (Math.abs(shell.volume) < 1e-8) throw Error('Inflate needs a mesh with nonzero volume.');
+  }
   const collision = inflationCollisions(positions, mesh.indices, neighbours);
   const previous = positions.slice();
   const original = shells.reduce((sum, shell) => sum + Math.abs(shell.volume), 0);
@@ -218,8 +242,17 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
       // increment so the same fold is not forced through itself again.
       const relaxation = step / increment;
       for (let iteration = 0; iteration < 8; iteration++) {
-        for (const edge of edges) stretchEdge(positions, inverseMass, edge, stretch, relaxation);
+        strain?.fill(0);
+        for (const edge of edges) stretchEdge(positions, inverseMass, edge, stretch, relaxation, stiffening, strain);
         for (const edge of edges) hinge.project(edge, bend, relaxation);
+        // Weight the volume correction by local tensile strain so it can
+        // move the remaining, more flexible surface when one region hardens.
+        // Rest-length weighting prevents tiny edges dominating nearby faces.
+        if (strain && restLengthSquared) {
+          for (let i = 0; i < strain.length; i++) {
+            volumeMass[i] = inverseMass[i] / strainStiffness(strain[i] / (restLengthSquared[i] || 1), stiffening);
+          }
+        }
         for (const shell of shells) volume.project(shell, next);
         if (iteration === 3 || iteration === 7) collision.separate(previous, inverseMass, .14);
       }

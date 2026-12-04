@@ -130,6 +130,8 @@ try {
   console.log('Previewing, applying and undoing inflation');
   await tab('Tinker').click();
   const volume = page.getByRole('slider', { name: 'Target volume (%)' });
+  const stiffening = page.getByRole('slider', { name: 'Strain stiffening' });
+  await expect(stiffening).toHaveValue('60');
   await expect(volume).toHaveAttribute('min', '25');
   await expect(volume).toHaveAttribute('max', '500');
   await expect(volume).toHaveValue('100');
@@ -139,6 +141,9 @@ try {
   await button('Reset preview').click();
   await expect(volume).toHaveValue('100');
   await expect(button('Apply deformation')).toBeDisabled();
+  await setRange(stiffening, 0);
+  await expect(stiffening).toHaveValue('0');
+  await setRange(stiffening, 60);
   await setRange(volume, 500);
   await button('Apply deformation').click({ timeout: 30000 });
   await expect(volume).toHaveValue('100');

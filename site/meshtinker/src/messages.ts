@@ -9,6 +9,8 @@ export const t = createTranslator({ de: {
   'Inflate / Deflate': 'Aufblasen / Luft ablassen',
   'Target volume (%)': 'Zielvolumen (%)',
   'Stretch resistance': 'Dehnwiderstand',
+  'Strain stiffening': 'Dehnungsversteifung',
+  'Highly stretched areas resist stretching further.': 'Stark gedehnte Bereiche lassen sich schwerer weiter dehnen.',
   'Bending resistance': 'Biegewiderstand',
   'Rebuild simulation mesh': 'Simulationsnetz neu aufbauen',
   'Volume is relative to the rebuilt mesh. Small details and texture seams may shift.':

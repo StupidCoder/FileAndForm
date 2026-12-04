@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { BoxGeometry, ExtrudeGeometry, Shape, SphereGeometry } from 'three';
+import { BoxGeometry, ExtrudeGeometry, LatheGeometry, Shape, SphereGeometry, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { bounds, edgeIssues, fromGeometry, weld } from './mesh';
+import { bounds, edgeIssues, fromGeometry, weld, type MeshData } from './mesh';
 import { operate, type InflationProgress } from './operations';
 import { defaultInflation } from './inflation';
 import { inflationCollisions } from './inflation-collisions';
@@ -64,6 +64,44 @@ describe('MeshTinker geometry', () => {
       expect(result.mesh.appearance?.attributes.uv).toEqual(appearance.attributes.uv);
       expect(Math.sign(bounds(result.mesh).max.y - original.max.y)).toBe(Math.sign(volume - 100));
     }
+  });
+
+  it('lets the slower-growing lobe catch up as the first lobe stiffens', async () => {
+    const profile = Array.from({ length: 21 }, (_, i) => {
+      const progress = (i - 10) / 10;
+      const angle = Math.PI / 2 * (progress < 0 ? progress : progress ** 3);
+      const y = Math.sin(angle);
+      const radius = Math.cos(angle) * (5 + (y < 0 ? 10 : 7) * Math.sin(Math.PI * y) ** 2);
+      return new Vector2(radius, 25 * y);
+    });
+    const source = weld(fromGeometry(new LatheGeometry(profile, 24)));
+    const a = new Vector3(), b = new Vector3(), c = new Vector3();
+    function lobeAreas(mesh: MeshData) {
+      const areas = [0, 0];
+      for (let i = 0; i < source.indices.length; i += 3) {
+        const [first, second, third] = source.indices.subarray(i, i + 3);
+        const height = (source.positions[first * 3 + 1] + source.positions[second * 3 + 1] + source.positions[third * 3 + 1]) / 3;
+        if (Math.abs(height) < 6) continue;
+        a.fromArray(mesh.positions, first * 3);
+        b.fromArray(mesh.positions, second * 3);
+        c.fromArray(mesh.positions, third * 3);
+        areas[height < 0 ? 0 : 1] += b.sub(a).cross(c.sub(a)).length() / 2;
+      }
+      return areas;
+    }
+
+    const original = lobeAreas(source);
+    const expansion = async (stiffening: number) => {
+      const result = await operate(source, { kind: 'inflate', settings: { ...defaultInflation, volume: 500, stiffening } });
+      if (result.kind !== 'mesh') throw Error('Expected the deformed mesh');
+      expect(result.inflation?.limited).toBe(false);
+      expect(result.inflation?.volume).toBeCloseTo(500, 0);
+      return lobeAreas(result.mesh).map((area, i) => area / original[i]);
+    };
+    const withoutStiffening = await expansion(0);
+    const stiffened = await expansion(defaultInflation.stiffening);
+    expect(stiffened[1]).toBeGreaterThan(withoutStiffening[1] + .2);
+    expect(Math.abs(stiffened[0] - stiffened[1])).toBeLessThan(Math.abs(withoutStiffening[0] - withoutStiffening[1]) / 2);
   });
 
   it('streams accepted deformation and measured volume with topology in the first step', async () => {

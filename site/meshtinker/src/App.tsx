@@ -558,6 +558,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
               disabled={!!pending && pending !== 'inflate'} onChange={volume => changeInflation({ ...inflation, volume })}/>
             <Range label="Stretch resistance" min={0} max={100} value={inflation.stretch}
               disabled={!!pending && pending !== 'inflate'} onChange={stretch => changeInflation({ ...inflation, stretch })}/>
+            <Range label="Strain stiffening" min={0} max={100} value={inflation.stiffening}
+              disabled={!!pending && pending !== 'inflate'} onChange={stiffening => changeInflation({ ...inflation, stiffening })}/>
+            <p>{t('Highly stretched areas resist stretching further.')}</p>
             <Range label="Bending resistance" min={0} max={100} value={inflation.bend}
               disabled={!!pending && pending !== 'inflate'} onChange={bend => changeInflation({ ...inflation, bend })}/>
             <label className="mesh-check">
