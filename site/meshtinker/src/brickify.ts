@@ -8,9 +8,9 @@ export const brickHeight = 9.6;
 export const studRadius = 2.4;
 export const studHeight = 1.6;
 
-export type BrickSettings = { studs: number; palette: 'lego' | 'model' };
+export type BrickSettings = { studs: number; palette: 'lego' | 'model'; detailedUnderside?: boolean };
 export const brickDetailRange = { min: 8, max: 40 };
-export const defaultBrickSettings: BrickSettings = { studs: 20, palette: 'lego' };
+export const defaultBrickSettings: BrickSettings = { studs: 20, palette: 'lego', detailedUnderside: false };
 
 export type Brick = { x: number; y: number; z: number; width: number; depth: number; color: number };
 export type BrickLayout = { bricks: Brick[]; size: [number, number, number]; settings: BrickSettings };

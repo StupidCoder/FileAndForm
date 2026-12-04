@@ -12,6 +12,7 @@ export const t = createTranslator({ de: {
   'Common LEGO colors': 'Gängige LEGO-Farben',
   'Model colors (up to 16)': 'Modellfarben (bis zu 16)',
   'Generate bricks': 'Bausteine erzeugen',
+  'Detailed undersides': 'Detaillierte Unterseiten',
   '{count} bricks': '{count} Bausteine',
   'Show source model': 'Ausgangsmodell anzeigen',
   'Show brick model': 'Bausteinmodell anzeigen',

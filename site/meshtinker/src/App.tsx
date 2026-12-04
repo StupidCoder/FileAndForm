@@ -597,6 +597,14 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
               <option value="model">{t('Model colors (up to 16)')}</option>
             </select>
           </label>
+          <label className="mesh-check">
+            <input type="checkbox" checked={!!brickSettings.detailedUnderside} disabled={!!pending} onChange={event => {
+              const detailedUnderside = event.target.checked;
+              setBrickSettings(previous => ({ ...previous, detailedUnderside }));
+              setBricks(previous => previous && { ...previous, settings: { ...previous.settings, detailedUnderside } });
+            }}/>
+            {t('Detailed undersides')}
+          </label>
           <Action label="Generate bricks" primary disabled={disabled} onClick={generateBricks}/>
           {bricks && <>
             <p role="status">{t('{count} bricks', { count: number.format(bricks.bricks.length) })}</p>

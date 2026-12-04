@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BoxGeometry, ClampToEdgeWrapping, Matrix3, Triangle, Vector3 } from 'three';
+import { BoxGeometry, ClampToEdgeWrapping, Matrix3, Mesh, MeshBasicMaterial, Raycaster, Triangle, Vector3 } from 'three';
 import { brickGeometry } from './brick-geometry';
 import { brickify, brickHeight, brickPitch, legoBrickColors, studHeight } from './brickify';
 import { bounds, fromGeometry, weld } from './mesh';
@@ -54,6 +54,41 @@ describe('Brickify', () => {
     expect(size.z).toBeCloseTo(depth * brickPitch - .2, 4);
     expect(await operate(mesh, { kind: 'inspect' })).toMatchObject({ diagnostics: { solids: 1, open: 0, branching: 0 } });
     geometry.dispose();
+  });
+
+  it.each([[1, 1], [1, 2], [2, 1], [1, 3], [3, 1], [1, 4], [4, 1], [2, 2], [2, 3], [3, 2], [2, 4], [4, 2]])(
+    'keeps the detailed %i × %i brick closed and in the same footprint', async (width, depth) => {
+      const detailed = brickGeometry(width, depth, true);
+      const simple = brickGeometry(width, depth);
+      const mesh = weld(fromGeometry(detailed));
+      expect(await operate(mesh, { kind: 'inspect' })).toMatchObject({ diagnostics: { solids: 1, open: 0, branching: 0 } });
+      const actual = bounds(mesh).getSize(new Vector3());
+      expect(actual.distanceTo(bounds(fromGeometry(simple)).getSize(new Vector3()))).toBeLessThan(1e-5);
+      simple.dispose();
+      detailed.dispose();
+    });
+
+  it('models recess depth, tube bores, pegs and the center brace at their respective heights', () => {
+    const material = new MeshBasicMaterial();
+    const simple = new Mesh(brickGeometry(4, 2), material);
+    const detailed = new Mesh(brickGeometry(4, 2, true), material);
+    const narrow = new Mesh(brickGeometry(2, 1, true), material);
+    const ray = new Raycaster(new Vector3(), new Vector3(0, 1, 0));
+    function undersideHeight(mesh: Mesh, x: number, z: number) {
+      ray.ray.origin.set(x, -1, z);
+      return ray.intersectObject(mesh)[0]?.point.y;
+    }
+    expect(undersideHeight(simple, 0, 0)).toBeCloseTo(8.6, 5);
+    for (const center of [-8, 0, 8]) {
+      expect(undersideHeight(detailed, center, 0)).toBeCloseTo(8.6, 5);
+      expect(undersideHeight(detailed, center + 2.8, 0)).toBeCloseTo(0, 5);
+    }
+    expect(undersideHeight(detailed, 0, 5)).toBeCloseTo(2.3, 5);
+    expect(undersideHeight(detailed, 4, 4)).toBeCloseTo(10.3, 5);
+    expect(undersideHeight(narrow, 0, 0)).toBeCloseTo(0, 5);
+    expect(undersideHeight(narrow, 4, 0)).toBeCloseTo(8, 5);
+    for (const mesh of [simple, detailed, narrow]) mesh.geometry.dispose();
+    material.dispose();
   });
 
   it('keeps brick faces and stud caps flat while shading the stud walls radially', () => {

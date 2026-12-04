@@ -3,15 +3,26 @@ import { BufferGeometry, Color, Group, InstancedMesh, Matrix4, Mesh, MeshPhysica
 import { brickHeight, brickPitch, studHeight, studRadius, type Brick, type BrickLayout } from './brickify';
 import { indexedGeometry } from './mesh';
 
-export function brickGeometry(width: number, depth: number) {
+export function brickGeometry(width: number, depth: number, detailedUnderside = false): BufferGeometry {
+  if (detailedUnderside && width < depth) return brickGeometry(depth, width, true).rotateY(Math.PI / 2);
   const positions: number[] = [], indices: number[] = [];
-  const studStrips: { start: number; end: number; x: number; z: number; slope: number }[] = [];
+  const roundStrips: { start: number; end: number; x: number; z: number; slope: number; inward: boolean }[] = [];
   const halfWidth = (width * brickPitch - .2) / 2, halfDepth = (depth * brickPitch - .2) / 2;
   const bevel = .22;
+  const twoByFour = Math.max(width, depth) === 4 && Math.min(width, depth) === 2;
+  // The measured 3001 has a 1 mm roof. The smaller LDraw brick references use 4 LDU.
+  const recessDepth = brickHeight - (twoByFour ? 1 : 1.6);
 
   function rectangle(x: number, z: number) {
     return [[-x + bevel, -z], [x - bevel, -z], [x, -z + bevel], [x, z - bevel],
       [x - bevel, z], [-x + bevel, z], [-x, z - bevel], [-x, -z + bevel]].map(p => new Vector2(...p));
+  }
+
+  function circle(x: number, z: number, radius: number) {
+    return Array.from({ length: 16 }, (_, i) => {
+      const angle = 2 * Math.PI * i / 16;
+      return new Vector2(x + radius * Math.cos(angle), z + radius * Math.sin(angle));
+    });
   }
 
   function ring(outline: Vector2[], y: number) {
@@ -29,6 +40,12 @@ export function brickGeometry(width: number, depth: number) {
       if (inward) indices.push(a, b, d, b, c, d);
       else indices.push(a, d, b, b, d, c);
     }
+  }
+
+  function roundSides(bottom: Ring, top: Ring, x: number, z: number, inward = false, slope = 0) {
+    const start = indices.length;
+    sides(bottom, top, inward);
+    roundStrips.push({ start, end: indices.length, x, z, slope, inward });
   }
 
   function face(outside: Ring, holes: Ring[], upward: boolean) {
@@ -52,33 +69,137 @@ export function brickGeometry(width: number, depth: number) {
   sides(lowerBevel, upperBevel);
   sides(upperBevel, top);
 
-  // The recess clears studs on the row below and leaves a closed brick surface.
-  const inside = rectangle(halfWidth - .9, halfDepth - .9);
-  const mouth = ring(inside, 0), ceiling = ring(inside, studHeight + .35);
-  sides(mouth, ceiling, true);
-  face(bottom, [mouth], false);
-  face(ceiling, [], false);
+  // Tube and peg footprints become holes in the cavity ceiling so each
+  // support shares a boundary with the brick and exports as a single solid.
+  function support(x: number, z: number, radius: number, boreRadius = 0) {
+    const outline = circle(x, z, radius);
+    const base = ring(outline, 0), joint = ring(outline, recessDepth);
+    roundSides(base, joint, x, z);
+    face(base, boreRadius ? [bore(x, z, boreRadius)] : [], false);
+    return joint;
+  }
+
+  function bore(x: number, z: number, radius: number) {
+    const outline = circle(x, z, radius);
+    const base = ring(outline, 0), roof = ring(outline, recessDepth);
+    roundSides(base, roof, x, z, true);
+    face(roof, [], false);
+    return base;
+  }
+
+  // The measured 2 × 4 has grip ribs along its walls, a center brace,
+  // and blind recesses under the studs. See Bartneck's 3001 drawing.
+  // https://www.bartneck.de/wp-content/uploads/2019/04/lego-2x4-brick-dimensions-measurements-3001.pdf
+  function measuredCavity(bottom: Ring) {
+    const wall = 1.2, ribHalf = .4, ribBottom = recessDepth - 6.3;
+    const tubeRadius = 6.51 / 2;
+    const innerZ = halfDepth - wall;
+    const nearLeft = new Vector2(-ribHalf, -innerZ), nearRight = new Vector2(ribHalf, -innerZ);
+    const farLeft = new Vector2(-ribHalf, innerZ), farRight = new Vector2(ribHalf, innerZ);
+    const corners = rectangle(halfWidth - wall, innerZ);
+    const inside: Vector2[] = [];
+
+    for (let side = 0; side < corners.length; side++) {
+      const start = corners[side];
+      inside.push(start);
+      if (side % 2 !== 0) continue;
+      const end = corners[side + 1];
+      const direction = end.clone().sub(start).normalize();
+      const inward = new Vector2(-direction.y, direction.x).multiplyScalar(.2);
+      const midpoint = start.clone().lerp(end, .5);
+      const count = side % 4 === 0 ? width : depth;
+      const cuts: Vector2[][] = [];
+      for (let i = 0; i < count; i++) {
+        const center = midpoint.clone().addScaledVector(direction, (i + .5 - count / 2) * brickPitch);
+        const a = center.clone().addScaledVector(direction, -.3);
+        const b = center.clone().addScaledVector(direction, .3);
+        cuts.push([a, a.clone().add(inward), b.clone().add(inward), b]);
+      }
+      if (side === 0) cuts.push([nearLeft, nearRight]);
+      if (side === 4) cuts.push([farRight, farLeft]);
+      cuts.sort(([a], [b]) => a.dot(direction) - b.dot(direction));
+      for (const cut of cuts) inside.push(...cut);
+    }
+
+    const mouth = ring(inside, 0), wallAtBrace = ring(inside, ribBottom);
+    face(bottom, [mouth], false);
+    sides(mouth, wallAtBrace, true);
+
+    const theta = Math.acos(ribHalf / tubeRadius);
+    const z = Math.sqrt(tubeRadius * tubeRadius - ribHalf * ribHalf);
+    const nearTubeRight = new Vector2(ribHalf, -z), farTubeRight = new Vector2(ribHalf, z);
+    const nearTubeLeft = new Vector2(-ribHalf, -z), farTubeLeft = new Vector2(-ribHalf, z);
+    function arc(start: Vector2, end: Vector2, angle: number, endAngle: number, steps: number) {
+      const points = [start];
+      for (let i = 1; i < steps; i++) {
+        const t = angle + (endAngle - angle) * i / steps;
+        points.push(new Vector2(tubeRadius * Math.cos(t), tubeRadius * Math.sin(t)));
+      }
+      return [...points, end];
+    }
+    const rightArc = arc(nearTubeRight, farTubeRight, -theta, theta, 8);
+    const farArc = arc(farTubeRight, farTubeLeft, theta, Math.PI - theta, 2);
+    const leftArc = arc(farTubeLeft, nearTubeLeft, Math.PI - theta, Math.PI + theta, 8);
+    const nearArc = arc(nearTubeLeft, nearTubeRight, Math.PI + theta, 2 * Math.PI - theta, 2);
+    const tube = [rightArc, farArc, leftArc, nearArc].flatMap(points => points.slice(0, -1));
+    const outerBase = ring(tube, 0), outerAtBrace = ring(tube, ribBottom);
+    roundSides(outerBase, outerAtBrace, 0, 0);
+    face(outerBase, [bore(0, 0, studRadius)], false);
+
+    face(ring([farLeft, farRight, ...farArc], ribBottom), [], false);
+    face(ring([nearRight, nearLeft, ...nearArc], ribBottom), [], false);
+
+    function chamber(from: Vector2, to: Vector2, tubeArc: Vector2[], side: number) {
+      const start = inside.indexOf(from), end = inside.indexOf(to);
+      const wallPath = end >= start ? inside.slice(start, end + 1) : [...inside.slice(start), ...inside.slice(0, end + 1)];
+      const outline = [...wallPath, ...tubeArc.slice().reverse()];
+      const floor = ring(outline, ribBottom), roof = ring(outline, recessDepth);
+      // Only the circular portion of this chamber wall uses radial normals.
+      const arcStart = indices.length + wallPath.length * 6;
+      sides(floor, roof, true);
+      roundStrips.push({ start: arcStart, end: arcStart + (tubeArc.length - 1) * 6, x: 0, z: 0, slope: 0, inward: false });
+
+      const holes = [support(side * brickPitch, 0, tubeRadius, studRadius)];
+      for (const x of [side * brickPitch / 2, side * brickPitch * 1.5]) for (const z of [-brickPitch / 2, brickPitch / 2]) {
+        const loop = circle(x, z, 1.3);
+        const opening = ring(loop, recessDepth), end = ring(loop, recessDepth + 1.7);
+        roundSides(opening, end, x, z, true);
+        face(end, [], false);
+        holes.push(opening);
+      }
+      face(roof, holes, false);
+    }
+    chamber(nearRight, farRight, rightArc, 1);
+    chamber(farLeft, nearLeft, leftArc, -1);
+  }
+
+  if (detailedUnderside && twoByFour) measuredCavity(bottom);
+  else {
+    const wall = detailedUnderside ? 1.5 : .9;
+    const inside = rectangle(halfWidth - wall, halfDepth - wall);
+    const mouth = ring(inside, 0), ceiling = ring(inside, recessDepth);
+    sides(mouth, ceiling, true);
+    face(bottom, [mouth], false);
+    const supports: Ring[] = [];
+    if (detailedUnderside) {
+      for (let x = 1; x < width; x++) {
+        const center = (x - width / 2) * brickPitch;
+        supports.push(depth === 1 ? support(center, 0, 1.6) : support(center, 0, 3.2, studRadius));
+      }
+    }
+    face(ceiling, supports, false);
+  }
 
   const feet: Ring[] = [];
   const studBevel = .15;
   for (let z = 0; z < depth; z++) for (let x = 0; x < width; x++) {
     const centerX = (x + .5 - width / 2) * brickPitch;
     const centerZ = (z + .5 - depth / 2) * brickPitch;
-    function circle(radius: number) {
-      return Array.from({ length: 16 }, (_, i) => {
-        const angle = 2 * Math.PI * i / 16;
-        return new Vector2(centerX + radius * Math.cos(angle), centerZ + radius * Math.sin(angle));
-      });
-    }
-    const base = ring(circle(studRadius), brickHeight);
+    const base = ring(circle(centerX, centerZ, studRadius), brickHeight);
     const shoulder = ring(base.outline, brickHeight + studHeight - studBevel);
-    const crown = ring(circle(studRadius - studBevel), brickHeight + studHeight);
-    const wallStart = indices.length;
-    sides(base, shoulder);
-    const bevelStart = indices.length;
-    sides(shoulder, crown);
-    studStrips.push({ start: wallStart, end: bevelStart, x: centerX, z: centerZ, slope: 0 },
-      { start: bevelStart, end: indices.length, x: centerX, z: centerZ, slope: 1 });
+    const crown = ring(circle(centerX, centerZ, studRadius - studBevel), brickHeight + studHeight);
+    roundSides(base, shoulder, centerX, centerZ);
+    roundSides(shoulder, crown, centerX, centerZ, false, 1);
     face(crown, [], true);
     feet.push(base);
   }
@@ -91,8 +212,8 @@ export function brickGeometry(width: number, depth: number) {
   // smooth radial normals, with the rim tilted to follow its 45° bevel.
   geometry.computeVertexNormals();
   const vertices = geometry.getAttribute('position'), normals = geometry.getAttribute('normal');
-  for (const { start, end, x, z, slope } of studStrips) {
-    const horizontal = 1 / Math.hypot(1, slope);
+  for (const { start, end, x, z, slope, inward } of roundStrips) {
+    const horizontal = (inward ? -1 : 1) / Math.hypot(1, slope);
     for (let corner = start; corner < end; corner++) {
       const dx = vertices.getX(corner) - x, dz = vertices.getZ(corner) - z;
       const scale = horizontal / Math.hypot(dx, dz);
@@ -119,7 +240,7 @@ export function brickObjects(layout: BrickLayout, instanced: boolean) {
     const key = footprint(brick);
     let shape = geometry.get(key);
     if (!shape) {
-      shape = brickGeometry(brick.width, brick.depth);
+      shape = brickGeometry(brick.width, brick.depth, layout.settings.detailedUnderside);
       geometry.set(key, shape);
     }
     return shape;

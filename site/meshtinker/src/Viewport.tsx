@@ -401,7 +401,7 @@ export default function Viewport({ pose, source, mesh, previewPositions, cut, so
   const animated = previewPositions !== undefined;
   useEffect(() => {
     state.current?.setObjects(source ? pose : undefined, pose?.materials ?? [], mesh, cut, solids, bricks,
-      last.current?.pose !== pose || last.current?.size !== size || last.current?.bricks !== bricks, animated);
+      last.current?.pose !== pose || last.current?.size !== size || last.current?.bricks?.bricks !== bricks?.bricks, animated);
     last.current = { pose, size, bricks };
   }, [source, pose, mesh, cut, solids, bricks, size, animated]);
   useEffect(() => {
