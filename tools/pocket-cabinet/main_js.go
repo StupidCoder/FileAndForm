@@ -7,6 +7,7 @@ import (
 	"syscall/js"
 
 	"fileandform.app/pocket-cabinet/jak"
+	"fileandform.app/pocket-cabinet/mario64ds"
 )
 
 // The worker supplies an async reader for individual cartridge archives.
@@ -22,8 +23,11 @@ func main() {
 				}
 			}()
 			converter := exportCharacter
-			if jak.Supports(id) {
+			switch {
+			case jak.Supports(id):
 				converter = jak.Export
+			case mario64ds.Supports(id):
+				converter = mario64ds.Export
 			}
 			data, err := converter(func(name string) ([]byte, error) {
 				return readJSArchive(read, name)

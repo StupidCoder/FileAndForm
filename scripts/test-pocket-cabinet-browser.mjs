@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { chromium, devices, expect } from '@playwright/test';
+import { decode } from 'fast-png';
 
 const origin = process.argv[2] || 'http://127.0.0.1:4185';
 const cartridge = process.env.POCKET_CABINET_TEST_CARTRIDGE;
 const disc = process.env.POCKET_CABINET_TEST_JAK_DISC;
+const dsCard = process.env.POCKET_CABINET_TEST_MARIO_DS;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const out = 'test-results';
 const unknown = { name: 'another-game.3ds', mimeType: 'application/octet-stream', buffer: Buffer.alloc(512) };
@@ -26,19 +28,33 @@ function fixture(encrypted = false) {
     return { name: 'fixture.cci', mimeType: 'application/octet-stream', buffer: bytes };
 }
 
-function checkGLB(bytes, clips) {
+function checkGLB(bytes, clips, id) {
     assert.equal(bytes.toString('ascii', 0, 4), 'glTF');
     assert.equal(bytes.readUInt32LE(8), bytes.length);
-    const json = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+    const jsonEnd = 20 + bytes.readUInt32LE(12);
+    const json = JSON.parse(bytes.toString('utf8', 20, jsonEnd));
     assert.ok(json.meshes.length > 0);
     assert.ok(json.skins.length > 0);
     assert.ok(json.textures.length > 0);
     assert.ok(json.images.every(image => Number.isInteger(image.bufferView) && !image.uri));
     const names = json.animations.map(animation => animation.name);
     if (Array.isArray(clips)) assert.deepEqual(names, clips);
+    else if (clips.names) assert.deepEqual(names, clips.names);
     else {
         assert.equal(names.length, clips.count);
         assert.ok(names.includes(clips.pose));
+    }
+    if (id === 'luigi') {
+        const head = json.meshes[0].primitives.at(-1);
+        const texture = json.materials[head.material].pbrMetallicRoughness.baseColorTexture.index;
+        const atlas = json.bufferViews[json.images[json.textures[texture].source].bufferView];
+        const start = jsonEnd + 8 + (atlas.byteOffset ?? 0);
+        const png = decode(bytes.subarray(start, start + atlas.byteLength));
+        let opaque = 0;
+        for (let i = 0; i < png.data.length; i += png.channels) {
+            if (png.channels === 3 || png.data[i + 3] === 255) opaque++;
+        }
+        assert.ok(opaque / (png.width * png.height) > .9, 'Luigi uses the opaque head atlas');
     }
 }
 
@@ -67,22 +83,24 @@ try {
     await expect(page.getByText('Nothing unlocked this time.', { exact: false })).toBeVisible();
     const hint = page.locator('.cabinet-hint');
     const hints = new Set([await hint.innerText()]);
-    for (let index = 0; index < 6; index++) {
+    for (let index = 0; index < 9; index++) {
         const previous = await hint.innerText();
         // Sweep across the available choices without probabilistic test failures.
-        await page.evaluate(value => { Math.random = () => value; }, index / 6);
+        await page.evaluate(value => { Math.random = () => value; }, index / 9);
         await choose(page, open, { ...unknown, name: 'anything.txt' });
         await expect(hint).not.toHaveText(previous);
         hints.add(await hint.innerText());
     }
-    assert.ok(hints.size >= 5);
+    assert.ok(hints.size >= 8);
     assert.ok([...hints].some(line => /headlamp|headlamp missed|jump button|backpack/.test(line)));
     assert.ok([...hints].some(line => /orange fur|stilts|green stuff/.test(line)));
+    assert.ok([...hints].some(line => /paintings|extra stars|face of stone/.test(line)));
     await choose(page, open, fixture(true));
     await expect(page.getByText('This cartridge is still locked.', { exact: false })).toBeVisible();
     await choose(page, open, fixture());
     await expect(page.getByText('This image looks incomplete.', { exact: false })).toBeVisible();
 
+    const playerClips = { names: ['Idle', 'Walk', 'Run', 'Jump', 'Cutscene'], pose: 'Walk' };
     const cases = [
         {
             file: cartridge, heading: 'Treasure Tracker Collection', tag: 'treasure',
@@ -101,6 +119,18 @@ try {
                 ['Daxter', 'daxter', { count: 81, pose: 'sidekick-free-run' }],
                 ['Gol', 'gol', { count: 3, pose: 'evilbro-sidekick-human-intro-sequence-b' }],
                 ['Maia', 'maia', { count: 3, pose: 'evilsis-sidekick-human-intro-sequence-b' }],
+            ],
+        },
+        {
+            file: dsCard, heading: 'Super Mario 64 DS', tag: 'castle',
+            artworks: [
+                ['Mario', 'mario', playerClips],
+                ['Luigi', 'luigi', playerClips],
+                ['Wario', 'wario', playerClips],
+                ['Yoshi', 'yoshi', playerClips],
+                ['Toad', 'toad', { names: ['Idle', 'Alternate idle'], pose: 'Alternate idle' }],
+                ['Goomba', 'goomba', { names: ['Idle', 'Walk', 'Run', 'Recover'], pose: 'Walk' }],
+                ['Whomp', 'whomp', { names: ['Walk', 'Attack', 'Impact', 'Recover'], pose: 'Attack' }],
             ],
         },
     ];
@@ -137,7 +167,7 @@ try {
             ]);
             assert.equal(download.suggestedFilename(), `${id}.glb`);
             const asset = await download.path();
-            checkGLB(await readFile(asset), clips);
+            checkGLB(await readFile(asset), clips, id);
             if (!exportFile) exportFile = { path: asset, name: `${id}.glb`, clip: clips.pose ?? clips[0] };
             await page.screenshot({ path: `${out}/pocket-cabinet-${id}.png` });
         }
@@ -168,8 +198,8 @@ try {
     await mobile.getByLabel('Dunkelmodus').check();
     await mobile.getByRole('button', { name: 'Schließen' }).click();
     await expect(mobile.getByRole('button', { name: 'Spielabbild öffnen' })).toBeVisible();
-    if (disc || cartridge) {
-        await choose(mobile, mobile.getByRole('button', { name: 'Spielabbild öffnen' }), disc || cartridge);
+    if (dsCard || disc || cartridge) {
+        await choose(mobile, mobile.getByRole('button', { name: 'Spielabbild öffnen' }), dsCard || disc || cartridge);
         await expect(mobile.getByRole('button', { name: 'GLB herunterladen' })).toBeVisible({ timeout });
         await expect(mobile.locator('.cabinet-confetti')).toBeHidden();
     }

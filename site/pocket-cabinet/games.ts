@@ -28,6 +28,23 @@ export const games = {
             'When the green stuff heals and the blue stuff makes you fast, leave the dark stuff alone.',
         ],
     },
+    castle: {
+        title: 'Super Mario 64 DS',
+        artworks: [
+            { id: 'mario', name: 'Mario', tone: 'pink', motif: 'star' },
+            { id: 'luigi', name: 'Luigi', tone: 'mint', motif: 'star' },
+            { id: 'wario', name: 'Wario', tone: 'amber', motif: 'star' },
+            { id: 'yoshi', name: 'Yoshi', tone: 'mint', motif: 'paw' },
+            { id: 'toad', name: 'Toad', tone: 'blue', motif: 'gem' },
+            { id: 'goomba', name: 'Goomba', tone: 'amber', motif: 'paw' },
+            { id: 'whomp', name: 'Whomp', tone: 'lilac', motif: 'gem' },
+        ],
+        hints: [
+            'The castle has paintings you can jump through, if you find the right keys first.',
+            'Thirty extra stars turned a solo trip into a four-person rescue.',
+            'The doorman has a face of stone and a habit of falling flat.',
+        ],
+    },
 } as const;
 
 export type GameId = keyof typeof games;

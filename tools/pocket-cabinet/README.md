@@ -22,6 +22,13 @@ and resident and STR-spooled animations for Jak, Daxter, Gol, and Maia. It
 preserves the base textures and animated skeletal poses. Reflection passes,
 gameplay effects, and cutscene positioning are outside the standalone GLBs.
 
+The Super Mario 64 DS profile was verified with RetroReverse's European
+ASMP cartridge. It includes Mario, Luigi, Wario, Yoshi, Toad, Goomba, and
+Whomp. The browser reads the cartridge's Nitro filesystem and its named
+player archive, then the converter attaches each playable character's
+head to the face joint of the body rig. GLBs include the original textures
+and selected skeletal clips. Yoshi uses the closed-mouth head.
+
 The repository contains the decoder and UI. The user's game images supply
 the models, textures, and animations at runtime. Supporting a new game adds
 a title detector, a converter, and a collection with three discovery hints
@@ -29,8 +36,8 @@ in `site/pocket-cabinet/games.ts`.
 
 The format readers, texture and skinning code, and GLB writer come from
 RetroReverse revision `4260a49c3099ff3a5beac10d776a57cb5fc9e529`. Sources
-include `tools/platform/n3ds`, `tools/platform/ps2` GS texture routines,
-`tools/lib/glb`, and the two games' `extract` packages and `cmd/webexport`
+include `tools/platform/n3ds`, `tools/platform/nds`, `tools/platform/ps2` GS texture
+routines, `tools/lib/glb`, and the games' `extract` packages and `cmd/webexport`
 commands. The browser build uses a bounded archive reader and assembles the
 GLB in memory. The Go runtime license is in
 `public/pocket-cabinet/GO-LICENSE.txt`.
@@ -41,8 +48,8 @@ and the worker loads it on demand, so the standard npm build works without
 a Go installation. The decoder uses Go 1.23.6 for reproducible builds.
 
 To test with local images, run the production preview on port 4185 and set
-`POCKET_CABINET_TEST_CARTRIDGE` and/or `POCKET_CABINET_TEST_JAK_DISC` to
-the appropriate paths before running `npm run pocket-cabinet:test:browser`.
+`POCKET_CABINET_TEST_CARTRIDGE`, `POCKET_CABINET_TEST_JAK_DISC`, or
+`POCKET_CABINET_TEST_MARIO_DS` to the appropriate paths before running `npm run pocket-cabinet:test:browser`.
 The basic browser test also runs without an image to check random hints,
 unrestricted file selection, encrypted cartridges, and incomplete inputs.
 The full test checks the shared 3D preview, animation scrubbing, embedded

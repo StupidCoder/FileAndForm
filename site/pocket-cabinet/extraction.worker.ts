@@ -1,6 +1,7 @@
 import './wasm_exec.js';
 import wasmUrl from './characters.wasm?url';
 import { CartridgeError, openCartridge, type CartridgeErrorCode } from './cartridge';
+import { openMarioCard } from './ds-card';
 import { openJakDisc } from './disc';
 import { games, type ArtworkId, type GameId } from './games';
 
@@ -21,6 +22,12 @@ async function openImage(file: File): Promise<GameImage> {
         const ids = games.treasure.artworks.map(({ id }) => id)
             .filter(id => id !== 'boo' && id !== 'magikoopa' || optionalArtworks[id]);
         return { game: 'treasure', ids, read: readArchive };
+    } catch (error) {
+        if (!(error instanceof CartridgeError) || error.code !== 'unsupported') throw error;
+    }
+    try {
+        const read = await openMarioCard(file);
+        return { game: 'castle', ids: games.castle.artworks.map(({ id }) => id), read };
     } catch (error) {
         if (!(error instanceof CartridgeError) || error.code !== 'unsupported') throw error;
     }
