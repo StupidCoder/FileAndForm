@@ -3,6 +3,8 @@ import { BoxGeometry, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry } from './mesh';
 import { operate } from './operations';
+import { surfaceAppearance } from './surface-geometry';
+import { transferAppearance } from './transfer-appearance';
 
 const cube = fromGeometry(new BoxGeometry(50, 40, 30));
 const settings = { yaw: 25, tilt: 32, offset: 2, pin: true, diameter: 5, depth: 4, clearance: .2, across: 1, up: -1 };
@@ -55,6 +57,69 @@ describe('MeshTinker geometry', () => {
       expect(edgeIssues(part)).toEqual({ open: 0, branching: 0 });
       expect(await operate(part, { kind: 'inspect' })).toMatchObject({ diagnostics: { solids: 1 } });
     }
+  });
+
+  it('interpolates exact UVs across an angled split and keeps new connector faces separate', async () => {
+    const geometry = new BoxGeometry(50, 40, 30);
+    const input = fromGeometry(geometry);
+    const appearance = surfaceAppearance(geometry, input.indices);
+    geometry.dispose();
+    const uv = appearance.attributes.uv.array;
+    for (let corner = 0; corner < input.indices.length; corner++) {
+      const material = appearance.materials[Math.floor(corner / 3)];
+      const vertex = input.indices[corner] * 3;
+      uv[corner * 2] = material + input.positions[vertex] / 50;
+      uv[corner * 2 + 1] = input.positions[vertex + 1] / 40;
+    }
+    const result = await operate({ ...input, appearance }, { kind: 'cut', settings });
+    if (result.kind !== 'cut') throw Error('Expected cut parts');
+    for (const part of result.parts) {
+      expect(edgeIssues(part)).toEqual({ open: 0, branching: 0 });
+      const { materials, attributes } = part.appearance!;
+      expect(materials).toContain(-1);
+      expect(new Set(materials).size).toBeGreaterThan(2);
+      for (let face = 0; face < materials.length; face++) {
+        const material = materials[face];
+        if (material === -1) continue;
+        for (let corner = face * 3; corner < face * 3 + 3; corner++) {
+          const vertex = part.indices[corner] * 3;
+          expect(attributes.uv.array[corner * 2]).toBeCloseTo(material + part.positions[vertex] / 50, 5);
+          expect(attributes.uv.array[corner * 2 + 1]).toBeCloseTo(part.positions[vertex + 1] / 40, 5);
+        }
+      }
+    }
+  });
+
+  it('retains the parent material across subdivision and transfers it to remeshed surfaces', async () => {
+    const geometry = new BoxGeometry(30, 30, 30);
+    const mesh = fromGeometry(geometry);
+    const appearance = surfaceAppearance(geometry, mesh.indices);
+    const input = { ...mesh, appearance };
+    geometry.dispose();
+    const subdivision = await operate(input, { kind: 'subdivide' });
+    if (subdivision.kind !== 'mesh') throw Error('Expected subdivision');
+    expect(subdivision.mesh.appearance?.materials).toEqual(Int32Array.from(
+      { length: appearance.materials.length * 4 }, (_, face) => appearance.materials[Math.floor(face / 4)],
+    ));
+    const remesh = await operate(input, { kind: 'repair', detail: 24, shell: false });
+    if (remesh.kind !== 'mesh') throw Error('Expected remesh');
+    expect(remesh.diagnostics.solids).toBe(1);
+    expect(new Set(remesh.mesh.appearance?.materials)).toEqual(new Set(appearance.materials));
+  });
+
+  it('projects one texture island per new triangle at an atlas seam', () => {
+    const source = {
+      positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0),
+      indices: Uint32Array.of(0, 1, 2, 3, 4, 5),
+      appearance: {
+        materials: Int32Array.of(0, 0),
+        attributes: { uv: { itemSize: 2, array: Float32Array.of(0, 0, .4, 0, 0, .4, .6, .6, 1, 1, .6, 1) } },
+      },
+    };
+    const output = { positions: Float32Array.of(.1, .1, 0, .8, .1, 0, .7, .7, 0), indices: Uint32Array.of(0, 1, 2) };
+    const projected = transferAppearance(source, output);
+    expect(projected.appearance?.materials).toEqual(Int32Array.of(0));
+    expect(Math.max(...projected.appearance!.attributes.uv.array)).toBeLessThan(.41);
   });
 
   it('rejects a socket with an insufficient wall and a plane outside the stock', async () => {

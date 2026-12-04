@@ -3,19 +3,23 @@ import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { Matrix4, Vector3 } from 'three';
 import { compact, cutFrame, edgeIssues, subdivide, weld, type CutSettings, type MeshData } from './mesh';
+import { transferAppearance } from './transfer-appearance';
 import { voxelField } from './voxel';
 
 export type Operation = { kind: 'inspect' } |
   { kind: 'repair'; detail: number; shell: boolean } |
   { kind: 'simplify'; percent: number; error: number } |
   { kind: 'subdivide' } |
-  { kind: 'cut'; settings: CutSettings };
+  { kind: 'cut'; settings: CutSettings } |
+  { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
 
 export type Diagnostics = { triangles: number; open: number; branching: number; solids: number | null };
+type CutResult = { kind: 'cut'; parts: [MeshData, MeshData]; normal: [number, number, number] };
 export type Result =
   { kind: 'inspect'; diagnostics: Diagnostics } |
   { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics } |
-  { kind: 'cut'; parts: [MeshData, MeshData]; normal: [number, number, number] };
+  CutResult |
+  { kind: 'restore'; prepared?: MeshData; diagnostics?: Diagnostics; cut?: CutResult; issue?: string };
 
 let kernel: ReturnType<typeof initManifold> | undefined;
 function loadKernel() {
@@ -26,18 +30,44 @@ function loadKernel() {
   return kernel;
 }
 
-function readMesh(model: Manifold): MeshData {
-  const { vertProperties, triVerts } = model.getMesh();
-  return { positions: vertProperties, indices: triVerts };
+function readMesh(model: Manifold, source?: MeshData, sourceId?: number): MeshData {
+  const { vertProperties, triVerts, faceID, runIndex, runOriginalID } = model.getMesh();
+  const mesh = { positions: vertProperties, indices: triVerts };
+  if (!source?.appearance || sourceId === undefined) return mesh;
+  const parents = new Int32Array(triVerts.length / 3).fill(-1);
+  runOriginalID.forEach((id, run) => {
+    if (id !== sourceId) return;
+    const start = runIndex[run] / 3, end = runIndex[run + 1] / 3;
+    parents.set(faceID.subarray(start, end), start);
+  });
+  return transferAppearance(source, mesh, parents);
+}
+
+async function restoreMaterials(source: MeshData, operation: Extract<Operation, { kind: 'restore' }>): Promise<Result> {
+  const prepared = operation.prepared && (operation.prepared.appearance ? operation.prepared : transferAppearance(source, operation.prepared));
+  const inspection = prepared ? undefined : await operate(source, { kind: 'inspect' });
+  const diagnostics = inspection?.kind === 'inspect' ? inspection.diagnostics : undefined;
+  try {
+    const cut = operation.cut && await operate(prepared ?? source, { kind: 'cut', settings: operation.cut });
+    return { kind: 'restore', prepared, diagnostics, cut: cut?.kind === 'cut' ? cut : undefined };
+  } catch (issue) {
+    return { kind: 'restore', prepared, diagnostics, issue: issue instanceof Error ? issue.message : String(issue) };
+  }
 }
 
 export async function operate(input: MeshData, operation: Operation): Promise<Result> {
+  if (operation.kind === 'restore') return restoreMaterials(input, operation);
   const module = await loadKernel();
   const owned: Manifold[] = [];
   const own = (model: Manifold) => { owned.push(model); return model; };
-  function make({ positions, indices }: MeshData) {
+  function make({ positions, indices }: MeshData, sourceId?: number, sourceFaces?: number[]) {
+    const provenance = sourceId === undefined ? {} : {
+      runIndex: Uint32Array.of(0, indices.length),
+      runOriginalID: Uint32Array.of(sourceId),
+      faceID: Uint32Array.from(sourceFaces!),
+    };
     try {
-      return own(new module.Manifold(new module.Mesh({ numProp: 3, vertProperties: positions, triVerts: indices })));
+      return own(new module.Manifold(new module.Mesh({ numProp: 3, vertProperties: positions, triVerts: indices, ...provenance })));
     } catch (issue) {
       // The binding throws for an invalid input mesh instead of returning a status.
       if (!(issue instanceof Error) || issue.name !== 'ManifoldError') throw issue;
@@ -55,11 +85,13 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
     };
   }
   try {
-    let mesh = weld(input);
+    const sourceFaces: number[] | undefined = input.appearance && operation.kind !== 'inspect' ? [] : undefined;
+    let mesh = weld(input, sourceFaces);
+    const sourceId = sourceFaces && (operation.kind === 'cut' || operation.kind === 'repair') ? module.Manifold.reserveIDs(1) : undefined;
     if (!mesh.indices.length) throw Error('This model has no usable triangles.');
     if (operation.kind === 'inspect') return { kind: 'inspect', diagnostics: inspect(mesh) };
     if (operation.kind === 'repair') {
-      const model = make(mesh);
+      const model = make(mesh, sourceId, sourceFaces);
       if (!operation.shell && usable(model)) {
         const parts = model.decompose().map(own);
         // Joining intersecting closed shells can preserve their exact surfaces.
@@ -68,7 +100,8 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
           if (usable(union)) {
             const joined = readMesh(union);
             const diagnostics = inspect(joined, union);
-            if (diagnostics.solids === 1) return { kind: 'mesh', mesh: joined, diagnostics };
+            if (diagnostics.solids === 1)
+              return { kind: 'mesh', mesh: readMesh(union, input, sourceId), diagnostics };
           }
         }
       }
@@ -84,7 +117,7 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
             const result = readMesh(solid);
             const diagnostics = inspect(result, solid);
             if (diagnostics.solids === 1)
-              return { kind: 'mesh', mesh: result, diagnostics };
+              return { kind: 'mesh', mesh: transferAppearance(input, result), diagnostics };
           }
         }
       }
@@ -93,7 +126,7 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
         const solid = own(module.Manifold.levelSet(field.sdf, field.bounds, field.unit * .85));
         if (usable(solid)) {
           mesh = readMesh(solid);
-          return { kind: 'mesh', mesh, diagnostics: inspect(mesh, solid) };
+          return { kind: 'mesh', mesh: transferAppearance(input, mesh), diagnostics: inspect(mesh, solid) };
         }
       }
       throw Error('Rebuilding did not produce a closed solid. Try a different detail setting or wrap open surfaces.');
@@ -106,15 +139,20 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
         const [indices] = MeshoptSimplifier.simplify(mesh.indices, mesh.positions, 3, count, operation.error, ['LockBorder', 'ErrorAbsolute']);
         const reduced = compact({ positions: mesh.positions, indices });
         if (wasClosed && !usable(make(reduced))) throw Error('Simplification would open the solid. Increase the target triangle percentage.');
-        mesh = reduced;
+        return { kind: 'mesh', mesh: transferAppearance(input, reduced), diagnostics: inspect(reduced) };
       }
     }
-    if (operation.kind === 'subdivide') mesh = subdivide(mesh);
-    if (operation.kind !== 'cut') return { kind: 'mesh', mesh, diagnostics: inspect(mesh) };
+    if (operation.kind === 'subdivide') {
+      mesh = subdivide(mesh);
+      const parents = sourceFaces && Int32Array.from({ length: mesh.indices.length / 3 }, (_, face) => sourceFaces[Math.floor(face / 4)]);
+      return { kind: 'mesh', mesh: transferAppearance(input, mesh, parents), diagnostics: inspect(mesh) };
+    }
+    if (operation.kind !== 'cut')
+      return { kind: 'mesh', mesh: transferAppearance(input, mesh, sourceFaces), diagnostics: inspect(mesh) };
 
     const { settings } = operation;
     const { normal, across, up } = cutFrame(settings);
-    const source = make(mesh);
+    const source = make(mesh, sourceId, sourceFaces);
     if (!usable(source)) throw Error('Rebuild a closed solid in Prepare before cutting.');
     const [upper, lower] = source.splitByPlane(normal.toArray(), settings.offset).map(own);
     if (!usable(upper) || !usable(lower)) throw Error('Move the plane so it cuts through the model.');
@@ -142,7 +180,7 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
       a = own(upper.subtract(cylinder(pocketRadius, -0.02, settings.depth + settings.clearance + 0.02)));
       if (!usable(a) || !usable(b)) throw Error('The connector could not be added at this position.');
     }
-    return { kind: 'cut', parts: [readMesh(a), readMesh(b)], normal: normal.toArray() };
+    return { kind: 'cut', parts: [readMesh(a, input, sourceId), readMesh(b, input, sourceId)], normal: normal.toArray() };
   } finally {
     owned.reverse().forEach(model => model.delete());
   }

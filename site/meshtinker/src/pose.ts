@@ -3,6 +3,7 @@ import { smoothModel } from '../../shared/model-smoothing';
 import type { ModelQuaternion, PreparedModel } from '../../shared/model-selection';
 import { bakeSurface, surfaceGeometry, surfaceRanges } from '../../shared/posed-surface';
 import { fromGeometry } from './mesh';
+import { surfaceAppearance } from './surface-geometry';
 
 export type PoseEdits = Record<number, ModelQuaternion>;
 
@@ -31,7 +32,8 @@ export function createPose(prepared: PreparedModel, size?: number) {
     frame.updateMatrixWorld(true);
   }
   setSize(size ?? initialSize);
-  return { prepared, frame, joints, setSize, initialSize };
+  const materials = surfaceRanges(model.scene, new Layers()).map(range => range.material);
+  return { prepared, frame, joints, materials, setSize, initialSize };
 }
 
 export type ModelPose = ReturnType<typeof createPose>;
@@ -45,26 +47,17 @@ export function applyPose(pose: ModelPose, edits: PoseEdits) {
   pose.frame.updateMatrixWorld(true);
 }
 
-export function bakePoseSurface(pose: ModelPose) {
+export function bakePose(pose: ModelPose) {
   pose.frame.updateMatrixWorld(true);
   const ranges = surfaceRanges(pose.prepared.model.scene, new Layers());
   const count = ranges.reduce((sum, range) => sum + range.count, 0);
   const source = surfaceGeometry(bakeSurface(ranges, count));
   const { smoothing } = pose.prepared.recipe;
-  const dispose = () => source.dispose();
   try {
     const geometry = smoothing.enabled ? smoothModel({ geometry: source, radius: 0 }, smoothing.segments, smoothing.strength).geometry : source;
-    return { geometry, materials: ranges.map(range => range.material), dispose };
-  } catch (issue) {
-    dispose();
-    throw issue;
-  }
-}
-
-export function bakePose(pose: ModelPose) {
-  const surface = bakePoseSurface(pose);
-  try { return fromGeometry(surface.geometry); }
-  finally { surface.dispose(); }
+    const mesh = fromGeometry(geometry);
+    return { ...mesh, appearance: surfaceAppearance(geometry, mesh.indices) };
+  } finally { source.dispose(); }
 }
 
 export function pairedJoint(pose: ModelPose, selected: number) {

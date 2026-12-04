@@ -1,8 +1,8 @@
-import { Group, Mesh, MeshStandardMaterial } from 'three';
+import { Group, Mesh, type Material } from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { toGeometry } from './mesh';
-import { bakePoseSurface, type ModelPose } from './pose';
+import { fabricationMaterial, materialGeometry } from './surface-geometry';
 import type { ExportPart } from './storage';
 
 function download(blob: Blob, filename: string) {
@@ -20,25 +20,13 @@ async function downloadGlb(group: Group, filename: string) {
   download(new Blob([data], { type: 'model/gltf-binary' }), `${filename}.glb`);
 }
 
-export async function downloadPosedGlb(pose: ModelPose, filename: string) {
-  const surface = bakePoseSurface(pose);
-  const group = new Group();
-  try {
-    const object = new Mesh(surface.geometry, surface.materials);
-    object.name = filename;
-    group.add(object);
-    await downloadGlb(group, filename);
-  } finally {
-    surface.dispose();
-  }
-}
-
-export async function downloadMesh(parts: ExportPart[], filename: string, format: 'stl' | 'glb') {
-  const material = new MeshStandardMaterial({ color: 0x78a9a0, roughness: .75 });
+export async function downloadMesh(parts: ExportPart[], filename: string, format: 'stl' | 'glb', source: Material[]) {
+  const material = fabricationMaterial();
   const group = new Group();
   try {
     for (const { mesh, name } of parts) {
-      const object = new Mesh(toGeometry(mesh), material);
+      const surface = format === 'glb' ? materialGeometry(mesh, source, material) : { geometry: toGeometry(mesh), materials: material };
+      const object = new Mesh(surface.geometry, surface.materials);
       object.name = name;
       group.add(object);
     }

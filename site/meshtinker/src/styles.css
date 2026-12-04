@@ -76,10 +76,6 @@
 }
 .mesh-empty svg { width: 4.5rem; fill: none; stroke: var(--mesh-teal); stroke-width: 1.6; stroke-linejoin: round; }
 .mesh-empty p { max-width: 25rem; color: var(--muted); }
-.mesh-legend { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; }
-.mesh-legend span { display: inline-flex; gap: .4rem; align-items: center; }
-.mesh-legend span::before { content: ''; width: .75rem; height: .75rem; border-radius: .15rem; background: #73a99f; border: 1px solid var(--frame-hover); }
-.mesh-legend span + span::before { background: #ab784b; }
 
 @media (max-width: 720px) {
   .mesh-workbench { grid-template-columns: 1fr; height: auto; }

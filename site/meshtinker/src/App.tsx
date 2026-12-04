@@ -73,7 +73,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
   const data = working?.mesh ?? baked;
-  const exportSourceMaterials = !working && !cut;
+  const exportSourceMaterials = cut ? cut.parts.some(part => part.appearance) : !!data?.appearance;
   const stats = working?.diagnostics ?? diagnostics;
   const shownStats = stage === 'prepare' && compare ? diagnostics : stats;
   const shownClosed = shownStats && shownStats.solids !== null && shownStats.solids > 0;
@@ -202,6 +202,12 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     void running.result.then((result: Result) => {
       if (request.current !== running) return;
       if (result.kind === 'inspect') setDiagnostics(result.diagnostics);
+      if (result.kind === 'restore') {
+        if (result.prepared && working) setWorking({ ...working, mesh: result.prepared });
+        if (result.cut) setCut(result.cut);
+        if (result.diagnostics) setDiagnostics(result.diagnostics);
+        if (result.issue) setError(result.issue);
+      }
       if (result.kind === 'mesh') {
         setMeshHistory(history => [...history.slice(-3), working]);
         setWorking(result);
@@ -229,7 +235,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       try {
         const mesh = bakePose(pose);
         setBaked(mesh);
-        perform(mesh, { kind: 'inspect' });
+        const oldCut = cut?.parts.some(part => !part.appearance);
+        if (oldCut || (working && !working.mesh.appearance)) {
+          perform(mesh, { kind: 'restore', prepared: working?.mesh, cut: oldCut ? cutSettings : undefined });
+        } else perform(mesh, { kind: 'inspect' });
       } catch (issue) {
         setError(issue instanceof Error ? issue.message : String(issue));
         return;
@@ -249,7 +258,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
 
   function changeCut<K extends keyof CutSettings>(key: K, value: CutSettings[K]) {
     setCutSettings(previous => ({ ...previous, [key]: value }));
-    if (pending === 'cut') cancelOperation();
+    if (pending === 'cut' || pending === 'restore') cancelOperation();
     if (cut) {
       setCut(undefined);
       setCutOutdated(true);
@@ -262,14 +271,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setExporting(true);
     setError('');
     try {
-      const { downloadMesh, downloadPosedGlb } = await import('./export');
+      const { downloadMesh } = await import('./export');
       const base = name.replace(/\.(glb|obj|stl)$/i, '') || 'mesh';
-      if (format === 'glb' && exportSourceMaterials && pose) {
-        await downloadPosedGlb(pose, base);
-        return;
-      }
       const parts = cut ? cut.parts.map((mesh, i) => ({ mesh, name: i === 0 ? 'Part A' : 'Part B' })) : [{ mesh: data, name: base }];
-      await downloadMesh(index === undefined ? parts : [parts[index]], index === undefined ? base : `${base}-${index === 0 ? 'A' : 'B'}`, format);
+      await downloadMesh(index === undefined ? parts : [parts[index]], index === undefined ? base : `${base}-${index === 0 ? 'A' : 'B'}`, format, pose?.materials ?? []);
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : String(issue));
     } finally { setExporting(false); }
@@ -397,12 +402,12 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           </Section>
           {cut && <Section title="Cut parts">
             <Range label="Part separation (preview only)" value={separation} min={0} max={Math.max(14, limit / 2)} onChange={setSeparation}/>
-            <div className="mesh-legend"><span>{t('Part A')}</span><span>{t('Part B')}</span></div>
+            {exportSourceMaterials && <p>{t('Cut faces, pins, and sockets use a solid neutral color.')}</p>}
           </Section>}
         </>}
         {stage === 'export' && <Section title="Export mesh">
-          <p>{t(exportSourceMaterials ? 'GLB keeps the current pose and source materials. STL dimensions are in millimetres.' :
-            'GLB uses a neutral material for edited geometry. STL dimensions are in millimetres.')}</p>
+          <p>{t(exportSourceMaterials ? 'GLB includes model materials and textures. STL dimensions are in millimetres.' :
+            'GLB uses a neutral material for this mesh. STL dimensions are in millimetres.')}</p>
           {stats && !closed && <p className="mesh-warning">{t('Rebuild the mesh in Prepare to get a closed solid for printing.')}</p>}
           {closed && stats.solids! > 1 && !cut && <p className="mesh-warning">{t('The mesh has separate solids. Check their fit or spacing in your slicer.')}</p>}
           {cutOutdated && <p className="mesh-warning">{t('The cut settings changed. Preview the cut again to export updated parts.')}</p>}

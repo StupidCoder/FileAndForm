@@ -6,6 +6,7 @@ import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { cutFrame, toGeometry, type CutSettings, type MeshData } from './mesh';
 import type { ModelPose } from './pose';
 import type { CutMesh } from './storage';
+import { fabricationMaterial, materialGeometry } from './surface-geometry';
 
 type SceneState = ReturnType<typeof makeScene>;
 
@@ -22,6 +23,10 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   transform.setSpace('local');
   transform.setSize(.75);
   const materials = [0x73a99f, 0xab784b].map(color => new THREE.MeshStandardMaterial({ color, roughness: .8 }));
+  const fabricated = fabricationMaterial();
+  const wireMaterial = new THREE.MeshBasicMaterial({ color: 0x32776b, wireframe: true });
+  const pieceMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+  let wireframe = false;
   const jointMaterials = [0xf6d16c, 0xee8054].map(color => new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false }));
   const jointGeometry = new THREE.SphereGeometry(1, 12, 8);
   const markers = new THREE.Group();
@@ -119,13 +124,19 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   }
   render();
 
-  function previewGeometry(mesh: MeshData) {
-    const indexed = toGeometry(mesh);
-    // Keep tool marks and cut faces sharp on smaller meshes without exploding large remesh buffers.
-    if (mesh.indices.length > 240_000) return indexed;
-    const faceted = toCreasedNormals(indexed, THREE.MathUtils.degToRad(50));
-    indexed.dispose();
-    return faceted;
+  function addPiece(mesh: MeshData, source: THREE.Material[], index: number) {
+    let surface;
+    if (mesh.appearance && source.length) surface = materialGeometry(mesh, source, fabricated);
+    else {
+      const indexed = toGeometry(mesh);
+      // Keep fabricated faces sharp without splitting very large remesh buffers.
+      const geometry = mesh.indices.length <= 240_000 ? toCreasedNormals(indexed, THREE.MathUtils.degToRad(50)) : indexed;
+      if (geometry !== indexed) indexed.dispose();
+      surface = { geometry, materials: materials[index] };
+    }
+    const piece = new THREE.Mesh(surface.geometry, wireframe ? wireMaterial : surface.materials);
+    pieceMaterials.set(piece, surface.materials);
+    pieces.add(piece);
   }
 
   function clearMeshes(group: THREE.Group, disposeMaterial = false) {
@@ -145,7 +156,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       if (joint) transform.attach(joint.bone);
       markers.children.forEach((marker, i) => { (marker as THREE.Mesh).material = jointMaterials[i === selected ? 1 : 0]; });
     },
-    setObjects(pose: ModelPose | undefined, mesh: MeshData | undefined, cut: CutMesh | undefined, refit: boolean) {
+    setObjects(pose: ModelPose | undefined, source: THREE.Material[], mesh: MeshData | undefined, cut: CutMesh | undefined, refit: boolean) {
       transform.detach();
       if (reference) scene.remove(reference);
       reference = pose?.frame;
@@ -158,12 +169,11 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
         markers.add(marker);
       }
       clearMeshes(pieces);
+      pieceMaterials.clear();
       cutNormal = cut && new THREE.Vector3().fromArray(cut.normal);
       if (cut) {
-        cut.parts.forEach((part, index) => pieces.add(new THREE.Mesh(previewGeometry(part), materials[index])));
-      } else if (mesh) {
-        pieces.add(new THREE.Mesh(previewGeometry(mesh), materials[0]));
-      }
+        cut.parts.forEach((part, index) => addPiece(part, source, index));
+      } else if (mesh) addPiece(mesh, source, 0);
       const box = new THREE.Box3().setFromObject(reference ?? pieces, true);
       if (!box.isEmpty()) {
         const size = box.getSize(new THREE.Vector3());
@@ -183,7 +193,8 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       pieces.children.forEach((piece, i) => piece.position.copy(cutNormal!).multiplyScalar(distance * (i ? -.5 : .5)));
     },
     setWireframe(enabled: boolean) {
-      materials.forEach(material => { material.wireframe = enabled; });
+      wireframe = enabled;
+      pieceMaterials.forEach((original, piece) => { piece.material = enabled ? wireMaterial : original; });
     },
     showPlane(settings?: CutSettings) {
       clearMeshes(planeGroup, true);
@@ -211,6 +222,8 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       transform.dispose();
       orbit.dispose();
       materials.forEach(material => material.dispose());
+      fabricated.dispose();
+      wireMaterial.dispose();
       jointMaterials.forEach(material => material.dispose());
       jointGeometry.dispose();
       grid.geometry.dispose();
@@ -245,7 +258,7 @@ export default function Viewport({ pose, source, mesh, cut, settings, separation
     } catch { setFailed(true); }
   }, []);
   useEffect(() => {
-    state.current?.setObjects(source ? pose : undefined, mesh, cut, last.current?.pose !== pose || last.current?.size !== size);
+    state.current?.setObjects(source ? pose : undefined, pose?.materials ?? [], mesh, cut, last.current?.pose !== pose || last.current?.size !== size);
     last.current = { pose, size };
   }, [source, pose, mesh, cut, size]);
   useEffect(() => state.current?.separateParts(separation), [cut, separation]);

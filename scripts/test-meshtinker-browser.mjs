@@ -67,6 +67,17 @@ function trackErrors(page) {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 }
 
+async function expectRobotColors(page) {
+  await expect.poll(async () => {
+    const pixels = decode(await page.locator('.mesh-canvas canvas').screenshot());
+    let warm = 0;
+    for (let i = 0; i < pixels.data.length; i += pixels.channels) {
+      if (pixels.data[i] - pixels.data[i + 1] > 30 && pixels.data[i + 1] - pixels.data[i + 2] > 15) warm++;
+    }
+    return warm / (pixels.width * pixels.height);
+  }).toBeGreaterThan(.005);
+}
+
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
   trackErrors(page);
@@ -118,10 +129,29 @@ try {
   const root = json.nodes[json.scenes[json.scene].nodes[0]];
   assert.deepEqual(root.scale ?? [root.matrix[0], root.matrix[5], root.matrix[10]], [.001, .001, .001]);
 
+  // Simulate a cut saved before material data was stored with the parts.
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('fileandform-meshtinker', 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const database = open.result;
+      const tx = database.transaction('projects', 'readwrite');
+      const store = tx.objectStore('projects');
+      const request = store.get('current');
+      request.onsuccess = () => {
+        const saved = request.result;
+        for (const part of saved.cut.parts) delete part.appearance;
+        store.put(saved, 'current');
+      };
+      tx.oncomplete = () => { database.close(); resolve(); };
+      tx.onabort = () => { database.close(); reject(tx.error); };
+    };
+  }));
   await page.reload();
   await expect(field('Largest dimension (mm)')).toHaveValue('100');
   await tab('Export').click();
   await expect(button('Download part A (STL)')).toBeEnabled({ timeout: 30000 });
+  await expect(page.getByText('GLB includes model materials and textures. STL dimensions are in millimetres.')).toBeVisible();
   await tab('Cut & Connect').click();
   await setRange(page.getByRole('slider', { name: 'Offset (mm)' }), 11);
   await tab('Export').click();
@@ -155,17 +185,12 @@ try {
   await expect(axis).toHaveValue('0');
   await rigControls.button('Undo pose edit').click();
   await expect(axis).toHaveValue('28');
-  const pixels = decode(await rig.locator('.mesh-canvas canvas').screenshot());
-  let warm = 0;
-  for (let i = 0; i < pixels.data.length; i += pixels.channels) {
-    const [red, green, blue] = [pixels.data[i], pixels.data[i + 1], pixels.data[i + 2]];
-    if (red - green > 30 && green - blue > 15) warm++;
-  }
-  assert.ok(warm > pixels.width * pixels.height * .005, 'The viewport should draw the robot, including its orange body parts');
+  await expectRobotColors(rig);
   await rig.screenshot({ path: `${artifacts}/meshtinker-pose-desktop.png` });
 
   console.log('Checking that GLB export bakes manual joint edits and embeds the source textures');
   await rigControls.tab('Export').click();
+  await expectRobotColors(rig);
   const posedRobot = await download(rig, 'Download GLB');
   const posed = glbContents(posedRobot.data);
   const primitive = posed.json.meshes[0].primitives[0];
@@ -180,10 +205,35 @@ try {
   assert.equal(posed.json.skins, undefined);
 
   await rigControls.tab('Prepare').click();
+  await expectRobotColors(rig);
   await expect(rigControls.button('Rebuild solid')).toBeEnabled({ timeout: 30000 });
   await rigControls.button('Rebuild solid').click();
   await expect(rigControls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
   console.log('Toy Robot:', await rig.locator('.mesh-condition').textContent());
+
+  await expectRobotColors(rig);
+
+  console.log('Checking that splitting preserves textures and gives the new faces their own material');
+  await rigControls.tab('Cut & Connect').click();
+  await expectRobotColors(rig);
+  await setRange(rig.getByRole('slider', { name: 'Tilt (°)' }), 12);
+  await rigControls.button('Preview cut').click();
+  await expect(rig.getByRole('heading', { name: 'Cut parts' })).toBeVisible({ timeout: 90000 });
+  await expectRobotColors(rig);
+  await rig.screenshot({ path: `${artifacts}/meshtinker-textured-cut.png` });
+
+  await rigControls.tab('Export').click();
+  await expectRobotColors(rig);
+  const texturedParts = glbContents((await download(rig, 'Download GLB')).data).json;
+  assert.equal(texturedParts.meshes.length, 2);
+  for (const mesh of texturedParts.meshes) {
+    const source = mesh.primitives.find(part => texturedParts.materials[part.material].name === material.name);
+    assert.ok(source, 'Each half should retain the source material');
+    assert.ok(Number.isInteger(source.attributes.TEXCOORD_0));
+    const surface = texturedParts.materials[source.material].pbrMetallicRoughness;
+    assert.ok(surface.baseColorTexture && surface.metallicRoughnessTexture);
+    assert.ok(mesh.primitives.some(part => texturedParts.materials[part.material].name === 'Fabricated surfaces'));
+  }
 
   console.log('Repairing an open STL on mobile in German dark mode');
   const mobile = await browser.newPage({ ...devices['iPhone 13'], locale: 'de-DE' });

@@ -4,8 +4,18 @@ import { operate, type Operation } from './operations';
 self.onmessage = async ({ data }: MessageEvent<{ mesh: MeshData; operation: Operation }>) => {
   try {
     const result = await operate(data.mesh, data.operation);
-    const meshes = result.kind === 'mesh' ? [result.mesh] : result.kind === 'cut' ? result.parts : [];
-    self.postMessage({ result }, { transfer: meshes.flatMap(mesh => [mesh.positions.buffer, mesh.indices.buffer] as ArrayBuffer[]) });
+    const meshes: MeshData[] = [];
+    if (result.kind === 'mesh') meshes.push(result.mesh);
+    if (result.kind === 'cut') meshes.push(...result.parts);
+    if (result.kind === 'restore') {
+      if (result.prepared) meshes.push(result.prepared);
+      if (result.cut) meshes.push(...result.cut.parts);
+    }
+    const transfer = meshes.flatMap(({ positions, indices, appearance }) => [
+      positions.buffer, indices.buffer,
+      ...(appearance ? [appearance.materials.buffer, ...Object.values(appearance.attributes).map(({ array }) => array.buffer)] : []),
+    ] as ArrayBuffer[]);
+    self.postMessage({ result }, { transfer });
   } catch (issue) {
     self.postMessage({ error: issue instanceof Error ? issue.message : String(issue) });
   }

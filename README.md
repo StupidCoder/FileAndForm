@@ -83,23 +83,27 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    Reset or undo individual edits and mirror named left and right joints.
 2. **Prepare** checks the placed mesh for open and branching edges, rebuilds
    damaged geometry, and offers simplification or four-way subdivision.
-   Compare the result with the source geometry. For open surfaces, wrapping
-   adds thickness based on the chosen detail. Widely separated solids can
-   remain separate and are counted in the review.
+   Compare the result with the source geometry in the original materials.
+   Rebuilding and simplification project the textures from the closest
+   original surfaces, so fine details near texture seams can shift. For open
+   surfaces, wrapping adds thickness based on the chosen detail. Widely
+   separated solids can remain separate and are counted in the review.
 3. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
    and socket have adjustable diameter, depth, position, and radial clearance.
    MeshTinker checks that the connector fits inside the available material.
+   The original surfaces retain their material and texture coordinates.
+   Cut faces, pins, and sockets use a solid neutral color.
 4. **Export** downloads one binary STL per cut part or a GLB containing the
    current mesh or both parts at their assembled positions. STL coordinates
-   use millimetres. GLB uses metres and bakes the current pose. A pose export
-   retains the source materials and textures. Rebuilt, simplified, subdivided,
-   and cut meshes use a neutral material. The working copy keeps the original
-   rig and materials for further editing in the browser.
+   use millimetres. GLB uses metres and includes the materials and textures
+   shown in the preview. The current pose is baked into the export. The
+   working copy keeps the original rig and materials for further editing in
+   the browser.
 
 On a local server at port 4185, use `npm run meshtinker:test:browser`.
 Set `MESHTINKER_RIG_GLB` to an optional local rigged GLB to test that asset
 alongside the bundled Toy Robot. Geometry tests also run with `npm test`.
-The geometry worker bundles Manifold and meshoptimizer under their own
+The geometry worker bundles Manifold, meshoptimizer, and three-mesh-bvh under their own
 [third-party notices](public/meshtinker/THIRD-PARTY-NOTICES.txt).
 
 ## Shared code

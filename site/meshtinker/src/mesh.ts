@@ -1,6 +1,13 @@
 import { Box3, BufferAttribute, BufferGeometry, Vector3 } from 'three';
 
-export type MeshData = { positions: Float32Array; indices: Uint32Array };
+export type CornerAttribute = { array: Float32Array; itemSize: number };
+export type Appearance = {
+  /** Material per triangle. A negative index marks fabricated surfaces. */
+  materials: Int32Array;
+  /** UVs, colors and normals per triangle corner, including across seams. */
+  attributes: Record<string, CornerAttribute>;
+};
+export type MeshData = { positions: Float32Array; indices: Uint32Array; appearance?: Appearance };
 
 export function fromGeometry(geometry: BufferGeometry): MeshData {
   const position = geometry.getAttribute('position');
@@ -14,10 +21,15 @@ export function fromGeometry(geometry: BufferGeometry): MeshData {
   return { positions, indices };
 }
 
-export function toGeometry({ positions, indices }: MeshData) {
+export function indexedGeometry({ positions, indices }: MeshData) {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(positions, 3));
   geometry.setIndex(new BufferAttribute(indices, 1));
+  return geometry;
+}
+
+export function toGeometry(mesh: MeshData) {
+  const geometry = indexedGeometry(mesh);
   geometry.computeVertexNormals();
   return geometry;
 }
@@ -41,7 +53,7 @@ export function compact({ positions, indices }: MeshData): MeshData {
   return { positions: Float32Array.from(packed), indices: faces };
 }
 
-export function weld({ positions, indices }: MeshData): MeshData {
+export function weld({ positions, indices }: MeshData, sourceFaces?: number[]): MeshData {
   const vertices = new Map<string, number>();
   const packed: number[] = [];
   const tolerance = 100_000; // Coordinates are in millimetres.
@@ -67,6 +79,7 @@ export function weld({ positions, indices }: MeshData): MeshData {
     if (seen.has(key)) continue;
     seen.add(key);
     faces.push(...face);
+    sourceFaces?.push(i / 3);
   }
   return compact({ positions: Float32Array.from(packed), indices: Uint32Array.from(faces) });
 }

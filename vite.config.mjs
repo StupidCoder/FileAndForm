@@ -13,7 +13,7 @@ export default {
   publicDir: resolve('public'),
   appType: 'mpa',
   optimizeDeps: {
-    include: ['react/jsx-dev-runtime', 'three/addons/loaders/OBJLoader.js', 'three/addons/loaders/STLLoader.js', 'manifold-3d', 'meshoptimizer'],
+    include: ['react/jsx-dev-runtime', 'three/addons/loaders/OBJLoader.js', 'three/addons/loaders/STLLoader.js', 'manifold-3d', 'meshoptimizer', 'three-mesh-bvh'],
   },
   define: {
     'import.meta.env.VITE_SOURCE_REVISION': JSON.stringify(process.env.CF_PAGES_COMMIT_SHA ?? ''),
