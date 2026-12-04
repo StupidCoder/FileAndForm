@@ -3,6 +3,8 @@
   --workspace-hover: color-mix(in srgb, var(--workspace-accent) 15%, var(--label));
   --mesh-teal: #31695d;
   --mesh-warn: #9c442a;
+  --surface: #fff;
+  --soft: #eef3ee;
   height: 100dvh;
 }
 
@@ -10,6 +12,8 @@
   --workspace-accent: #86cbbb;
   --mesh-teal: #b6e2d4;
   --mesh-warn: #ffb59b;
+  --surface: #21382e;
+  --soft: #284036;
 }
 
 .meshtinker #root { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -21,6 +25,10 @@
 }
 
 .mesh-sidebar {
+  display: grid;
+  align-content: start;
+  gap: .6rem;
+  padding: .8rem;
   min-width: 0;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -29,23 +37,18 @@
   scrollbar-gutter: stable;
 }
 
-.mesh-section, .mesh-errors {
-  display: grid;
-  gap: .65rem;
-  padding: .9rem 1rem 1rem;
-  border-block-end: 1px solid var(--frame);
-}
-
-.mesh-section h2, .mesh-empty h2 { font: 700 1.5rem/1.1 var(--display); }
-.mesh-section p, .mesh-errors p { line-height: 1.34; }
+.mesh-actions, .mesh-errors { display: grid; gap: .65rem; }
+.mesh-sidebar .panel__header:focus-visible { outline-offset: -2px; }
+.mesh-empty h2 { font: 700 1.5rem/1.1 var(--display); }
+.mesh-sidebar p { line-height: 1.34; }
 .mesh-filename { font-weight: 600; overflow-wrap: anywhere; }
-.mesh-section p:not(.mesh-filename, .mesh-condition, .mesh-warning) { color: var(--muted); font-size: .94rem; }
+.mesh-sidebar .panel__body p:not(.mesh-filename, .mesh-warning) { color: var(--muted); font-size: .94rem; }
 .mesh-condition { color: var(--mesh-teal); font-weight: 600; }
 .mesh-warning, .mesh-errors { color: var(--mesh-warn); }
 .mesh-stats { display: grid; grid-template-columns: 1fr auto; gap: .25rem .8rem; margin: 0; }
 .mesh-stats dd { margin: 0; font-variant-numeric: tabular-nums; }
-.mesh-field, .mesh-section .field { display: grid; gap: .3rem; min-width: 0; }
-.mesh-field select, .mesh-section .field input {
+.mesh-field, .mesh-sidebar .field { display: grid; gap: .3rem; min-width: 0; }
+.mesh-field select, .mesh-sidebar .field input {
   width: 100%; min-width: 0; min-height: 2.45rem; border: 1px solid var(--frame);
   border-radius: .25rem; padding: .35rem .5rem; color: var(--ink); background: var(--paper); font: inherit;
 }
@@ -84,7 +87,6 @@
   .mesh-workbench { grid-template-columns: 1fr; }
   .mesh-preview { grid-row: 1; min-height: 18rem; height: clamp(18rem, 45dvh, 30rem); }
   .mesh-sidebar { border-inline-end: 0; border-top: 1px solid var(--frame); overflow-y: visible; scrollbar-gutter: auto; }
-  .mesh-section { padding-inline: .85rem; }
 }
 
 .mesh-pick-solids .mesh-canvas canvas { cursor: pointer; }

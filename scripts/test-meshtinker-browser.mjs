@@ -13,11 +13,23 @@ await mkdir(artifacts, { recursive: true });
 
 function getControls(page) {
   return {
-    button: name => page.getByRole('button', { name, exact: true }),
+    button: name => page.getByRole('button', { name, exact: true }).and(page.locator('button')),
     tab: name => page.getByRole('tab', { name, exact: true }),
     field: name => page.getByRole('spinbutton', { name, exact: true }),
     dialog: page.getByRole('dialog', { name: 'Select 3D model', exact: true }),
   };
+}
+
+function panelHeader(page, title) {
+  return page.locator('.mesh-sidebar summary').filter({ has: page.getByText(title, { exact: true }) });
+}
+
+async function openPanels(page, ...titles) {
+  for (const title of titles) {
+    const header = panelHeader(page, title);
+    if (!await header.evaluate(element => element.parentElement.open)) await header.click();
+    await expect(header.locator('..')).toHaveAttribute('open', '');
+  }
 }
 
 async function selectModel(page, choose) {
@@ -98,12 +110,24 @@ try {
   await expect(field('Largest dimension (mm)')).toHaveValue('100');
   await tab('Prepare').click();
   await expect(page.getByText('One closed solid', { exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.mesh-sidebar details')).toHaveCount(5);
+  await expect(page.locator('.mesh-sidebar details[open]')).toHaveCount(0);
+  await expect(button('Subdivide ×4')).toBeHidden();
+  const subdivideHeader = panelHeader(page, 'Subdivide');
+  await subdivideHeader.press('Enter');
+  await expect(subdivideHeader.locator('..')).toHaveAttribute('open', '');
+  await expect(button('Subdivide ×4')).toBeVisible();
+  await subdivideHeader.press('Enter');
+  await expect(button('Subdivide ×4')).toBeHidden();
+  await page.screenshot({ path: `${artifacts}/meshtinker-prepare-collapsed.png` });
+  await openPanels(page, 'Subdivide', 'Mesh condition');
   await button('Subdivide ×4').click();
   await expect(button('Undo mesh operation')).toBeEnabled({ timeout: 30000 });
   await page.getByRole('checkbox', { name: 'Show source mesh' }).check();
   await page.getByRole('checkbox', { name: 'Show source mesh' }).uncheck();
   await button('Undo mesh operation').click();
   await tab('Cut & Connect').click();
+  await openPanels(page, 'Cut plane', 'Alignment pin');
   await page.getByRole('checkbox', { name: 'Add pin and socket' }).check();
   await field('Depth (mm)').fill('100');
   await button('Preview cut').click();
@@ -113,7 +137,7 @@ try {
   await setRange(page.getByRole('slider', { name: 'Turn (°)' }), -25);
   await setRange(page.getByRole('slider', { name: 'Offset (mm)' }), 10);
   await button('Preview cut').click();
-  await expect(page.getByRole('heading', { name: 'Cut parts' })).toBeVisible({ timeout: 30000 });
+  await openPanels(page, 'Cut parts');
   await setRange(page.getByRole('slider', { name: 'Part separation (preview only)' }), 28);
   await page.screenshot({ path: `${artifacts}/meshtinker-cut-desktop.png` });
 
@@ -154,6 +178,7 @@ try {
   await expect(button('Download part A (STL)')).toBeEnabled({ timeout: 30000 });
   await expect(page.getByText('GLB includes model materials and textures. STL dimensions are in millimetres.')).toBeVisible();
   await tab('Cut & Connect').click();
+  await openPanels(page, 'Cut plane');
   await setRange(page.getByRole('slider', { name: 'Offset (mm)' }), 11);
   await tab('Export').click();
   await expect(button('Download GLB')).toBeDisabled();
@@ -172,6 +197,7 @@ try {
   await selectModel(inspector, dialog => chooseFile(dialog, { name: 'separate-blocks.stl', mimeType: 'model/stl', buffer: Buffer.from(stl.buffer) }));
   const inspection = getControls(inspector);
   await inspection.tab('Prepare').click();
+  await openPanels(inspector, 'Mesh condition');
   await expect(inspector.getByText('2 separate closed solids', { exact: true })).toBeVisible();
   await inspection.button('Inspect solids').click();
   const solid1 = inspector.getByRole('button', { name: /^Solid 1 / });
@@ -212,6 +238,7 @@ try {
   await selectModel(repair, dialog => chooseFile(dialog, { name: 'open-box.stl', mimeType: 'model/stl', buffer: openStl }));
   const repairControls = getControls(repair);
   await repairControls.tab('Prepare').click();
+  await openPanels(repair, 'Mesh condition');
   await repairControls.button('Inspect problems').click();
   const opening = repair.getByRole('button', { name: /^Opening 1 4 edges$/ });
   await expect(opening).toBeVisible();
@@ -267,6 +294,7 @@ try {
   await selectModel(sheet, dialog => chooseFile(dialog, { name: 'sheet.stl', mimeType: 'model/stl', buffer: Buffer.from(planeStl.buffer) }));
   const sheetControls = getControls(sheet);
   await sheetControls.tab('Prepare').click();
+  await openPanels(sheet, 'Mesh condition');
   await sheetControls.button('Inspect problems').click();
   await sheet.getByRole('button', { name: 'Open sheet 1 6 edges', exact: true }).click();
   await expect(sheetControls.button('Fill this opening')).toHaveCount(0);
@@ -304,7 +332,24 @@ try {
   await rigControls.tab('Export').click();
   const basePose = glbContents((await download(rig, 'Download GLB')).data);
   await rigControls.tab('Load & Pose').click();
-  await rig.getByRole('combobox', { name: 'Joint', exact: true }).selectOption({ label: 'Forearm.L' });
+  await openPanels(rig, 'Joint pose');
+  const rigJoint = rig.getByRole('combobox', { name: 'Joint', exact: true });
+  const rigCanvas = rig.locator('.mesh-canvas canvas');
+  await rigJoint.selectOption({ label: 'Forearm.L' });
+  await rig.keyboard.press('Escape');
+  await expect(rigJoint).toHaveValue('-1');
+  await rigJoint.selectOption({ label: 'Forearm.L' });
+  await rigCanvas.click({ position: { x: 32, y: 32 } });
+  await expect(rigJoint).toHaveValue('-1');
+  await rigJoint.selectOption({ label: 'Forearm.L' });
+  const rigViewport = await rigCanvas.boundingBox();
+  assert.ok(rigViewport);
+  await rig.mouse.move(rigViewport.x + 32, rigViewport.y + 32);
+  await rig.mouse.down();
+  await rig.mouse.move(rigViewport.x + 68, rigViewport.y + 50, { steps: 4 });
+  await rig.mouse.move(rigViewport.x + 32, rigViewport.y + 32, { steps: 4 });
+  await rig.mouse.up();
+  await expect(rigJoint.locator('option:checked')).toHaveText('Forearm.L');
   const axis = rig.getByRole('slider', { name: 'Local X (°)' });
   await setRange(axis, 28);
   await rigControls.button('Mirror to Forearm.R').click();
@@ -334,6 +379,7 @@ try {
   assert.equal(posed.json.skins, undefined);
 
   await rigControls.tab('Prepare').click();
+  await openPanels(rig, 'Rebuild solid', 'Mesh condition');
   await expectRobotColors(rig);
   await expect(rigControls.button('Rebuild solid')).toBeEnabled({ timeout: 30000 });
   await rigControls.button('Rebuild solid').click();
@@ -345,9 +391,10 @@ try {
   console.log('Checking that splitting preserves textures and gives the new faces their own material');
   await rigControls.tab('Cut & Connect').click();
   await expectRobotColors(rig);
+  await openPanels(rig, 'Cut plane');
   await setRange(rig.getByRole('slider', { name: 'Tilt (°)' }), 12);
   await rigControls.button('Preview cut').click();
-  await expect(rig.getByRole('heading', { name: 'Cut parts' })).toBeVisible({ timeout: 90000 });
+  await expect(panelHeader(rig, 'Cut parts')).toBeVisible({ timeout: 90000 });
   await expectRobotColors(rig);
   await rig.screenshot({ path: `${artifacts}/meshtinker-textured-cut.png` });
 
@@ -379,24 +426,27 @@ try {
   });
   const wrapControls = getControls(wrapped);
   await wrapControls.tab('Prepare').click();
+  await openPanels(wrapped, 'Mesh condition');
   await expect(wrapped.getByText('2 separate closed solids', { exact: true })).toBeVisible();
   await wrapControls.button('Inspect solids').click();
   const robotSolid = wrapped.getByRole('button', { name: /^Solid 2 / });
   await robotSolid.click();
   await expect(robotSolid).toHaveAttribute('aria-pressed', 'true');
   await wrapControls.button('Close solid inspector').click();
+  await openPanels(wrapped, 'Rebuild solid');
   await wrapped.getByRole('checkbox', { name: 'Wrap open surfaces', exact: true }).check();
   await wrapControls.button('Rebuild solid').click();
   await expect(wrapControls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
   await expect(wrapped.getByText('One closed solid', { exact: true })).toBeVisible();
   await wrapControls.tab('Cut & Connect').click();
+  await openPanels(wrapped, 'Alignment pin');
   const pin = wrapped.getByRole('checkbox', { name: 'Add pin and socket', exact: true });
   await pin.check();
   await wrapControls.button('Preview cut').click();
   await expect(wrapped.getByRole('alert')).toContainText('There is no material here for either the pin or the socket.', { timeout: 90000 });
   await pin.uncheck();
   await wrapControls.button('Preview cut').click();
-  await expect(wrapped.getByRole('heading', { name: 'Cut parts' })).toBeVisible({ timeout: 90000 });
+  await expect(panelHeader(wrapped, 'Cut parts')).toBeVisible({ timeout: 90000 });
   await expectRobotColors(wrapped);
   await wrapped.close();
 
@@ -422,11 +472,27 @@ try {
   await mobile.getByRole('button', { name: 'Modell übernehmen', exact: true }).click();
   await mobile.getByRole('tab', { name: 'Vorbereiten', exact: true }).click();
   await expect(mobile.getByText('Offenes, uneinheitlich ausgerichtetes oder nicht mannigfaltiges Netz', { exact: true })).toBeVisible({ timeout: 30000 });
+  await openPanels(mobile, 'Volumen neu aufbauen');
   await mobile.getByRole('checkbox', { name: 'Offene Flächen umhüllen', exact: true }).check();
-  await mobile.getByRole('button', { name: 'Volumen neu aufbauen', exact: true }).click();
+  await getControls(mobile).button('Volumen neu aufbauen').click();
   await expect(mobile.getByText('Ein geschlossener Körper', { exact: true })).toBeVisible({ timeout: 90000 });
   await mobile.screenshot({ path: `${artifacts}/meshtinker-prepare-mobile.png`, fullPage: true });
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth), 390);
+  await mobile.close();
+
+  const touchRig = await browser.newPage({ ...devices['iPhone 13'], locale: 'en-US' });
+  trackErrors(touchRig);
+  await touchRig.goto(new URL('/meshtinker/', origin).href);
+  await selectModel(touchRig, async dialog => {
+    await dialog.getByRole('tab', { name: 'Samples', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Toy Robot', exact: true }).click();
+  });
+  await openPanels(touchRig, 'Joint pose');
+  const touchJoint = touchRig.getByRole('combobox', { name: 'Joint', exact: true });
+  await touchJoint.selectOption({ label: 'Forearm.L' });
+  await touchRig.locator('.mesh-canvas canvas').tap({ position: { x: 25, y: 25 } });
+  await expect(touchJoint).toHaveValue('-1');
+  await touchRig.close();
 
   if (process.env.MESHTINKER_RIG_GLB) {
     console.log('Posing and rebuilding an additional local animated GLB');
@@ -434,6 +500,7 @@ try {
     trackErrors(local);
     await local.goto(new URL('/meshtinker/', origin).href);
     await selectModel(local, dialog => chooseFile(dialog, process.env.MESHTINKER_RIG_GLB));
+    await openPanels(local, 'Joint pose');
     const joint = local.getByRole('combobox', { name: 'Joint', exact: true });
     await joint.selectOption({ index: 4 });
     await setRange(local.getByRole('slider', { name: 'Local Z (°)' }), 12);
@@ -441,6 +508,7 @@ try {
     await controls.tab('Export').click();
     const original = glbContents((await download(local, 'Download GLB')).data);
     await controls.tab('Prepare').click();
+    await openPanels(local, 'Surface shading', 'Mesh condition');
     await setRange(local.getByRole('slider', { name: 'Crease angle (°)', exact: true }), 85);
     await controls.button('Recalculate normals').click();
     await expect(controls.button('Undo mesh operation')).toBeEnabled({ timeout: 30000 });
@@ -452,6 +520,7 @@ try {
     console.log('Checking that subdivision rounds the local model and keeps its UVs');
     async function exportWithSubdivision(strength) {
       await controls.tab('Prepare').click();
+      await openPanels(local, 'Subdivide', 'Mesh condition');
       await setRange(local.getByRole('slider', { name: 'Smoothing strength (%)' }), strength);
       await setRange(local.getByRole('slider', { name: 'Subdivision crease angle (°)' }), 110);
       await controls.button('Subdivide ×4').click();
@@ -463,6 +532,7 @@ try {
 
     const subtle = await exportWithSubdivision(5);
     await controls.tab('Prepare').click();
+    await openPanels(local, 'Mesh condition');
     await controls.button('Undo mesh operation').click();
     const rounded = await exportWithSubdivision(100);
     assert.ok(vectorBytes(rounded).length > vectorBytes(original).length);
@@ -471,7 +541,9 @@ try {
     assert.deepEqual(vectorBytes(rounded, 'TEXCOORD_0', 2), vectorBytes(subtle, 'TEXCOORD_0', 2));
 
     await controls.tab('Prepare').click();
+    await openPanels(local, 'Mesh condition');
     await controls.button('Undo mesh operation').click();
+    await openPanels(local, 'Rebuild solid');
     await controls.button('Rebuild solid').click();
     await expect(controls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
     console.log('Local GLB:', await local.locator('.mesh-condition').textContent());

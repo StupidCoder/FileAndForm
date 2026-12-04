@@ -108,6 +108,9 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
     rotateDrag = transform.dragging;
     clickStart = event.isPrimary && event.button === 0 ? new THREE.Vector2(event.clientX, event.clientY) : undefined;
   }
+  function pointerMove(event: PointerEvent) {
+    if (clickStart && clickStart.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) > 5) clickStart = undefined;
+  }
   function pointerUp(event: PointerEvent) {
     const start = clickStart;
     clickStart = undefined;
@@ -118,13 +121,30 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
     if (inspecting) {
       const hit = raycaster.intersectObjects(pieces.children, false)[0];
       selectSolid(hit ? pieceMaterials.get(hit.object as THREE.Mesh)?.solid ?? -1 : -1);
-    } else {
+    } else if (visiblePose) {
       const hit = raycaster.intersectObjects(markers.children, false)[0];
-      if (hit) selectJoint(markers.children.indexOf(hit.object));
+      selectJoint(hit ? markers.children.indexOf(hit.object) : -1);
     }
   }
+  function cancelPointer() {
+    clickStart = undefined;
+    if (transform.dragging) {
+      transform.reset();
+      transform.axis = null;
+      transform.pointerUp(null);
+    }
+  }
+  function deselectOnEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented || !visiblePose || selected < 0 ||
+        document.querySelector('dialog[open]')) return;
+    cancelPointer();
+    selectJoint(-1);
+  }
   renderer.domElement.addEventListener('pointerdown', pointerDown);
+  renderer.domElement.addEventListener('pointermove', pointerMove);
   renderer.domElement.addEventListener('pointerup', pointerUp);
+  renderer.domElement.addEventListener('pointercancel', cancelPointer);
+  document.addEventListener('keydown', deselectOnEscape);
   const observer = new ResizeObserver(resize);
   observer.observe(host);
   document.addEventListener('fileandform:preferences', theme);
@@ -301,6 +321,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
     dispose() {
       cancelAnimationFrame(animation);
       document.removeEventListener('fileandform:preferences', theme);
+      document.removeEventListener('keydown', deselectOnEscape);
       observer.disconnect();
       transform.dispose();
       orbit.dispose();

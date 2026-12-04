@@ -1,4 +1,5 @@
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { type ComponentProps, type ReactNode } from 'react';
+import { DisclosurePanel, type DisclosurePanelProps } from '../../../shared/DisclosurePanel';
 import { NumberField as SharedNumberField } from '../../../shared/NumberField';
 import { t } from '../i18n';
 import {
@@ -18,19 +19,8 @@ import {
   type WoodParams,
 } from '../state/store';
 
-export function Panel({ title, summary, children, defaultOpen = false }: {
-  title: string;
-  summary?: string;
-  children: ReactNode;
-  defaultOpen?: boolean;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-  return <details className="panel" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="panel__header">
-      <span>{t(title)}</span>{summary && <span className="panel__summary">{summary}</span>}
-    </summary>
-    {open && <div className="panel__body">{children}</div>}
-  </details>;
+export function Panel({ title, ...props }: DisclosurePanelProps) {
+  return <DisclosurePanel {...props} title={t(title)}/>;
 }
 
 export function Slider({

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Euler, Quaternion, Vector3 } from 'three';
+import { DisclosurePanel, type DisclosurePanelProps } from '../../shared/DisclosurePanel';
 import { NumberField } from '../../shared/NumberField';
 import { ProjectButton } from '../../shared/ProjectButton';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
@@ -23,8 +24,8 @@ const defaultCut: CutSettings = { yaw: 0, tilt: 0, offset: 0, pin: false, diamet
 const identity = [0, 0, 0, 1] as const;
 const degrees = 180 / Math.PI;
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return <section className="mesh-section"><h2>{t(title)}</h2>{children}</section>;
+function Section({ title, ...props }: DisclosurePanelProps) {
+  return <DisclosurePanel {...props} title={t(title)} keepMounted/>;
 }
 
 function Action({ label, onClick, disabled, primary }: {
@@ -341,6 +342,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const renderSource = stage === 'pose' || !data;
   const disabled = !!pending || !data;
   const number = new Intl.NumberFormat(language);
+  const meshCondition = shownStats ? (shownStats.solids === 1 ? t('One closed solid') :
+    shownClosed ? t('{count} separate closed solids', { count: shownStats.solids! }) :
+      t('Open, inconsistently oriented, or non-manifold mesh')) : pending === 'inspect' ? t('Checking geometry…') : undefined;
 
   return <>
     {createPortal(<div className="project-toolbar">
@@ -352,7 +356,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     <div className="mesh-workbench" id="mesh-panel" role="tabpanel" aria-labelledby={`mesh-tab-${stage}`}>
       <aside className="mesh-sidebar">
         {stage === 'pose' && <>
-          <Section title="Source model">
+          <Section title="Source model" defaultOpen>
             {name && <p className="mesh-filename">{name}</p>}
             <Action label="Select 3D model" onClick={() => setImporting(true)} disabled={restoring || exporting} primary/>
             {pose && <NumberField label={t('Largest dimension (mm)')} min={.1} max={10000} step={.1} value={size} onChange={value => {
@@ -391,10 +395,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           </Section>}
         </>}
         {stage === 'prepare' && <>
-          <Section title="Mesh condition">
-            {shownStats ? <>
-              <p className={shownClosed ? 'mesh-condition' : 'mesh-warning'}>{shownStats.solids === 1 ? t('One closed solid') :
-                shownClosed ? t('{count} separate closed solids', { count: shownStats.solids! }) : t('Open, inconsistently oriented, or non-manifold mesh')}</p>
+          <Section title="Mesh condition" summary={meshCondition && <span className={!shownStats || shownClosed ? 'mesh-condition' : 'mesh-warning'}
+            aria-live="polite">{meshCondition}</span>}>
+            {shownStats && <>
               <dl className="mesh-stats">
                 <dt>{t('Triangles')}</dt><dd>{number.format(shownStats.triangles)}</dd>
                 <dt>{t('Open edges')}</dt><dd>{number.format(shownStats.open)}</dd>
@@ -451,7 +454,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                   </div>
                 </div>}
               </>}
-            </> : pending === 'inspect' && <p>{t('Checking geometry…')}</p>}
+            </>}
             {!!working && <label className="mesh-check"><input type="checkbox" checked={compare} disabled={pending === 'solidify'} onChange={event => {
               setCompare(event.target.checked);
               discardSolidifyPreview();
@@ -513,6 +516,12 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                   min={min} max={max} step={step} onChange={value => { if (value >= min && value <= max) changeCut(key, value); }}/>)}
               </div>
             </>}
+          </Section>
+          {cut && <Section title="Cut parts">
+            <Range label="Part separation (preview only)" value={separation} min={0} max={Math.max(14, limit / 2)} onChange={setSeparation}/>
+            {exportSourceMaterials && <p>{t('Cut faces, pins, and sockets use a solid neutral color.')}</p>}
+          </Section>}
+          <div className="mesh-actions">
             {stats && !closed && <p className="mesh-warning">{t('Rebuild a closed solid in Prepare before cutting.')}</p>}
             <Action label="Preview cut" disabled={disabled || !closed} primary onClick={() => meshOperation({ kind: 'cut', settings: cutSettings })}/>
             {(cut || cutOutdated) && <Action label="Discard cut" disabled={!!pending} onClick={() => {
@@ -520,13 +529,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
               setCutOutdated(false);
               setError('');
             }}/>}
-          </Section>
-          {cut && <Section title="Cut parts">
-            <Range label="Part separation (preview only)" value={separation} min={0} max={Math.max(14, limit / 2)} onChange={setSeparation}/>
-            {exportSourceMaterials && <p>{t('Cut faces, pins, and sockets use a solid neutral color.')}</p>}
-          </Section>}
+          </div>
         </>}
-        {stage === 'export' && <Section title="Export mesh">
+        {stage === 'export' && <Section title="Export mesh" defaultOpen>
           <p>{t(exportSourceMaterials ? 'GLB includes model materials and textures. STL dimensions are in millimetres.' :
             'GLB uses a neutral material for this mesh. STL dimensions are in millimetres.')}</p>
           {stats && !closed && <p className="mesh-warning">{t('Rebuild the mesh in Prepare to get a closed solid for printing.')}</p>}
