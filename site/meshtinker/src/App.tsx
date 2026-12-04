@@ -1,0 +1,435 @@
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Euler, Quaternion, Vector3 } from 'three';
+import { NumberField } from '../../shared/NumberField';
+import { ProjectButton } from '../../shared/ProjectButton';
+import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
+import { useLanguage } from '../../shared/locale';
+import { loadModelSelection, modelSourceName, type PreparedModel } from '../../shared/model-selection';
+import { bounds, type CutSettings, type MeshData } from './mesh';
+import { runMeshOperation } from './mesh-client';
+import { t } from './messages';
+import type { Diagnostics, Operation, Result } from './operations';
+import { applyPose, bakePose, createPose, pairedJoint, type ModelPose, type PoseEdits } from './pose';
+import { restoreProject, saveProject, type CutMesh, type Project, type WorkingMesh } from './storage';
+import Viewport from './Viewport';
+
+const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
+const stages = [['pose', 'Load & Pose'], ['prepare', 'Prepare'], ['cut', 'Cut & Connect'], ['export', 'Export']] as const;
+type Stage = typeof stages[number][0];
+const defaultCut: CutSettings = { yaw: 0, tilt: 0, offset: 0, pin: false, diameter: 5, depth: 4, clearance: .2, across: 0, up: 0 };
+const identity = [0, 0, 0, 1] as const;
+const degrees = 180 / Math.PI;
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return <section className="mesh-section"><h2>{t(title)}</h2>{children}</section>;
+}
+
+function Action({ label, onClick, disabled, primary }: {
+  label: string; onClick: () => void; disabled?: boolean; primary?: boolean;
+}) {
+  return <button className={`suite-button${primary ? ' mesh-primary' : ''}`} type="button" onClick={onClick} disabled={disabled}>{t(label)}</button>;
+}
+
+function Range({ label, value, min, max, step = 1, onChange }: {
+  label: string; value: number; min: number; max: number; step?: number; onChange: (value: number) => void;
+}) {
+  const id = useId();
+  return <label htmlFor={id} className="mesh-range">
+    <span>{t(label)}</span><output aria-hidden="true">{Number(value.toFixed(2))}</output>
+    <input id={id} type="range" value={value} min={min} max={max} step={step} onChange={event => onChange(event.currentTarget.valueAsNumber)}/>
+  </label>;
+}
+
+export default function App({ toolbar }: { toolbar: HTMLElement }) {
+  const language = useLanguage();
+  const [pose, setPose] = useState<ModelPose>();
+  const model = useRef<ModelPose>(undefined);
+  const [importing, setImporting] = useState(false);
+  const [restoring, setRestoring] = useState(true);
+  const [stage, setStage] = useState<Stage>('pose');
+  const [selected, setSelected] = useState(-1);
+  const [edits, setEdits] = useState<PoseEdits>({});
+  const [poseHistory, setPoseHistory] = useState<PoseEdits[]>([]);
+  const [size, setSize] = useState(100);
+
+  const [baked, setBaked] = useState<MeshData>();
+  const [working, setWorking] = useState<WorkingMesh>();
+  const [meshHistory, setMeshHistory] = useState<(WorkingMesh | undefined)[]>([]);
+  const [diagnostics, setDiagnostics] = useState<Diagnostics>();
+  const [compare, setCompare] = useState(false);
+  const [detail, setDetail] = useState(96);
+  const [shell, setShell] = useState(false);
+  const [percent, setPercent] = useState(45);
+  const [deviation, setDeviation] = useState(.25);
+
+  const [cutSettings, setCutSettings] = useState(defaultCut);
+  const [cut, setCut] = useState<CutMesh>();
+  const [cutOutdated, setCutOutdated] = useState(false);
+  const [separation, setSeparation] = useState(14);
+  const [pending, setPending] = useState<Operation['kind']>();
+  const request = useRef<ReturnType<typeof runMeshOperation>>(undefined);
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const data = working?.mesh ?? baked;
+  const stats = working?.diagnostics ?? diagnostics;
+  const shownStats = stage === 'prepare' && compare ? diagnostics : stats;
+  const shownClosed = shownStats && shownStats.solids !== null && shownStats.solids > 0;
+  const closed = stats && stats.solids !== null && stats.solids > 0;
+  const name = pose ? modelSourceName(pose.prepared.recipe.source, t) : '';
+
+  function cancelOperation() {
+    request.current?.cancel();
+    request.current = undefined;
+    setPending(undefined);
+  }
+  function invalidateGeometry() {
+    cancelOperation();
+    setBaked(undefined);
+    setWorking(undefined);
+    setMeshHistory([]);
+    setDiagnostics(undefined);
+    setCompare(false);
+    setCut(undefined);
+    setCutOutdated(false);
+    setError('');
+  }
+  function replaceModel(prepared: PreparedModel, saved?: Project) {
+    const next = createPose(prepared, saved?.size);
+    const nextEdits = saved?.edits ?? {};
+    applyPose(next, nextEdits);
+    const previous = model.current;
+    model.current = next;
+    setPose(next);
+    setSize(saved?.size ?? next.initialSize);
+    setSelected(-1);
+    setEdits(nextEdits);
+    setPoseHistory([]);
+    invalidateGeometry();
+    setCutSettings(saved?.cutSettings ?? defaultCut);
+    setWorking(saved?.working);
+    setCut(saved?.cut);
+    setCutOutdated(saved?.cutOutdated ?? false);
+    setStage('pose');
+    setImporting(false);
+    previous?.prepared.model.dispose();
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function restore() {
+      let prepared: PreparedModel | undefined;
+      try {
+        const saved = await restoreProject();
+        if (saved && !controller.signal.aborted) {
+          prepared = await loadModelSelection(saved.selection, controller.signal);
+          if (!controller.signal.aborted) {
+            replaceModel(prepared, saved);
+            prepared = undefined;
+          }
+        }
+      } catch (issue) {
+        if (!controller.signal.aborted) setError(issue instanceof Error ? issue.message : String(issue));
+      } finally {
+        prepared?.model.dispose();
+        if (!controller.signal.aborted) setRestoring(false);
+      }
+    }
+    void restore();
+    return () => {
+      controller.abort();
+      request.current?.cancel();
+      model.current?.prepared.model.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pose) return;
+    const { recipe, files } = pose.prepared;
+    // Save edits together with their source and dependent geometry in one transaction.
+    void saveProject({ selection: { recipe, files }, edits, size, working, cut, cutSettings, cutOutdated })
+      .then(() => setSaveError(''), () => setSaveError('The browser could not save this working copy.'));
+  }, [pose, edits, size, working, cut, cutSettings, cutOutdated]);
+
+  function confirmDiscard() {
+    return (!working && !cut) || window.confirm(t('Changing the pose, size, or source resets the prepared mesh and cut. Continue?'));
+  }
+
+  function applySelected(prepared: PreparedModel) {
+    const previous = pose?.prepared;
+    const sameFiles = previous?.files?.file === prepared.files?.file &&
+      (previous?.files?.materialFiles ?? []).length === (prepared.files?.materialFiles ?? []).length &&
+      (previous?.files?.materialFiles ?? []).every((file, i) => file === prepared.files?.materialFiles?.[i]);
+    const sameSource = previous && sameFiles &&
+      JSON.stringify(previous.recipe.source) === JSON.stringify(prepared.recipe.source);
+    const samePose = sameSource && JSON.stringify(previous.recipe.pose) === JSON.stringify(prepared.recipe.pose) &&
+      JSON.stringify(previous.recipe.smoothing) === JSON.stringify(prepared.recipe.smoothing);
+    if (samePose || !confirmDiscard()) {
+      prepared.model.dispose();
+      setImporting(false);
+      return;
+    }
+    replaceModel(prepared, sameSource ? { selection: prepared, edits: {}, size, cutSettings } : undefined);
+  }
+
+  function changePose(next: PoseEdits, undo = false) {
+    if (!pose) return;
+    if (!confirmDiscard()) { applyPose(pose, edits); return; }
+    applyPose(pose, next);
+    setEdits(next);
+    setPoseHistory(history => undo ? history.slice(0, -1) : [...history.slice(-39), edits]);
+    invalidateGeometry();
+  }
+
+  function setJointRotation(delta: Quaternion) {
+    if (selected < 0) return;
+    changePose({ ...edits, [selected]: delta.normalize().toArray() });
+  }
+
+  function commitGizmo() {
+    const joint = pose?.joints[selected];
+    if (joint) setJointRotation(joint.base.clone().invert().multiply(joint.bone.quaternion));
+  }
+
+  function perform(input: MeshData, operation: Operation) {
+    cancelOperation();
+    setError('');
+    setPending(operation.kind);
+    const running = runMeshOperation(input, operation);
+    request.current = running;
+    void running.result.then((result: Result) => {
+      if (request.current !== running) return;
+      if (result.kind === 'inspect') setDiagnostics(result.diagnostics);
+      if (result.kind === 'mesh') {
+        setMeshHistory(history => [...history.slice(-3), working]);
+        setWorking(result);
+        setCompare(false);
+        setCut(undefined);
+        setCutOutdated(false);
+      }
+      if (result.kind === 'cut') {
+        setCut(result);
+        setCutOutdated(false);
+      }
+    }, (issue: unknown) => {
+      if (request.current === running) setError(issue instanceof Error ? issue.message : String(issue));
+    }).finally(() => {
+      if (request.current === running) {
+        setPending(undefined);
+        request.current = undefined;
+      }
+    });
+  }
+
+  function go(next: Stage) {
+    if (!pose || stage === next) return;
+    if (next !== 'pose' && !baked) {
+      try {
+        const mesh = bakePose(pose);
+        setBaked(mesh);
+        perform(mesh, { kind: 'inspect' });
+      } catch (issue) {
+        setError(issue instanceof Error ? issue.message : String(issue));
+        return;
+      }
+    }
+    setStage(next);
+  }
+
+  function undoMesh(reset = false) {
+    cancelOperation();
+    setWorking(reset ? undefined : meshHistory.at(-1));
+    setMeshHistory(reset ? [] : meshHistory.slice(0, -1));
+    setCut(undefined);
+    setCutOutdated(false);
+    if (!diagnostics && baked) perform(baked, { kind: 'inspect' });
+  }
+
+  function changeCut<K extends keyof CutSettings>(key: K, value: CutSettings[K]) {
+    setCutSettings(previous => ({ ...previous, [key]: value }));
+    if (pending === 'cut') cancelOperation();
+    if (cut) {
+      setCut(undefined);
+      setCutOutdated(true);
+    }
+    setError('');
+  }
+
+  async function download(format: 'stl' | 'glb', index?: number) {
+    if (!data || cutOutdated) return;
+    setExporting(true);
+    setError('');
+    try {
+      const { downloadMesh } = await import('./export');
+      const base = name.replace(/\.(glb|obj|stl)$/i, '') || 'mesh';
+      const parts = cut ? cut.parts.map((mesh, i) => ({ mesh, name: i === 0 ? 'Part A' : 'Part B' })) : [{ mesh: data, name: base }];
+      await downloadMesh(index === undefined ? parts : [parts[index]], index === undefined ? base : `${base}-${index === 0 ? 'A' : 'B'}`, format);
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : String(issue));
+    } finally { setExporting(false); }
+  }
+
+  const joint = pose?.joints[selected];
+  const delta = edits[selected] ?? identity;
+  const angles = new Euler().setFromQuaternion(new Quaternion(...delta), 'XYZ');
+  const paired = pose ? pairedJoint(pose, selected) : -1;
+  const limit = useMemo(() => data ? Math.max(...bounds(data).getSize(new Vector3()).toArray()) : size, [data, size]);
+  const meshOperation = (operation: Operation) => { if (data) perform(data, operation); };
+  const displayCut = (stage === 'cut' || stage === 'export') ? cut : undefined;
+  const renderSource = stage === 'pose' || !data;
+  const disabled = !!pending || !data;
+  const number = new Intl.NumberFormat(language);
+
+  return <>
+    {createPortal(<div className="project-toolbar">
+      <ProjectButton icon="export" label={t('Export')} disabled={!pose} onClick={() => go('export')}/>
+      <ProjectButton icon="exit" label={t('Leave MeshTinker')} onClick={() => { location.href = '/'; }}/>
+    </div>, toolbar)}
+    <WorkspaceTabs tabs={stages.map(([id, label]) => ({ id, label: t(label), disabled: id !== 'pose' && !pose }))}
+      active={stage} onSelect={go} label={t('MeshTinker workflow')} prefix="mesh"/>
+    <div className="mesh-workbench" id="mesh-panel" role="tabpanel" aria-labelledby={`mesh-tab-${stage}`}>
+      <aside className="mesh-sidebar">
+        {stage === 'pose' && <>
+          <Section title="Source model">
+            {name && <p className="mesh-filename">{name}</p>}
+            <Action label="Select 3D model" onClick={() => setImporting(true)} disabled={restoring} primary/>
+            {pose && <NumberField label={t('Largest dimension (mm)')} min={.1} max={10000} step={.1} value={size} onChange={value => {
+              if (value === size || value < .1 || value > 10000 || !confirmDiscard()) return;
+              pose.setSize(value);
+              setSize(value);
+              invalidateGeometry();
+            }}/>}
+          </Section>
+          {!!pose?.joints.length && <Section title="Joint pose">
+            <label className="mesh-field">{t('Joint')}
+              <select value={selected} onChange={event => setSelected(Number(event.currentTarget.value))}>
+                <option value={-1}>{t('Choose a joint')}</option>
+                {pose.joints.map(({ bone, name }, index) => <option value={index} key={bone.uuid}>{name || t('Joint {number}', { number: index + 1 })}</option>)}
+              </select>
+            </label>
+            {joint && <>
+              <p>{t('Rotate the joint in the viewport or use the controls below.')}</p>
+              {(['x', 'y', 'z'] as const).map(axis => <Range key={axis} label={`Local ${axis.toUpperCase()} (°)`} min={-180} max={180}
+                value={Math.round(angles[axis] * degrees)} onChange={value => {
+                  const next = angles.clone();
+                  next[axis] = value / degrees;
+                  setJointRotation(new Quaternion().setFromEuler(next));
+                }}/>)}
+              <Action label="Reset joint" disabled={!edits[selected]} onClick={() => {
+                const next = { ...edits };
+                delete next[selected];
+                changePose(next);
+              }}/>
+              {paired >= 0 && <button className="suite-button" disabled={!edits[selected]} onClick={() =>
+                changePose({ ...edits, [paired]: [delta[0], -delta[1], -delta[2], delta[3]] })}>
+                {t('Mirror to {joint}', { joint: pose!.joints[paired].name })}
+              </button>}
+            </>}
+            <Action label="Undo pose edit" disabled={!poseHistory.length} onClick={() => changePose(poseHistory.at(-1)!, true)}/>
+          </Section>}
+        </>}
+        {stage === 'prepare' && <>
+          <Section title="Mesh condition">
+            {shownStats ? <>
+              <p className={shownClosed ? 'mesh-condition' : 'mesh-warning'}>{shownStats.solids === 1 ? t('One closed solid') :
+                shownClosed ? t('{count} separate closed solids', { count: shownStats.solids! }) : t('Open, inconsistently oriented, or non-manifold mesh')}</p>
+              <dl className="mesh-stats">
+                <dt>{t('Triangles')}</dt><dd>{number.format(shownStats.triangles)}</dd>
+                <dt>{t('Open edges')}</dt><dd>{number.format(shownStats.open)}</dd>
+                <dt>{t('Branching edges')}</dt><dd>{number.format(shownStats.branching)}</dd>
+              </dl>
+              {shownClosed && shownStats.solids! > 1 && <p>{t('Try a coarser rebuild to bridge small gaps between parts.')}</p>}
+            </> : pending === 'inspect' && <p>{t('Checking geometry…')}</p>}
+            {!!working && <label className="mesh-check"><input type="checkbox" checked={compare} onChange={event => setCompare(event.target.checked)}/>{t('Show source mesh')}</label>}
+            {!!meshHistory.length && <Action label="Undo mesh operation" disabled={disabled} onClick={() => undoMesh()}/>}
+            {working && <Action label="Reset mesh" disabled={disabled} onClick={() => undoMesh(true)}/>}
+          </Section>
+          <Section title="Rebuild solid">
+            <Range label="Detail (cells across model)" value={detail} min={24} max={192} onChange={setDetail}/>
+            <label className="mesh-check"><input type="checkbox" checked={shell} onChange={event => setShell(event.target.checked)}/>{t('Wrap open surfaces')}</label>
+            <p>{t('Lower detail can close larger gaps. Wrapping adds thickness to open surfaces.')}</p>
+            <Action label="Rebuild solid" disabled={disabled} primary onClick={() => meshOperation({ kind: 'repair', detail, shell })}/>
+          </Section>
+          <Section title="Simplify">
+            <Range label="Target triangles (%)" value={percent} min={5} max={95} onChange={setPercent}/>
+            <NumberField label={t('Maximum deviation (mm)')} value={deviation} min={.01} max={10} step={.01}
+              onChange={value => { if (value >= .01 && value <= 10) setDeviation(value); }}/>
+            <Action label="Simplify" disabled={disabled} onClick={() => meshOperation({ kind: 'simplify', percent, error: deviation })}/>
+          </Section>
+          <Section title="Subdivide">
+            <p>{t('Each triangle is split into four.')}</p>
+            <Action label="Subdivide ×4" disabled={disabled} onClick={() => meshOperation({ kind: 'subdivide' })}/>
+          </Section>
+        </>}
+        {stage === 'cut' && <>
+          <Section title="Cut plane">
+            <Range label="Offset (mm)" value={cutSettings.offset} min={-limit} max={limit} step={.1} onChange={value => changeCut('offset', value)}/>
+            <Range label="Tilt (°)" value={cutSettings.tilt} min={0} max={180} onChange={value => changeCut('tilt', value)}/>
+            <Range label="Turn (°)" value={cutSettings.yaw} min={-180} max={180} onChange={value => changeCut('yaw', value)}/>
+          </Section>
+          <Section title="Alignment pin">
+            <label className="mesh-check"><input type="checkbox" checked={cutSettings.pin} onChange={event => changeCut('pin', event.target.checked)}/>{t('Add pin and socket')}</label>
+            {cutSettings.pin && <>
+              <div className="mesh-fields">
+                {([
+                  ['diameter', 'Diameter (mm)', .6, 100, .1],
+                  ['depth', 'Depth (mm)', .5, 100, .1],
+                  ['clearance', 'Radial clearance (mm)', 0, 5, .05],
+                  ['across', 'Across plane (mm)', -limit, limit, .1],
+                  ['up', 'Along plane (mm)', -limit, limit, .1],
+                ] as const).map(([key, label, min, max, step]) => <NumberField key={key} label={t(label)} value={cutSettings[key]}
+                  min={min} max={max} step={step} onChange={value => { if (value >= min && value <= max) changeCut(key, value); }}/>)}
+              </div>
+            </>}
+            {stats && !closed && <p className="mesh-warning">{t('Rebuild a closed solid in Prepare before cutting.')}</p>}
+            <Action label="Preview cut" disabled={disabled || !closed} primary onClick={() => meshOperation({ kind: 'cut', settings: cutSettings })}/>
+            {(cut || cutOutdated) && <Action label="Discard cut" disabled={!!pending} onClick={() => {
+              setCut(undefined);
+              setCutOutdated(false);
+              setError('');
+            }}/>}
+          </Section>
+          {cut && <Section title="Cut parts">
+            <Range label="Part separation (preview only)" value={separation} min={0} max={Math.max(14, limit / 2)} onChange={setSeparation}/>
+            <div className="mesh-legend"><span>{t('Part A')}</span><span>{t('Part B')}</span></div>
+          </Section>}
+        </>}
+        {stage === 'export' && <Section title="Export mesh">
+          <p>{t('STL dimensions are in millimetres. GLB exports the current geometry with a neutral material.')}</p>
+          {stats && !closed && <p className="mesh-warning">{t('Rebuild the mesh in Prepare to get a closed solid for printing.')}</p>}
+          {closed && stats.solids! > 1 && !cut && <p className="mesh-warning">{t('The mesh has separate solids. Check their fit or spacing in your slicer.')}</p>}
+          {cutOutdated && <p className="mesh-warning">{t('The cut settings changed. Preview the cut again to export updated parts.')}</p>}
+          <Action label="Download GLB" primary disabled={disabled || exporting || cutOutdated} onClick={() => void download('glb')}/>
+          {cut ? <>
+            <Action label="Download part A (STL)" disabled={disabled || exporting} onClick={() => void download('stl', 0)}/>
+            <Action label="Download part B (STL)" disabled={disabled || exporting} onClick={() => void download('stl', 1)}/>
+          </> : <Action label="Download STL" disabled={disabled || exporting || cutOutdated} onClick={() => void download('stl')}/>}
+          {exporting && <p role="status">{t('Exporting…')}</p>}
+        </Section>}
+        {(error || saveError) && <div className="mesh-errors" role="alert">
+          {error && <p>{t(error)}</p>}{saveError && <p>{t(saveError)}</p>}
+        </div>}
+      </aside>
+
+      <div className="mesh-preview">
+        <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : stage === 'prepare' && compare ? baked : data}
+          cut={displayCut} settings={stage === 'cut' && !cut ? cutSettings : undefined}
+          size={size} separation={separation} selected={stage === 'pose' ? selected : -1} onJoint={setSelected} onPose={commitGizmo}
+          title={t('3D preview')} resetLabel={t('Reset view')} wireLabel={t('Wireframe')}
+          failedLabel={t('WebGL is unavailable. You can still prepare and export your model.')}/>
+        {!pose && <div className="mesh-empty">
+          <svg viewBox="0 0 64 64" aria-hidden="true"><path d="m32 5 24 14v26L32 59 8 45V19Zm0 0v54M8 19l48 26M56 19 8 45M8 19l24 14 24-14M8 45l24-12 24 12"/></svg>
+          <h2>{t(restoring ? 'Getting your model back…' : 'Start with a 3D model')}</h2>
+          {!restoring && <p>{t('Open a file, choose a sample, or create a procedural model.')}</p>}
+        </div>}
+        {pending && pending !== 'inspect' && <div className="mesh-progress" role="status">
+          <progress aria-label={t('Processing mesh…')}/>
+          <Action label="Cancel operation" onClick={cancelOperation}/>
+        </div>}
+      </div>
+    </div>
+    {importing && <Suspense><ModelSelector t={t} initial={pose?.prepared} initialDirection={new Vector3(1, .7, 1.6).normalize()}
+      onClose={() => setImporting(false)} onApply={applySelected}/></Suspense>}
+  </>;
+}

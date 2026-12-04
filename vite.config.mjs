@@ -5,6 +5,7 @@ const cutcharm = resolve('site/cutcharm/index.html');
 const chromacarve = resolve('site/chromacarve/index.html');
 const slicestack = resolve('site/slicestack/index.html');
 const inlayfit = resolve('site/inlayfit/index.html');
+const meshtinker = resolve('site/meshtinker/index.html');
 const pocketCabinet = resolve('site/pocket-cabinet/index.html');
 
 export default {
@@ -12,7 +13,7 @@ export default {
   publicDir: resolve('public'),
   appType: 'mpa',
   optimizeDeps: {
-    include: ['react/jsx-dev-runtime', 'three/addons/loaders/OBJLoader.js', 'three/addons/loaders/STLLoader.js'],
+    include: ['react/jsx-dev-runtime', 'three/addons/loaders/OBJLoader.js', 'three/addons/loaders/STLLoader.js', 'manifold-3d', 'meshoptimizer'],
   },
   define: {
     'import.meta.env.VITE_SOURCE_REVISION': JSON.stringify(process.env.CF_PAGES_COMMIT_SHA ?? ''),
@@ -21,6 +22,6 @@ export default {
     outDir: resolve('dist'),
     emptyOutDir: true,
     target: 'es2022',
-    rollupOptions: { input: [home, cutcharm, chromacarve, slicestack, inlayfit, pocketCabinet] },
+    rollupOptions: { input: [home, cutcharm, chromacarve, slicestack, inlayfit, meshtinker, pocketCabinet] },
   },
 };

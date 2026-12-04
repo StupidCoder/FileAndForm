@@ -1,6 +1,6 @@
 # Landing page artwork
 
-These four images were made with the built-in ImageGen tool and encoded as
+These five images were made with the built-in ImageGen tool and encoded as
 WebP for the landing page. The files are in [site/assets/art](../site/assets/art).
 
 ## ChromaCarve
@@ -26,3 +26,8 @@ No beveled or chamfered edges, no rounded or sanded transitions between layers, 
 ## InlayFit
 
 Use case: product-mockup. Make one high-end editorial product photograph for a digital fabrication workbench site. One visually legible finished object, tightly composed but with breathing room all around. Horizontal near 3:2 crop with the object entirely in the central 74% of both axes, designed to keep the whole subject in a 2.15:1 center crop. Matte, dark sage-green charcoal workshop bench with a lightly tactile grain, real tools and craft implied by the material only, warm soft daylight from upper left grazing the piece, crisp but soft-edged shadows, muted amber wood, refined maker magazine photography, accurate and attractive material detail. Mild camera angle from above. Single scene edge to edge, no text, writing, borders, graphics, hands, props, decoration, watermarks or labels. Light foreground subject with substantial contrast from background. A single handsome flat rectangular hard maple board with an original large, elegantly curved dark walnut cat silhouette precision-inlaid into it. Three-quarter overhead photograph shows the corner and edge of the board and the entire cat from head to tail. The cat insert is absolutely flush with the pale maple face, tight fine seams, no carved recess, nothing raised or etched, actual contrasting maple and walnut grain visible in softly raking daylight. Add a single small complementary walnut crescent inlaid above the cat on the same board. Modern Japanese-inspired craft, a clean elegant pose, its long curved tail demonstrates a fine, tight fit. The board sits on a dark green-gray bench, tilted gently in the frame and completely visible.
+
+
+## MeshTinker
+
+Use case: product-mockup. Create ONE photorealistic 3:2 landscape product photograph for File & Form, the MeshTinker web tool title card. Digital fabrication workshop, handcrafted calm editorial image, similar to product photographs of real birch ornaments and stacked plywood objects in a cream and forest-green maker website. Show a small 3D-printed teal low-poly fox sculpture cleanly split at an oblique plane through the torso with the two recognizable halves separated by a small gap on a light natural maple workbench. Visible precisely printed matte layers and two short rounded pale orange cylindrical registration pins anchored on one cut face, corresponding holes on the other. Pose the halves upright or resting casually in a three-quarter view and make the connector geometry physically legible. Focus on the tangible objects in the middle two thirds, frame comfortably, diffuse daylight from left, restrained muted moss background, soft realistic workshop shadows, premium product photography. No type, logos, graphics, interface elements, hands, other animals, or extra objects.

@@ -1,7 +1,7 @@
 export const landingMessages = {
   de: {
     pageTitle: 'File & Form — Werkzeuge für die digitale Fertigung',
-    pageDescription: 'Entdecke die Werkzeuge von File & Form für Laserschneiden, UV-Druck und CNC-Fräsen.',
+    pageDescription: 'Entdecke die Werkzeuge von File & Form für Laserschneiden, UV-Druck, CNC-Fräsen und 3D-Druck.',
     headingFirst: 'Werkzeuge für',
     headingSecond: 'digitale Fertigung.',
     intro: 'Verwandle Bilder und 3D-Modelle in Werkstücke zum Schneiden, Drucken und Fräsen.',
@@ -18,5 +18,8 @@ export const landingMessages = {
 
     inlayfitArt: 'Eine dunkle Katze und eine Mondsichel aus Walnussholz, bündig in helles Ahornholz eingesetzt.',
     inlayfitSummary: 'Passgenaue Einlagen aus Holz, Furnier oder Acryl.',
+
+    meshtinkerArt: 'Ein türkisfarbener 3D-gedruckter Fuchs, geteilt in zwei Stücke mit Passstiften.',
+    meshtinkerSummary: 'Posiere, repariere und teile 3D-Modelle für den Druck.',
   },
 };

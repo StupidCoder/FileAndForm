@@ -1,13 +1,14 @@
 # File & Form
 
 File & Form is a browser-based workbench for turning artwork and 3D models into
-pieces you can make with a laser cutter, UV printer, or CNC mill.
+pieces you can make with a laser cutter, UV printer, CNC mill, or 3D printer.
 
 [CutCharm](https://fileandform.app/cutcharm/), formerly Playground’s Ornament Studio,
 [ChromaCarve](https://fileandform.app/chromacarve/),
-[SliceStack](https://fileandform.app/slicestack/), and
-[InlayFit](https://fileandform.app/inlayfit/) are available from the landing page.
-InlayFit is an interactive prototype.
+[SliceStack](https://fileandform.app/slicestack/),
+[InlayFit](https://fileandform.app/inlayfit/), and
+[MeshTinker](https://fileandform.app/meshtinker/) are available from the landing page.
+InlayFit and MeshTinker are interactive prototypes.
 
 ## Develop locally
 
@@ -21,7 +22,8 @@ geometry and tracing tests and `npm run build` for the production bundle.
 The editor READMEs cover browser verification for
 [CutCharm](site/cutcharm/README.md), [ChromaCarve](site/chromacarve/README.md),
 [SliceStack](site/slicestack/README.md), and [InlayFit](site/inlayfit/README.md).
-The [artwork prompts](docs/artwork.md) cover all four illustrations.
+The [MeshTinker workflow](#meshtinker) includes its browser test command.
+The [artwork prompts](docs/artwork.md) cover all five illustrations.
 
 ## Hosting
 
@@ -30,7 +32,7 @@ The `fileandform` project deploys pushes to `main` from
 `StupidCoder/FileAndForm` using `npm run build` and the `dist` directory.
 The same deployment is available at [fileandform.pages.dev](https://fileandform.pages.dev/).
 
-## Four tools
+## Tools
 
 | Tool | What it makes |
 | --- | --- |
@@ -38,10 +40,11 @@ The same deployment is available at [fileandform.pages.dev](https://fileandform.
 | **CutCharm** | Laser-cut ornaments with openwork, scoring, and optional stacked material layers. This brings the existing Ornament Studio into the suite. |
 | **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. This is the standalone ChromaCarve project’s former slicing workspace. |
 | **InlayFit** | Artwork made from fitted pieces of wood, veneer, or acrylic. Export laser inserts and matching openings, or laser inserts and boundaries for CNC pockets. |
+| **MeshTinker** | Pose rigged models, prepare closed meshes, and split parts with alignment connectors for 3D printing. |
 
 ## Landing page
 
-Open File & Form to four large title cards. Each card pairs the tool’s name with
+Open File & Form to five large title cards. Each card pairs the tool’s name with
 AI-generated artwork that shows a finished piece and makes the fabrication
 method visible. Use a consistent workshop setting, materials, and lighting
 across the images.
@@ -54,6 +57,7 @@ across the images.
   reveal how they stack.
 - **InlayFit** shows a flush walnut-and-maple picture with clean seams and
   clearly visible grain.
+- **MeshTinker** shows a split 3D-printed fox with the alignment pins and sockets exposed.
 
 ## InlayFit
 
@@ -72,19 +76,29 @@ CutCharm and InlayFit turn text into vector shapes. The outlines preserve
 enclosed openings such as the middle of an O. ChromaCarve and SliceStack could
 later extrude the same outlines to create 3D models for reliefs or slicing.
 
-## Future 3D printing tool
+## MeshTinker
 
-A fifth tool could prepare printable models and assemblies for a slicer. Reuse
-the TrueType glyph importer to lay out extruded letters or symbols alongside
-other 3D models. ToyRay’s four-view scene editor is a candidate for positioning,
-rotating, and scaling parts. Export the arranged model or its individual parts
-as 3MF or STL.
+1. **Load & Pose** opens the shared model selector. Pick an animation frame
+   there, then rotate individual joints on the model or with the sliders.
+   Reset or undo individual edits and mirror named left and right joints.
+2. **Prepare** checks the placed mesh for open and branching edges, rebuilds
+   damaged geometry, and offers simplification or four-way subdivision.
+   Compare the result with the source geometry. For open surfaces, wrapping
+   adds thickness based on the chosen detail. Widely separated solids can
+   remain separate and are counted in the review.
+3. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
+   and socket have adjustable diameter, depth, position, and radial clearance.
+   MeshTinker checks that the connector fits inside the available material.
+4. **Export** downloads one binary STL per cut part or a GLB containing the
+   current mesh or both parts at their assembled positions. STL coordinates
+   use millimetres. GLB uses metres and a neutral material. The working copy
+   keeps the original rig and materials for further editing in the browser.
 
-A procedural split tool could cut a model along user-placed planes and add
-matching connectors to the new faces. For example, a model that exceeds the
-printer’s build volume could be split into parts with alignment pins and
-sockets. Adjustable connector size and clearance would let users tune how the
-printed pieces fit together.
+On a local server at port 4185, use `npm run meshtinker:test:browser`.
+Set `MESHTINKER_RIG_GLB` to an optional local rigged GLB to test that asset
+alongside the bundled Toy Robot. Geometry tests also run with `npm test`.
+The geometry worker bundles Manifold and meshoptimizer under their own
+[third-party notices](public/meshtinker/THIRD-PARTY-NOTICES.txt).
 
 ## Shared code
 
@@ -110,7 +124,7 @@ language, register its name in `preferences.js`, add the shared strings in
 
 ### 3D model import dialog
 
-Open the shared selector with **Select 3D model** in ChromaCarve and SliceStack,
+Open the shared selector with **Select 3D model** in ChromaCarve, SliceStack, and MeshTinker,
 or **Add shape → File → Vector from 3D model** in CutCharm and InlayFit. Choose a local GLB, STL, or
 OBJ under **File**, or pick a thumbnail under **Samples** or **Procedural**.
 Use the controls beside the preview to shape a procedural model. Torus-knot
@@ -125,6 +139,7 @@ OBJ, select MTL and textures with the model or attach them in the dialog.
 | **SliceStack** | The posed mesh goes to Model Setup. Stock thickness, slicing orientation, and repairs are set there. |
 | **CutCharm** | **Vectorize** shows a live vector preview. Apply the result as new cut and scoring layers. To revise a trace, select one of its layers and click **Edit 3D Model** in **Properties**. |
 | **InlayFit** | Its bitmap and model trace editor produces editable silhouettes and tone regions. |
+| **MeshTinker** | The source rig remains editable in Load & Pose, and Prepare works on the current posed mesh. |
 
 The selector and its model handoff live in [site/shared](site/shared).
 Reopen the same selector to adjust the active model. Projects save the sample

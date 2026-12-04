@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { decode } from 'fast-png';
+import { chromium, devices, expect } from '@playwright/test';
+import { BoxGeometry, Mesh } from 'three';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+
+const origin = process.argv[2] ?? 'http://127.0.0.1:4185';
+const artifacts = 'test-results';
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+await mkdir(artifacts, { recursive: true });
+
+function getControls(page) {
+  return {
+    button: name => page.getByRole('button', { name, exact: true }),
+    tab: name => page.getByRole('tab', { name, exact: true }),
+    field: name => page.getByRole('spinbutton', { name, exact: true }),
+    dialog: page.getByRole('dialog', { name: 'Select 3D model', exact: true }),
+  };
+}
+
+async function selectModel(page, choose) {
+  const { button, dialog } = getControls(page);
+  await button('Select 3D model').click();
+  await choose(dialog);
+  await expect(button('Use model')).toBeEnabled({ timeout: 30000 });
+  await button('Use model').click();
+  await expect(dialog).toHaveCount(0, { timeout: 30000 });
+}
+
+async function chooseFile(dialog, file) {
+  const [chooser] = await Promise.all([
+    dialog.page().waitForEvent('filechooser'),
+    dialog.getByRole('button', { name: 'Choose model files…', exact: true }).click(),
+  ]);
+  await chooser.setFiles(file);
+}
+
+async function download(page, label) {
+  const [file] = await Promise.all([page.waitForEvent('download'), getControls(page).button(label).click()]);
+  return { filename: file.suggestedFilename(), data: await readFile(await file.path()) };
+}
+
+async function setRange(range, value) {
+  await range.fill(String(value));
+  await expect(range).toHaveValue(String(value));
+}
+
+const errors = [];
+function trackErrors(page) {
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+}
+
+try {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
+  trackErrors(page);
+  await page.goto(origin);
+  const card = page.getByRole('link', { name: 'MeshTinker', exact: true });
+  await expect(card).toBeVisible();
+  await card.click();
+  const { button, tab, field } = getControls(page);
+  await expect(page.getByRole('heading', { name: 'File & Form - MeshTinker' })).toBeVisible();
+  await expect(page.locator('.mesh-canvas canvas')).toBeVisible();
+
+  console.log('Cutting, connecting and exporting a procedural cube');
+  await selectModel(page, async dialog => {
+    await dialog.getByRole('tab', { name: 'Procedural', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Cube', exact: true }).click();
+  });
+  await expect(field('Largest dimension (mm)')).toHaveValue('100');
+  await tab('Prepare').click();
+  await expect(page.getByText('One closed solid', { exact: true })).toBeVisible({ timeout: 30000 });
+  await button('Subdivide ×4').click();
+  await expect(button('Undo mesh operation')).toBeEnabled({ timeout: 30000 });
+  await page.getByRole('checkbox', { name: 'Show source mesh' }).check();
+  await page.getByRole('checkbox', { name: 'Show source mesh' }).uncheck();
+  await button('Undo mesh operation').click();
+  await tab('Cut & Connect').click();
+  await page.getByRole('checkbox', { name: 'Add pin and socket' }).check();
+  await field('Depth (mm)').fill('100');
+  await button('Preview cut').click();
+  await expect(page.getByRole('alert')).toContainText('break through a wall');
+  await field('Depth (mm)').fill('6');
+  await setRange(page.getByRole('slider', { name: 'Tilt (°)' }), 38);
+  await setRange(page.getByRole('slider', { name: 'Turn (°)' }), -25);
+  await setRange(page.getByRole('slider', { name: 'Offset (mm)' }), 10);
+  await button('Preview cut').click();
+  await expect(page.getByRole('heading', { name: 'Cut parts' })).toBeVisible({ timeout: 30000 });
+  await setRange(page.getByRole('slider', { name: 'Part separation (preview only)' }), 28);
+  await page.screenshot({ path: `${artifacts}/meshtinker-cut-desktop.png` });
+
+  await tab('Export').click();
+  const a = await download(page, 'Download part A (STL)');
+  const b = await download(page, 'Download part B (STL)');
+  for (const [file, suffix] of [[a, '-A.stl'], [b, '-B.stl']]) {
+    assert.ok(file.filename.endsWith(suffix));
+    assert.equal(file.data.length, 84 + 50 * file.data.readUInt32LE(80));
+  }
+  const glb = await download(page, 'Download GLB');
+  assert.equal(glb.data.toString('ascii', 0, 4), 'glTF');
+  const json = JSON.parse(glb.data.toString('utf8', 20, 20 + glb.data.readUInt32LE(12)));
+  assert.equal(json.meshes.length, 2);
+  const root = json.nodes[json.scenes[json.scene].nodes[0]];
+  assert.deepEqual(root.scale ?? [root.matrix[0], root.matrix[5], root.matrix[10]], [.001, .001, .001]);
+
+  await page.reload();
+  await expect(field('Largest dimension (mm)')).toHaveValue('100');
+  await tab('Export').click();
+  await expect(button('Download part A (STL)')).toBeEnabled({ timeout: 30000 });
+  await tab('Cut & Connect').click();
+  await setRange(page.getByRole('slider', { name: 'Offset (mm)' }), 11);
+  await tab('Export').click();
+  await expect(button('Download GLB')).toBeDisabled();
+
+  console.log('Posing the animated Toy Robot and rebuilding the result');
+  const rig = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
+  trackErrors(rig);
+  await rig.goto(new URL('/meshtinker/', origin).href);
+  await selectModel(rig, async dialog => {
+    await dialog.getByRole('tab', { name: 'Samples', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Toy Robot', exact: true }).click();
+    await dialog.getByRole('combobox', { name: 'Animation', exact: true }).selectOption({ index: 1 });
+    const slider = dialog.getByRole('slider', { name: 'Pose time', exact: true });
+    const track = await slider.boundingBox();
+    assert.ok(track && Number(await slider.getAttribute('max')) > 0);
+    await slider.click({ position: { x: track.width * .35, y: track.height / 2 } });
+    assert.ok(Number(await slider.inputValue()) > 0);
+  });
+  const rigControls = getControls(rig);
+  await rig.getByRole('combobox', { name: 'Joint', exact: true }).selectOption({ label: 'Forearm.L' });
+  const axis = rig.getByRole('slider', { name: 'Local X (°)' });
+  await setRange(axis, 28);
+  await rigControls.button('Mirror to Forearm.R').click();
+  await rig.getByRole('combobox', { name: 'Joint', exact: true }).selectOption({ label: 'Forearm.R' });
+  await expect(axis).toHaveValue('28');
+  await rigControls.button('Reset joint').click();
+  await expect(axis).toHaveValue('0');
+  await rigControls.button('Undo pose edit').click();
+  await expect(axis).toHaveValue('28');
+  const pixels = decode(await rig.locator('.mesh-canvas canvas').screenshot());
+  let warm = 0;
+  for (let i = 0; i < pixels.data.length; i += pixels.channels) {
+    const [red, green, blue] = [pixels.data[i], pixels.data[i + 1], pixels.data[i + 2]];
+    if (red - green > 30 && green - blue > 15) warm++;
+  }
+  assert.ok(warm > pixels.width * pixels.height * .005, 'The viewport should draw the robot, including its orange body parts');
+  await rig.screenshot({ path: `${artifacts}/meshtinker-pose-desktop.png` });
+  await rigControls.tab('Prepare').click();
+  await expect(rigControls.button('Rebuild solid')).toBeEnabled({ timeout: 30000 });
+  await rigControls.button('Rebuild solid').click();
+  await expect(rigControls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
+  console.log('Toy Robot:', await rig.locator('.mesh-condition').textContent());
+
+  console.log('Repairing an open STL on mobile in German dark mode');
+  const mobile = await browser.newPage({ ...devices['iPhone 13'], locale: 'de-DE' });
+  trackErrors(mobile);
+  await mobile.goto(new URL('/meshtinker/', origin).href);
+  await mobile.getByRole('button', { name: 'Einstellungen', exact: true }).click();
+  await mobile.getByRole('checkbox', { name: 'Dunkelmodus', exact: true }).check();
+  await mobile.keyboard.press('Escape');
+  await mobile.getByRole('button', { name: '3D-Modell auswählen', exact: true }).click();
+  const openBox = new BoxGeometry(50, 40, 30);
+  openBox.setDrawRange(0, 30);
+  openBox.setIndex(Array.from(openBox.index.array).slice(0, 30));
+  const openMesh = new Mesh(openBox);
+  const file = new STLExporter().parse(openMesh, { binary: true });
+  openBox.dispose();
+  openMesh.material.dispose();
+  const [chooser] = await Promise.all([
+    mobile.waitForEvent('filechooser'), mobile.getByRole('button', { name: 'Modelldateien auswählen …', exact: true }).click(),
+  ]);
+  await chooser.setFiles({ name: 'open-box.stl', mimeType: 'model/stl', buffer: Buffer.from(file.buffer) });
+  await mobile.getByRole('button', { name: 'Modell übernehmen', exact: true }).click();
+  await mobile.getByRole('tab', { name: 'Vorbereiten', exact: true }).click();
+  await expect(mobile.getByText('Offenes, uneinheitlich ausgerichtetes oder nicht mannigfaltiges Netz', { exact: true })).toBeVisible({ timeout: 30000 });
+  await mobile.getByRole('checkbox', { name: 'Offene Flächen umhüllen', exact: true }).check();
+  await mobile.getByRole('button', { name: 'Volumen neu aufbauen', exact: true }).click();
+  await expect(mobile.getByText('Ein geschlossener Körper', { exact: true })).toBeVisible({ timeout: 90000 });
+  await mobile.screenshot({ path: `${artifacts}/meshtinker-prepare-mobile.png`, fullPage: true });
+  assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth), 390);
+
+  if (process.env.MESHTINKER_RIG_GLB) {
+    console.log('Posing and rebuilding an additional local animated GLB');
+    const local = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
+    trackErrors(local);
+    await local.goto(new URL('/meshtinker/', origin).href);
+    await selectModel(local, dialog => chooseFile(dialog, process.env.MESHTINKER_RIG_GLB));
+    const joint = local.getByRole('combobox', { name: 'Joint', exact: true });
+    await joint.selectOption({ index: 4 });
+    await setRange(local.getByRole('slider', { name: 'Local Z (°)' }), 12);
+    const controls = getControls(local);
+    await controls.tab('Prepare').click();
+    await expect(controls.button('Rebuild solid')).toBeEnabled({ timeout: 30000 });
+    await controls.button('Rebuild solid').click();
+    await expect(controls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
+    console.log('Local GLB:', await local.locator('.mesh-condition').textContent());
+  }
+  assert.deepEqual(errors, []);
+  console.log('MeshTinker browser checks passed.');
+} finally {
+  await browser.close();
+}

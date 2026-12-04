@@ -1,0 +1,89 @@
+.meshtinker {
+  --workspace-accent: #327b6f;
+  --workspace-hover: color-mix(in srgb, var(--workspace-accent) 15%, var(--label));
+  --mesh-teal: #31695d;
+  --mesh-warn: #9c442a;
+}
+
+:root[data-theme="dark"] .meshtinker {
+  --workspace-accent: #86cbbb;
+  --mesh-teal: #b6e2d4;
+  --mesh-warn: #ffb59b;
+}
+
+.meshtinker #root { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.mesh-workbench {
+  display: grid;
+  grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr);
+  flex: 1;
+  height: max(34rem, calc(100dvh - 9rem));
+}
+
+.mesh-sidebar {
+  min-width: 0;
+  overflow-y: auto;
+  border-inline-end: 1px solid var(--frame);
+  background: var(--label);
+  scrollbar-gutter: stable;
+}
+
+.mesh-section, .mesh-errors {
+  display: grid;
+  gap: .65rem;
+  padding: .9rem 1rem 1rem;
+  border-block-end: 1px solid var(--frame);
+}
+
+.mesh-section h2, .mesh-empty h2 { font: 700 1.5rem/1.1 var(--display); }
+.mesh-section p, .mesh-errors p { line-height: 1.34; }
+.mesh-filename { font-weight: 600; overflow-wrap: anywhere; }
+.mesh-section p:not(.mesh-filename, .mesh-condition, .mesh-warning) { color: var(--muted); font-size: .94rem; }
+.mesh-condition { color: var(--mesh-teal); font-weight: 600; }
+.mesh-warning, .mesh-errors { color: var(--mesh-warn); }
+.mesh-stats { display: grid; grid-template-columns: 1fr auto; gap: .25rem .8rem; margin: 0; }
+.mesh-stats dd { margin: 0; font-variant-numeric: tabular-nums; }
+.mesh-field, .mesh-section .field { display: grid; gap: .3rem; min-width: 0; }
+.mesh-field select, .mesh-section .field input {
+  width: 100%; min-width: 0; min-height: 2.45rem; border: 1px solid var(--frame);
+  border-radius: .25rem; padding: .35rem .5rem; color: var(--ink); background: var(--paper); font: inherit;
+}
+.mesh-fields { display: grid; grid-template-columns: 1fr 1fr; gap: .55rem; }
+.mesh-check { display: flex; align-items: center; gap: .45rem; min-height: 1.8rem; }
+.mesh-check input, .mesh-range input { accent-color: var(--mesh-teal); }
+.mesh-range { display: grid; grid-template-columns: 1fr auto; gap: .12rem .45rem; align-items: center; }
+.mesh-range output { font-weight: 600; font-variant-numeric: tabular-nums; }
+.mesh-range input { grid-column: 1 / -1; width: 100%; min-height: 1.65rem; margin: 0; }
+.mesh-primary { background: var(--bench); color: var(--masthead-ink); border-color: var(--bench); }
+:root[data-theme="dark"] .mesh-primary { background: #294d42; border-color: #527d70; }
+.meshtinker .suite-button:disabled { opacity: .48; pointer-events: none; }
+
+.mesh-preview { position: relative; min-height: 0; background: var(--paper); }
+.mesh-viewport, .mesh-canvas { position: absolute; inset: 0; }
+.mesh-canvas canvas { display: block; touch-action: none; }
+.mesh-view-tools, .mesh-progress { display: flex; gap: .5rem; position: absolute; right: .8rem; z-index: 1; }
+.mesh-view-tools { top: .8rem; }
+.mesh-view-tools button, .mesh-progress { background: var(--label); }
+.mesh-view-tools button { display: grid; place-items: center; width: 2.65rem; min-height: 2.65rem; padding: .45rem; }
+.mesh-view-tools button[aria-pressed="true"] { border-color: var(--workspace-accent); background: var(--workspace-hover); }
+.mesh-view-tools svg { width: 1.4rem; stroke-width: 1.6; }
+.mesh-progress { bottom: .8rem; align-items: center; padding: .45rem; border: 1px solid var(--frame); border-radius: .35rem; }
+.mesh-progress progress { max-width: 26vw; accent-color: var(--mesh-teal); }
+.mesh-view-error { position: absolute; inset: auto 1rem 1rem; text-align: center; }
+.mesh-empty {
+  position: absolute; inset: 0;
+  display: grid; gap: .55rem; justify-items: center; align-content: center;
+  text-align: center; padding: 1.25rem; pointer-events: none;
+}
+.mesh-empty svg { width: 4.5rem; fill: none; stroke: var(--mesh-teal); stroke-width: 1.6; stroke-linejoin: round; }
+.mesh-empty p { max-width: 25rem; color: var(--muted); }
+.mesh-legend { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; }
+.mesh-legend span { display: inline-flex; gap: .4rem; align-items: center; }
+.mesh-legend span::before { content: ''; width: .75rem; height: .75rem; border-radius: .15rem; background: #73a99f; border: 1px solid var(--frame-hover); }
+.mesh-legend span + span::before { background: #ab784b; }
+
+@media (max-width: 720px) {
+  .mesh-workbench { grid-template-columns: 1fr; height: auto; }
+  .mesh-preview { grid-row: 1; min-height: 18rem; height: clamp(18rem, 45dvh, 30rem); }
+  .mesh-sidebar { border-inline-end: 0; border-top: 1px solid var(--frame); overflow-y: visible; scrollbar-gutter: auto; }
+  .mesh-section { padding-inline: .85rem; }
+}

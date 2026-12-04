@@ -1,0 +1,264 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { cutFrame, toGeometry, type CutSettings, type MeshData } from './mesh';
+import type { ModelPose } from './pose';
+import type { CutMesh } from './storage';
+
+type SceneState = ReturnType<typeof makeScene>;
+
+function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, changeJoint: () => void) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  host.append(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(38, 1, .01, 100000);
+  const orbit = new OrbitControls(camera, renderer.domElement);
+  orbit.enableDamping = true;
+  const transform = new TransformControls(camera, renderer.domElement);
+  transform.setMode('rotate');
+  transform.setSpace('local');
+  transform.setSize(.75);
+  const materials = [0x73a99f, 0xab784b].map(color => new THREE.MeshStandardMaterial({ color, roughness: .8 }));
+  const jointMaterials = [0xf6d16c, 0xee8054].map(color => new THREE.MeshBasicMaterial({ color, depthTest: false }));
+  const jointGeometry = new THREE.SphereGeometry(1, 12, 8);
+  const markers = new THREE.Group();
+  const planeGroup = new THREE.Group();
+  const pieces = new THREE.Group();
+  const grid = new THREE.GridHelper(1, 20, 0x788b80, 0x788b80);
+  const light = new THREE.DirectionalLight(0xffefd9, 2.4);
+  light.position.set(1, 4, 3);
+  const fill = new THREE.DirectionalLight(0xa6c8f3, .7);
+  fill.position.set(-4, 2, -3);
+  scene.add(new THREE.HemisphereLight(0xf4fafc, 0x576458, 1.8), light, fill, grid,
+    transform.getHelper(), markers, planeGroup, pieces);
+  const orientation = new THREE.Vector3(1, .7, 1.6).normalize();
+  let reference: THREE.Object3D | undefined;
+  let visiblePose: ModelPose | undefined;
+  let center = new THREE.Vector3();
+  let span = 100;
+  let radius = 70;
+  let selected = -1;
+  let cutNormal: THREE.Vector3 | undefined;
+  let rotateDrag = false;
+  let clickStart: THREE.Vector2 | undefined;
+  const position = new THREE.Vector3();
+  const raycaster = new THREE.Raycaster();
+
+  function fit() {
+    const aspect = Math.min(1, camera.aspect);
+    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect);
+    camera.position.copy(center).addScaledVector(orientation, radius * 1.12 / Math.sin(halfFov));
+    camera.near = Math.max(.001, span / 2000);
+    camera.far = Math.max(100, span * 90 / aspect);
+    camera.updateProjectionMatrix();
+    orbit.target.copy(center);
+    orbit.minDistance = span * .025;
+    orbit.maxDistance = span * 30 / aspect;
+    orbit.update();
+  }
+
+  function resize() {
+    const width = Math.max(1, host.clientWidth), height = Math.max(1, host.clientHeight);
+    const previousAspect = camera.aspect;
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    renderer.setSize(width, height);
+    if (previousAspect !== camera.aspect) fit();
+  }
+
+  function theme() {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    scene.background = new THREE.Color(dark ? 0x182b25 : 0xe2ebe4);
+    grid.material.transparent = true;
+    grid.material.opacity = dark ? .26 : .38;
+  }
+
+  function moveJoint() {
+    orbit.enabled = !transform.dragging;
+    if (transform.dragging) rotateDrag = true;
+  }
+  transform.addEventListener('dragging-changed', moveJoint);
+  transform.addEventListener('mouseUp', changeJoint);
+  function pointerDown(event: PointerEvent) {
+    rotateDrag = transform.dragging;
+    clickStart = new THREE.Vector2(event.clientX, event.clientY);
+  }
+  function pointerUp(event: PointerEvent) {
+    if (!clickStart || rotateDrag || clickStart.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) > 5) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1,
+      1 - (event.clientY - rect.top) / rect.height * 2), camera);
+    const hit = raycaster.intersectObjects(markers.children, false)[0];
+    if (hit) selectJoint(markers.children.indexOf(hit.object));
+  }
+  renderer.domElement.addEventListener('pointerdown', pointerDown);
+  renderer.domElement.addEventListener('pointerup', pointerUp);
+  const observer = new ResizeObserver(resize);
+  observer.observe(host);
+  document.addEventListener('fileandform:preferences', theme);
+  theme();
+  resize();
+  fit();
+
+  let animation = 0;
+  function render() {
+    animation = requestAnimationFrame(render);
+    if (visiblePose) {
+      visiblePose.frame.updateMatrixWorld(true);
+      markers.children.forEach((marker, index) => {
+        visiblePose!.joints[index].bone.getWorldPosition(position);
+        marker.position.copy(position);
+        marker.scale.setScalar(Math.max(span / 250, camera.position.distanceTo(position) * .0075));
+      });
+    }
+    orbit.update();
+    renderer.render(scene, camera);
+  }
+  render();
+
+  function previewGeometry(mesh: MeshData) {
+    const indexed = toGeometry(mesh);
+    // Keep tool marks and cut faces sharp on smaller meshes without exploding large remesh buffers.
+    if (mesh.indices.length > 240_000) return indexed;
+    const faceted = toCreasedNormals(indexed, THREE.MathUtils.degToRad(50));
+    indexed.dispose();
+    return faceted;
+  }
+
+  function clearMeshes(group: THREE.Group, disposeMaterial = false) {
+    for (const child of [...group.children] as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
+      child.geometry.dispose();
+      if (disposeMaterial) child.material.dispose();
+      group.remove(child);
+    }
+  }
+
+  return {
+    fit,
+    setJoint(index: number) {
+      selected = index;
+      transform.detach();
+      const joint = visiblePose?.joints[index];
+      if (joint) transform.attach(joint.bone);
+      markers.children.forEach((marker, i) => { (marker as THREE.Mesh).material = jointMaterials[i === selected ? 1 : 0]; });
+    },
+    setObjects(pose: ModelPose | undefined, mesh: MeshData | undefined, cut: CutMesh | undefined, refit: boolean) {
+      transform.detach();
+      if (reference) scene.remove(reference);
+      reference = pose?.frame;
+      if (reference) scene.add(reference);
+      visiblePose = pose;
+      markers.clear();
+      for (const _joint of pose?.joints ?? []) markers.add(new THREE.Mesh(jointGeometry, jointMaterials[0]));
+      clearMeshes(pieces);
+      cutNormal = cut && new THREE.Vector3().fromArray(cut.normal);
+      if (cut) {
+        cut.parts.forEach((part, index) => pieces.add(new THREE.Mesh(previewGeometry(part), materials[index])));
+      } else if (mesh) {
+        pieces.add(new THREE.Mesh(previewGeometry(mesh), materials[0]));
+      }
+      const box = new THREE.Box3().setFromObject(reference ?? pieces, true);
+      if (!box.isEmpty()) {
+        const size = box.getSize(new THREE.Vector3());
+        span = Math.max(size.x, size.y, size.z, .1);
+        radius = Math.max(size.length() / 2, .05);
+        center = box.getCenter(new THREE.Vector3());
+        const gridSpan = Math.pow(10, Math.floor(Math.log10(span))) * (span < 3 * Math.pow(10, Math.floor(Math.log10(span))) ? 4 : 20);
+        grid.scale.setScalar(gridSpan);
+        grid.position.set(center.x, box.min.y - span * .012, center.z);
+        grid.visible = true;
+      } else grid.visible = false;
+      if (refit) fit();
+      this.setJoint(selected);
+    },
+    separateParts(distance: number) {
+      if (!cutNormal) return;
+      pieces.children.forEach((piece, i) => piece.position.copy(cutNormal!).multiplyScalar(distance * (i ? -.5 : .5)));
+    },
+    setWireframe(enabled: boolean) {
+      materials.forEach(material => { material.wireframe = enabled; });
+    },
+    showPlane(settings?: CutSettings) {
+      clearMeshes(planeGroup, true);
+      if (!settings) return;
+      const { normal, across, up } = cutFrame(settings);
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(span * 1.45, span * 1.45), new THREE.MeshBasicMaterial({
+        color: 0xe3aa54, transparent: true, opacity: .27, depthWrite: false, side: THREE.DoubleSide,
+      }));
+      plane.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+      plane.position.copy(normal).multiplyScalar(settings.offset);
+      planeGroup.add(plane);
+      if (settings.pin) {
+        const pin = new THREE.Mesh(new THREE.CylinderGeometry(settings.diameter / 2, settings.diameter / 2, settings.depth, 32),
+          new THREE.MeshStandardMaterial({ color: 0xf1ba58 }));
+        pin.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+        pin.position.copy(plane.position).addScaledVector(across, settings.across).addScaledVector(up, settings.up)
+          .addScaledVector(normal, settings.depth / 2);
+        planeGroup.add(pin);
+      }
+    },
+    dispose() {
+      cancelAnimationFrame(animation);
+      document.removeEventListener('fileandform:preferences', theme);
+      observer.disconnect();
+      transform.dispose();
+      orbit.dispose();
+      materials.forEach(material => material.dispose());
+      jointMaterials.forEach(material => material.dispose());
+      jointGeometry.dispose();
+      grid.geometry.dispose();
+      grid.material.dispose();
+      clearMeshes(pieces);
+      clearMeshes(planeGroup, true);
+      renderer.dispose();
+      renderer.domElement.remove();
+    },
+  };
+}
+
+export default function Viewport({ pose, source, mesh, cut, settings, separation, size, selected, title,
+  resetLabel, wireLabel, failedLabel, onJoint, onPose }: {
+  pose?: ModelPose; source?: boolean; mesh?: MeshData; cut?: CutMesh; settings?: CutSettings;
+  separation: number; size: number; selected: number;
+  title: string; resetLabel: string; wireLabel: string; failedLabel: string;
+  onJoint: (index: number) => void; onPose: () => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const state = useRef<SceneState>(undefined);
+  const callbacks = useRef({ onJoint, onPose });
+  callbacks.current = { onJoint, onPose };
+  const last = useRef<{ pose?: ModelPose; size: number }>(undefined);
+  const [failed, setFailed] = useState(false);
+  const [wireframe, setWireframe] = useState(false);
+  useEffect(() => {
+    try {
+      const current = makeScene(host.current!, index => callbacks.current.onJoint(index), () => callbacks.current.onPose());
+      state.current = current;
+      return () => { current.dispose(); state.current = undefined; };
+    } catch { setFailed(true); }
+  }, []);
+  useEffect(() => {
+    state.current?.setObjects(source ? pose : undefined, mesh, cut, last.current?.pose !== pose || last.current?.size !== size);
+    last.current = { pose, size };
+  }, [source, pose, mesh, cut, size]);
+  useEffect(() => state.current?.separateParts(separation), [cut, separation]);
+  useEffect(() => state.current?.setJoint(selected), [selected]);
+  useEffect(() => state.current?.showPlane(settings), [settings, size]);
+  useEffect(() => state.current?.setWireframe(wireframe), [wireframe]);
+  return <section className="mesh-viewport" aria-label={title}>
+    <div className="mesh-canvas" ref={host}/>
+    {failed && <p className="mesh-view-error">{failedLabel}</p>}
+    {pose && <div className="mesh-view-tools">
+      {!source && <button className="suite-button" aria-label={wireLabel} title={wireLabel} aria-pressed={wireframe}
+        onClick={() => setWireframe(!wireframe)}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3 3 8v8l9 5 9-5V8ZM3 8l9 5 9-5m-9 5v8M3 16l9-13 9 13"/></svg>
+      </button>}
+      <button className="suite-button" title={resetLabel} aria-label={resetLabel} onClick={() => state.current?.fit()}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5m-3-12v8m-4-4h8"/></svg>
+      </button>
+    </div>}
+  </section>;
+}
