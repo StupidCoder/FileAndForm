@@ -10,6 +10,9 @@ export function surfaceCrossings(positions: Float64Array, indices: Uint32Array, 
   const axis = new Vector3(), firstNormal = new Vector3(), secondNormal = new Vector3(), line = new Vector3();
   const firstDistances = [0, 0, 0], secondDistances = [0, 0, 0];
   const firstRange = [0, 0], secondRange = [0, 0];
+  const faceBounds = new Float32Array(indices.length * 2);
+  const firstTriangle = new Triangle(), secondTriangle = new Triangle();
+  const boundsPadding = 8 * epsilon;
 
   function overlapInPlane(first: Triangle, second: Triangle) {
     for (const triangle of [first, second]) {
@@ -88,10 +91,54 @@ export function surfaceCrossings(positions: Float64Array, indices: Uint32Array, 
     return Math.min(firstRange[1], secondRange[1]) - Math.max(firstRange[0], secondRange[0]) > epsilon;
   }
 
+  function readTriangle(face: number, target: Triangle) {
+    const start = face * 3;
+    target.a.fromArray(snapshot, indices[start] * 3);
+    target.b.fromArray(snapshot, indices[start + 1] * 3);
+    target.c.fromArray(snapshot, indices[start + 2] * 3);
+  }
+
+  function updateFaceBounds() {
+    for (let start = 0; start < indices.length; start += 3) {
+      const a = indices[start] * 3, b = indices[start + 1] * 3, c = indices[start + 2] * 3;
+      for (let axis = 0; axis < 3; axis++) {
+        const x = snapshot[a + axis], y = snapshot[b + axis], z = snapshot[c + axis];
+        faceBounds[start * 2 + axis] = Math.min(x, y, z);
+        faceBounds[start * 2 + axis + 3] = Math.max(x, y, z);
+      }
+    }
+  }
+
+  function boundsOverlap(first: number, second: number) {
+    const a = first * 6, b = second * 6;
+    return faceBounds[a + 3] + boundsPadding >= faceBounds[b] && faceBounds[b + 3] + boundsPadding >= faceBounds[a] &&
+      faceBounds[a + 4] + boundsPadding >= faceBounds[b + 1] && faceBounds[b + 4] + boundsPadding >= faceBounds[a + 1] &&
+      faceBounds[a + 5] + boundsPadding >= faceBounds[b + 2] && faceBounds[b + 5] + boundsPadding >= faceBounds[a + 2];
+  }
+
   function findCrossings(visit: (first: number, second: number) => boolean) {
     sync();
+    updateFaceBounds();
     return tree.bvhcast(tree, identity, {
-      intersectsTriangles: (first, second, i, j) => i < j && trianglesCross(first, second, i, j) && visit(i, j),
+      // Overlapping leaves still contain many distant face pairs. Check
+      // their bounds before loading triangles and computing plane intersections.
+      intersectsRanges(firstOffset, firstCount, secondOffset, secondCount) {
+        for (let j = secondOffset; j < secondOffset + secondCount; j++) {
+          const second = tree.resolveTriangleIndex(j);
+          let secondLoaded = false;
+          for (let i = firstOffset; i < firstOffset + firstCount; i++) {
+            const first = tree.resolveTriangleIndex(i);
+            if (first >= second || !boundsOverlap(first, second)) continue;
+            readTriangle(first, firstTriangle);
+            if (!secondLoaded) {
+              readTriangle(second, secondTriangle);
+              secondLoaded = true;
+            }
+            if (trianglesCross(firstTriangle, secondTriangle, first, second) && visit(first, second)) return true;
+          }
+        }
+        return false;
+      },
     });
   }
 
