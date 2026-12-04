@@ -3,7 +3,9 @@ import { operate, type Operation } from './operations';
 
 self.onmessage = async ({ data }: MessageEvent<{ mesh: MeshData; operation: Operation }>) => {
   try {
-    const result = await operate(data.mesh, data.operation);
+    const result = await operate(data.mesh, data.operation, progress => {
+      self.postMessage({ progress }, { transfer: [progress.positions.buffer as ArrayBuffer] });
+    });
     const meshes: MeshData[] = [];
     if (result.kind === 'solids') for (const part of result.solids) meshes.push(...part.surfaces);
     if (result.kind === 'mesh') meshes.push(result.mesh);

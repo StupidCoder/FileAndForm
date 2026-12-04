@@ -169,6 +169,8 @@ export const t = createTranslator({ de: {
   'The mesh has separate solids. Check their fit or spacing in your slicer.': 'Das Netz enthält getrennte Körper. Prüfe ihre Passung oder Abstände im Slicer.',
   'The cut settings changed. Preview the cut again to export updated parts.': 'Die Schnitteinstellungen wurden geändert. Berechne den Schnitt erneut, um die aktualisierten Teile zu exportieren.',
   'Processing mesh…': 'Netz wird verarbeitet …',
+  'Preview volume {volume}%': 'Vorschauvolumen {volume} %',
+  'Volume preview progress': 'Fortschritt der Volumenvorschau',
   'Cancel operation': 'Vorgang abbrechen',
   'Exporting…': 'Export läuft …',
   'Reset view': 'Ansicht zurücksetzen',

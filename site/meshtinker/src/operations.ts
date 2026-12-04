@@ -10,7 +10,7 @@ import { combineMeshParts, faceSubset, fillMeshOpening, inspectMeshIssues, keepM
   orientMeshFaces, solidifyMeshSheet, type MeshIssue } from './mesh-inspection';
 import { defaultSubdivision, subdivide, subdivideAppearance, type SubdivisionSettings } from './subdivision';
 import { voxelField } from './voxel';
-import { inflateSurface, type InflationSettings } from './inflation';
+import { inflateSurface, type InflationSettings, type InflationStep } from './inflation';
 
 export type Operation = { kind: 'inspect' } |
   { kind: 'solids' } |
@@ -27,6 +27,8 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'inflate'; settings: InflationSettings } |
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
+
+export type InflationProgress = InflationStep & { topology?: Pick<MeshData, 'indices' | 'appearance'> };
 
 export type IssueReport = { issues: MeshIssue[]; inward: boolean; intersectionsChecked?: boolean };
 export type IntersectionRepair = 'local' | 'merge' | 'rebuild';
@@ -147,7 +149,7 @@ async function restoreMaterials(source: MeshData, operation: Extract<Operation, 
   }
 }
 
-export async function operate(input: MeshData, operation: Operation): Promise<Result> {
+export async function operate(input: MeshData, operation: Operation, onProgress?: (progress: InflationProgress) => void): Promise<Result> {
   if (operation.kind === 'restore') return restoreMaterials(input, operation);
   const module = await loadKernel();
   const owned: Manifold[] = [];
@@ -200,11 +202,15 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
         if (!usable(simulationMesh)) throw Error('Could not rebuild a closed simulation mesh.');
         mesh = readMesh(simulationMesh);
       }
-      const result = inflateSurface(mesh, settings);
-      const diagnostics = inspect(result.mesh);
-      if (diagnostics.solids === null) throw Error('The inflation solver did not converge. Try a smaller volume change.');
       const restAppearance = rebuild ? transferAppearance(input, mesh).appearance :
         sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces).appearance : input.appearance;
+      let topology: InflationProgress['topology'] = { indices: mesh.indices, appearance: restAppearance };
+      const result = inflateSurface(mesh, settings, onProgress && (frame => {
+        onProgress(topology ? { ...frame, topology } : frame);
+        topology = undefined;
+      }));
+      const diagnostics = inspect(result.mesh);
+      if (diagnostics.solids === null) throw Error('The inflation solver did not converge. Try a smaller volume change.');
       const textured = { ...result.mesh, appearance: restAppearance };
       return { kind: 'mesh', mesh: recalculateNormals(textured, 70), diagnostics,
         inflation: { volume: result.volume, limited: result.limited } };

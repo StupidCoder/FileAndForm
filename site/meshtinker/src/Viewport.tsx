@@ -12,7 +12,7 @@ import type { MeshIssue } from './mesh-inspection';
 import { issueColors } from './IssueInspector';
 import type { SolidPart } from './operations';
 import type { CutMesh } from './storage';
-import { fabricationMaterial, materialGeometry } from './surface-geometry';
+import { animatedSurfaceGeometry, fabricationMaterial, materialGeometry } from './surface-geometry';
 
 type SceneState = ReturnType<typeof makeScene>;
 
@@ -38,6 +38,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   let inspecting = false;
   let activeIssues: MeshIssue[] | undefined;
   let focusedIssue = -1;
+  let liveSurface: ReturnType<typeof animatedSurfaceGeometry> | undefined;
   let selectedSolid = -1;
   const jointMaterials = [0xf6d16c, 0xee8054].map(color => new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false }));
   const jointGeometry = new THREE.SphereGeometry(1, 12, 8);
@@ -230,7 +231,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       markers.children.forEach((marker, i) => { (marker as THREE.Mesh).material = jointMaterials[i === selected ? 1 : 0]; });
     },
     setObjects(pose: ModelPose | undefined, source: THREE.Material[], mesh: MeshData | undefined,
-        cut: CutMesh | undefined, solids: SolidPart[] | undefined, refit: boolean) {
+        cut: CutMesh | undefined, solids: SolidPart[] | undefined, refit: boolean, animated: boolean) {
       transform.detach();
       if (reference) scene.remove(reference);
       reference = pose?.frame;
@@ -242,6 +243,8 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
         marker.renderOrder = 10;
         markers.add(marker);
       }
+      liveSurface?.dispose();
+      liveSurface = undefined;
       clearMeshes(pieces);
       pieceMaterials.clear();
       cutNormal = cut && new THREE.Vector3().fromArray(cut.normal);
@@ -250,6 +253,12 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
         solids.forEach(({ surfaces }, index) => surfaces.forEach(surface => addPiece(surface, source, 0, index)));
       } else if (cut) {
         cut.parts.forEach((part, index) => addPiece(part, source, index));
+      } else if (mesh && animated) {
+        liveSurface = animatedSurfaceGeometry(mesh, source, mesh.appearance ? fabricated : materials[0]);
+        const piece = new THREE.Mesh(liveSurface.geometry, liveSurface.materials);
+        piece.frustumCulled = false;
+        pieceMaterials.set(piece, { material: liveSurface.materials });
+        pieces.add(piece);
       } else if (mesh) addPiece(mesh, source, 0);
       updatePieceMaterials();
       const box = new THREE.Box3().setFromObject(reference ?? pieces, true);
@@ -265,6 +274,9 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       } else grid.visible = false;
       if (refit) fit();
       this.setJoint(selected);
+    },
+    updatePositions(positions: Float32Array) {
+      liveSurface?.update(positions);
     },
     separateParts(distance: number) {
       if (!cutNormal) return;
@@ -336,6 +348,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       jointGeometry.dispose();
       grid.geometry.dispose();
       grid.material.dispose();
+      liveSurface?.dispose();
       clearMeshes(pieces);
       clearMeshes(planeGroup, true);
       clearIssueLines();
@@ -345,9 +358,9 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   };
 }
 
-export default function Viewport({ pose, source, mesh, cut, solids, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
+export default function Viewport({ pose, source, mesh, previewPositions, cut, solids, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
   resetLabel, wireLabel, failedLabel, onJoint, onPose, onSolid }: {
-  pose?: ModelPose; source?: boolean; mesh?: MeshData; cut?: CutMesh; solids?: SolidPart[]; settings?: CutSettings;
+  pose?: ModelPose; source?: boolean; mesh?: MeshData; previewPositions?: Float32Array; cut?: CutMesh; solids?: SolidPart[]; settings?: CutSettings;
   issues?: MeshIssue[]; selectedIssue: number;
   separation: number; size: number; selected: number; selectedSolid: number;
   title: string; resetLabel: string; wireLabel: string; failedLabel: string;
@@ -368,10 +381,15 @@ export default function Viewport({ pose, source, mesh, cut, solids, issues, sele
       return () => { current.dispose(); state.current = undefined; };
     } catch { setFailed(true); }
   }, []);
+  const animated = previewPositions !== undefined;
   useEffect(() => {
-    state.current?.setObjects(source ? pose : undefined, pose?.materials ?? [], mesh, cut, solids, last.current?.pose !== pose || last.current?.size !== size);
+    state.current?.setObjects(source ? pose : undefined, pose?.materials ?? [], mesh, cut, solids,
+      last.current?.pose !== pose || last.current?.size !== size, animated);
     last.current = { pose, size };
-  }, [source, pose, mesh, cut, solids, size]);
+  }, [source, pose, mesh, cut, solids, size, animated]);
+  useEffect(() => {
+    if (previewPositions) state.current?.updatePositions(previewPositions);
+  }, [previewPositions]);
   useEffect(() => state.current?.separateParts(separation), [cut, separation]);
   useEffect(() => state.current?.setJoint(selected), [selected]);
   useEffect(() => state.current?.setSolid(selectedSolid), [selectedSolid]);

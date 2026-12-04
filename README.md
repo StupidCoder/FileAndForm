@@ -109,7 +109,8 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    boundary behavior in Prepare. Each pass preserves the texture layout. On
    closed meshes, smoothing backs off where it would introduce a surface crossing.
 3. **Tinker** inflates or deflates the posed, closed mesh. Adjust target volume,
-   stretch resistance, and bending resistance. Contact constrains the local
+   stretch resistance, and bending resistance. The preview shows the shape
+   and measured volume as the solver accepts steps. Contact constrains the local
    deformation while surfaces can still slide. If a crossing persists, the
    solver shortens the affected triangles' motion first. If it still cannot
    resolve an overlap, the preview shows the last accepted volume. Apply the result

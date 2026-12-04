@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BoxGeometry, ExtrudeGeometry, Shape, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry, weld } from './mesh';
-import { operate } from './operations';
+import { operate, type InflationProgress } from './operations';
 import { defaultInflation } from './inflation';
 import { inflationCollisions } from './inflation-collisions';
 import { subdivide } from './subdivision';
@@ -64,6 +64,24 @@ describe('MeshTinker geometry', () => {
       expect(result.mesh.appearance?.attributes.uv).toEqual(appearance.attributes.uv);
       expect(Math.sign(bounds(result.mesh).max.y - original.max.y)).toBe(Math.sign(volume - 100));
     }
+  });
+
+  it('streams accepted deformation and measured volume with topology in the first step', async () => {
+    const geometry = new SphereGeometry(20, 12, 8);
+    const input = fromGeometry(geometry);
+    const appearance = surfaceAppearance(geometry, input.indices);
+    const frames: InflationProgress[] = [];
+    const result = await operate({ ...input, appearance }, { kind: 'inflate', settings: { ...defaultInflation, volume: 125 } },
+      frame => frames.push(frame));
+    if (result.kind !== 'mesh') throw Error('Expected the deformed mesh');
+    expect(frames).toHaveLength(5);
+    expect(frames[0].volume).toBeCloseTo(105, 0);
+    expect(frames[0].topology?.indices).toEqual(result.mesh.indices);
+    expect(frames[0].topology?.appearance?.attributes.uv).toEqual(appearance.attributes.uv);
+    expect(frames.slice(1).every(frame => frame.topology === undefined)).toBe(true);
+    expect(frames[0].positions).not.toEqual(frames[1].positions);
+    expect(frames.at(-1)?.positions).toEqual(result.mesh.positions);
+    expect(frames.at(-1)?.volume).toBe(result.inflation?.volume);
   });
 
   it('stops inflation before two separate solids pass through each other', async () => {

@@ -69,6 +69,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [repairPreview, setRepairPreview] = useState<{ kind: 'solidify' | 'repair-intersections'; result: WorkingMesh }>();
   const [inflation, setInflation] = useState(defaultInflation);
   const [inflationPreview, setInflationPreview] = useState<{ settings: InflationSettings; result: WorkingMesh }>();
+  const [inflationProgress, setInflationProgress] = useState<{ mesh: MeshData; positions: Float32Array; volume: number }>();
   const [detail, setDetail] = useState(96);
   const [shell, setShell] = useState(false);
   const [percent, setPercent] = useState(45);
@@ -101,6 +102,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     request.current?.cancel();
     request.current = undefined;
     setPending(undefined);
+    setInflationProgress(undefined);
   }
   function invalidateGeometry() {
     cancelOperation();
@@ -240,7 +242,13 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setError('');
     setMergeError('');
     setPending(operation.kind);
-    const running = runMeshOperation(input, operation);
+    let progressMesh: MeshData | undefined;
+    const running = runMeshOperation(input, operation, progress => {
+      if (request.current !== running) return;
+      const { topology, positions, volume } = progress;
+      if (topology) progressMesh = { ...topology, positions };
+      if (progressMesh) setInflationProgress({ mesh: progressMesh, positions, volume });
+    });
     request.current = running;
     void running.result.then((result: Result) => {
       if (request.current !== running) return;
@@ -278,6 +286,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       }
     }).finally(() => {
       if (request.current === running) {
+        setInflationProgress(undefined);
         setPending(undefined);
         request.current = undefined;
       }
@@ -295,7 +304,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   function changeInflation(settings: InflationSettings) {
     if (pending === 'inflate') cancelOperation();
     setError('');
-    if (settings.volume === 100) setInflationPreview(undefined);
+    setInflationPreview(undefined);
     setInflation(settings);
   }
 
@@ -375,6 +384,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const renderSource = stage === 'pose' || !data;
   const disabled = !!pending || !data;
   const number = new Intl.NumberFormat(language);
+  const measuredVolume = inflationProgress?.volume ?? 100;
+  const volumeProgress = pending === 'inflate' && inflation.volume !== 100 ?
+    Math.max(0, Math.min(1, (measuredVolume - 100) / (inflation.volume - 100))) : undefined;
+  const formatVolume = (volume: number) => number.format(Number(volume.toFixed(1)));
   const meshCondition = shownStats ? (shownStats.solids === 1 ? t('One closed solid') :
     shownClosed ? t('{count} separate closed solids', { count: shownStats.solids! }) :
       t('Open, inconsistently oriented, or non-manifold mesh')) : pending === 'inspect' ? t('Checking geometry…') : undefined;
@@ -555,8 +568,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             <p>{inflation.rebuild ? t('Volume is relative to the rebuilt mesh. Small details and texture seams may shift.') :
               t('Try rebuilding if the original mesh barely moves.')}</p>
             {currentInflation?.limited && <p className="mesh-warning" role="status">
-              {t('Surface contact limits the preview to {volume}% volume.', { volume: number.format(Math.round(currentInflation.volume)) })}
+              {t('Surface contact limits the preview to {volume}% volume.', { volume: formatVolume(currentInflation.volume) })}
             </p>}
+            {currentInflation && !currentInflation.limited && <p>{t('Preview volume {volume}%', { volume: formatVolume(currentInflation.volume) })}</p>}
             <Action label="Apply deformation" primary disabled={!!pending || !currentInflation || Math.abs(currentInflation.volume - 100) < .1}
               onClick={() => {
                 if (!inflationPreview) return;
@@ -621,7 +635,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : repairPreview?.result.mesh ?? (stage === 'tinker' ? inflationPreview?.result.mesh : undefined) ?? shownMesh}
+        <Viewport pose={pose} source={renderSource}
+          mesh={renderSource || displayCut ? undefined : repairPreview?.result.mesh ??
+            (stage === 'tinker' ? inflationProgress?.mesh ?? inflationPreview?.result.mesh : undefined) ?? shownMesh}
+          previewPositions={stage === 'tinker' ? inflationProgress?.positions : undefined}
           solids={visibleSolids} selectedSolid={selectedSolid} onSolid={setSelectedSolid}
           issues={repairPreview?.kind === 'repair-intersections' ? undefined : visibleIssues?.issues} selectedIssue={selectedIssue}
           cut={displayCut} settings={stage === 'cut' && !cut ? cutSettings : undefined}
@@ -633,8 +650,11 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           <h2>{t(restoring ? 'Getting your model back…' : 'Start with a 3D model')}</h2>
           {!restoring && <p>{t('Open a file, choose a sample, or create a procedural model.')}</p>}
         </div>}
-        {pending && pending !== 'inspect' && <div className="mesh-progress" role="status">
-          <progress aria-label={t('Processing mesh…')}/>
+        {pending && pending !== 'inspect' && <div className={pending === 'inflate' ? 'mesh-progress mesh-progress-inflation' : 'mesh-progress'} role="status">
+          {pending === 'inflate' && <span className="mesh-progress-volume" aria-live="off">
+            {t('Preview volume {volume}%', { volume: formatVolume(measuredVolume) })}
+          </span>}
+          <progress value={volumeProgress} aria-label={t(pending === 'inflate' ? 'Volume preview progress' : 'Processing mesh…')}/>
           <Action label="Cancel operation" onClick={() => {
             if (pending === 'inflate') changeInflation({ ...inflation, volume: 100 });
             else cancelOperation();

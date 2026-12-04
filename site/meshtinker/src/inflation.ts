@@ -3,6 +3,7 @@ import { bounds, type MeshData } from './mesh';
 import { inflationCollisions } from './inflation-collisions';
 
 export type InflationSettings = { volume: number; stretch: number; bend: number; rebuild: boolean };
+export type InflationStep = { positions: Float32Array; volume: number };
 export const inflationVolumeRange = { min: 25, max: 500 };
 export const defaultInflation: InflationSettings = { volume: 100, stretch: 45, bend: 30, rebuild: false };
 
@@ -171,7 +172,7 @@ function volumeSolver(positions: Float64Array, indices: Uint32Array, mass: Float
   };
 }
 
-export function inflateSurface(mesh: MeshData, settings: InflationSettings) {
+export function inflateSurface(mesh: MeshData, settings: InflationSettings, onStep?: (step: InflationStep) => void) {
   if (!Number.isFinite(settings.volume) || settings.volume < inflationVolumeRange.min || settings.volume > inflationVolumeRange.max)
     throw Error('Set the target volume between 25% and 500%.');
   if (settings.volume === 100) return { mesh, volume: 100, limited: false };
@@ -207,6 +208,7 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings) {
   const increment = .05;
   const tolerance = .01;
   let reach = 1, actual = 1, step = increment;
+  const snapshot = () => Float32Array.from(positions, (value, i) => value * meanEdge * span + center[i % 3]);
   try {
     if (collision.intersects()) throw Error('The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.');
     while (direction * (goal - reach) > 1e-7 && step >= increment / 32) {
@@ -233,10 +235,10 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings) {
       previous.set(positions);
       reach = next;
       actual = measured;
+      onStep?.({ positions: snapshot(), volume: actual * 100 });
       step = Math.min(increment, step * 1.3);
     }
   } finally { collision.dispose(); }
 
-  const result = Float32Array.from(positions, (value, i) => value * meanEdge * span + center[i % 3]);
-  return { mesh: { ...mesh, positions: result }, volume: actual * 100, limited: Math.abs(goal - actual) > tolerance };
+  return { mesh: { ...mesh, positions: snapshot() }, volume: actual * 100, limited: Math.abs(goal - actual) > tolerance };
 }
