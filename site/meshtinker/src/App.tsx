@@ -591,7 +591,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             <Action label="Recalculate normals" disabled={disabled} onClick={() => meshOperation({ kind: 'normals', crease })}/>
           </Section>
         </>}
-        {stage === 'tinker' && <Section title="Brickify" defaultOpen={!!bricks}>
+        {stage === 'tinker' && <Section title="Brickify">
           <Range label="Detail (studs across model)" {...brickDetailRange} value={brickSettings.studs}
             disabled={!!pending} onChange={studs => setBrickSettings(previous => ({ ...previous, studs }))}/>
           <label className="mesh-field">
@@ -641,7 +641,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             <Action label="Remove brick model" disabled={!!pending} onClick={() => setBricks(undefined)}/>
           </>}
         </Section>}
-        {stage === 'tinker' && <Section title="Inflate / Deflate" defaultOpen={!bricks}>
+        {stage === 'tinker' && <Section title="Inflate / Deflate">
           {closed ? <>
             <Range label="Target volume (%)" {...inflationVolumeRange} value={inflation.volume}
               disabled={!!pending && pending !== 'inflate'} onChange={volume => changeInflation({ ...inflation, volume })}/>

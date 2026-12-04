@@ -1,6 +1,7 @@
 import { BufferGeometry, Color, Group, InstancedMesh, Matrix4, Mesh, MeshPhysicalMaterial,
   ShapeUtils, Vector2, type Material } from 'three';
-import { brickHeight, brickPitch, studHeight, studRadius, type Brick, type BrickLayout, type BrickShape } from './brickify';
+import { brickHeight, brickPitch, defaultBrickSettings, studHeight, studRadius,
+  type Brick, type BrickLayout, type BrickShape } from './brickify';
 import { indexedGeometry } from './mesh';
 import { planBrickAssembly } from './brick-connections';
 
@@ -26,9 +27,9 @@ export function brickGeometry(width: number, depth: number, detailedUnderside = 
     });
   }
 
-  function ring(outline: Vector2[], y: number) {
+  function ring(outline: Vector2[], height: number | ((z: number) => number)) {
     const start = positions.length / 3;
-    for (const { x, y: z } of outline) positions.push(x, y, z);
+    for (const { x, y: z } of outline) positions.push(x, typeof height === 'number' ? height : height(z), z);
     return { start, outline };
   }
   type Ring = ReturnType<typeof ring>;
@@ -49,11 +50,14 @@ export function brickGeometry(width: number, depth: number, detailedUnderside = 
     roundStrips.push({ start, end: indices.length, x, z, slope, inward });
   }
 
-  function face(outside: Ring, holes: Ring[], upward: boolean, perimeter?: number[]) {
+  function face(outside: Ring, holes: Ring[], upward: boolean, perimeter?: number[], sweepAlongZ = false) {
     const loops = [outside, ...holes];
     const vertices = loops.flatMap(({ start, outline }) => outline.map((_, i) => start + i));
     if (perimeter) vertices.splice(0, outside.outline.length, ...perimeter);
-    for (const polygon of ShapeUtils.triangulateShape(outside.outline, holes.map(hole => hole.outline))) {
+    // On the inclined panel, sweep across the stud row so the triangulator
+    // does not join the two holes along their collinear chords.
+    const [outline, ...openings] = loops.map(loop => sweepAlongZ ? loop.outline.map(p => new Vector2(p.y, -p.x)) : loop.outline);
+    for (const polygon of ShapeUtils.triangulateShape(outline, openings)) {
       const [a, b, c] = polygon.map(index => vertices[index]);
       const crossY = (positions[b * 3 + 2] - positions[a * 3 + 2]) * (positions[c * 3] - positions[a * 3]) -
         (positions[b * 3] - positions[a * 3]) * (positions[c * 3 + 2] - positions[a * 3 + 2]);
@@ -212,6 +216,32 @@ export function brickGeometry(width: number, depth: number, detailedUnderside = 
     return feet;
   }
 
+  // A vertical, stud-sized pocket intersects the inclined face in a circular
+  // segment, as on the underside of LEGO part 3747b.
+  function studClearance(x: number, z: number, rise: number) {
+    const radius = studRadius + .1;
+    const height = studHeight + .9;
+    const edge = height / rise;
+    const angle = Math.acos((z - edge) / radius);
+    const segments = 12;
+    const outline = Array.from({ length: segments + 1 }, (_, i) => {
+      const theta = -angle + (2 * angle * i) / segments;
+      const depth = i === 0 || i === segments ? edge : z - radius * Math.cos(theta);
+      return new Vector2(x + radius * Math.sin(theta), depth);
+    });
+    const opening = ring(outline, z => z * rise), ceiling = ring(outline, height);
+    const start = indices.length;
+    for (let i = 0; i < segments; i++) {
+      const a = opening.start + i, b = a + 1, d = ceiling.start + i, c = d + 1;
+      // The ceiling and opening meet along the chord and at both arc ends.
+      if (i > 0) indices.push(a, b, d);
+      if (i + 1 < segments) indices.push(b, c, d);
+    }
+    roundStrips.push({ start, end: indices.length, x, z, slope: 0, inward: true });
+    face(ceiling, [], false);
+    return opening;
+  }
+
   function slopedBody(shape: BrickShape) {
     const upright = shape === 'slope';
     const tip = brickHeight - brickPitch;
@@ -227,14 +257,15 @@ export function brickGeometry(width: number, depth: number, detailedUnderside = 
     }
     for (let i = 0; i < 5; i++) {
       const next = (i + 1) % 5;
-      if (i !== 0 && i !== 3) indices.push(start + i, start + i + 5, start + next, start + i + 5, start + next + 5, start + next);
+      if (i === 0 || i === 3 || (!upright && i === 1)) continue;
+      indices.push(start + i, start + i + 5, start + next, start + i + 5, start + next + 5, start + next);
     }
-    // Join the horizontal panels to the same perimeter vertices as the prism.
-    function panel(i: number, j: number, holes: Ring[], upward: boolean) {
+    // Join the triangulated panels to the same perimeter vertices as the prism.
+    function panel(i: number, j: number, holes: Ring[], upward: boolean, sweepAlongZ = false) {
       const outline = [new Vector2(-halfWidth, profile[i].x), new Vector2(halfWidth, profile[i].x),
         new Vector2(halfWidth, profile[j].x), new Vector2(-halfWidth, profile[j].x)];
       const corners = [start + i, start + i + 5, start + j + 5, start + j];
-      face({ outline, start: 0 }, holes, upward, corners);
+      face({ outline, start: 0 }, holes, upward, corners, sweepAlongZ);
     }
     const inset = 1.2;
     const end = upright ? halfDepth - inset : -inset;
@@ -244,6 +275,11 @@ export function brickGeometry(width: number, depth: number, detailedUnderside = 
     sides(mouth, ceiling, true);
     face(ceiling, [], false);
     panel(0, 1, [mouth], false);
+    if (!upright) {
+      const halfPitch = brickPitch / 2;
+      const rise = (brickHeight - tip) / halfDepth;
+      panel(1, 2, [-halfPitch, halfPitch].map(x => studClearance(x, halfPitch, rise)), false, true);
+    }
     panel(3, 4, studs(upright ? 1 : 2), true);
   }
 
@@ -275,6 +311,7 @@ export function brickObjects(layout: BrickLayout, instanced: boolean) {
   const materials = new Map<number, MeshPhysicalMaterial>();
   const batches: { mesh: InstancedMesh; steps: number[] }[] = [];
   const { size, bricks } = layout;
+  const detailedUnderside = layout.settings.detailedUnderside ?? defaultBrickSettings.detailedUnderside;
   const placement = (brick: Brick) => [
     (brick.x + (brick.width - size[0]) / 2) * brickPitch,
     (brick.y - size[1] / 2) * brickHeight,
@@ -285,7 +322,7 @@ export function brickObjects(layout: BrickLayout, instanced: boolean) {
     const key = footprint(brick);
     let shape = geometry.get(key);
     if (!shape) {
-      shape = brickGeometry(brick.width, brick.depth, layout.settings.detailedUnderside, brick.shape);
+      shape = brickGeometry(brick.width, brick.depth, detailedUnderside, brick.shape);
       geometry.set(key, shape);
     }
     return shape;

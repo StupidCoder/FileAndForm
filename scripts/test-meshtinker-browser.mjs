@@ -129,6 +129,12 @@ try {
 
   console.log('Previewing, applying and undoing inflation');
   await tab('Tinker').click();
+  await expect(page.locator('.mesh-sidebar details')).toHaveCount(2);
+  await expect(page.locator('.mesh-sidebar details[open]')).toHaveCount(0);
+  await openPanels(page, 'Brickify');
+  await expect(page.getByRole('checkbox', { name: 'Detailed undersides' })).toBeChecked();
+  await panelHeader(page, 'Brickify').click();
+  await openPanels(page, 'Inflate / Deflate');
   const volume = page.getByRole('slider', { name: 'Target volume (%)' });
   const stiffening = page.getByRole('slider', { name: 'Strain stiffening' });
   await expect(stiffening).toHaveValue('60');

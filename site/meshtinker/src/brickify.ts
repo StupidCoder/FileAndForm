@@ -12,7 +12,7 @@ export const studHeight = 1.6;
 
 export type BrickSettings = { studs: number; palette: 'lego' | 'model'; detailedUnderside?: boolean; includeSlopes?: boolean };
 export const brickDetailRange = { min: 8, max: 40 };
-export const defaultBrickSettings: BrickSettings = { studs: 20, palette: 'lego', detailedUnderside: false, includeSlopes: true };
+export const defaultBrickSettings: BrickSettings = { studs: 20, palette: 'lego', detailedUnderside: true, includeSlopes: true };
 
 export type BrickShape = 'slope' | 'inverted';
 export type BrickTurn = 0 | 1 | 2 | 3;
@@ -201,7 +201,8 @@ export function brickify(mesh: MeshData, settings: BrickSettings, materials: Bri
     for (const [color, count] of samples) if (count > frequency) { mostCommon = color; frequency = count; }
     for (let i = 0; i < occupied.length; i++) if (occupied[i] >= 0) occupied[i] = swatches.get(occupied[i])!;
     const bricks = packBricks(occupied, size, swatches.get(mostCommon) ?? fallbackColor, includeSlopes ? slopeFit : undefined);
-    return { bricks, size, settings: { ...settings, studs, includeSlopes }, assembly: planBrickAssembly({ bricks, size }) };
+    const detailedUnderside = settings.detailedUnderside ?? defaultBrickSettings.detailedUnderside;
+    return { bricks, size, settings: { ...settings, studs, includeSlopes, detailedUnderside }, assembly: planBrickAssembly({ bricks, size }) };
   } finally { geometry?.dispose(); }
 
   function column(x: number, z: number) {

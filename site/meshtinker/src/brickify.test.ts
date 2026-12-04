@@ -49,6 +49,25 @@ describe('Brickify', () => {
     plastic.dispose();
   });
 
+  it.each([false, true])('recesses both studs under an inverted slope when detailed undersides are %s', async detailed => {
+    const geometry = brickGeometry(2, 2, detailed, 'inverted');
+    const material = new MeshBasicMaterial();
+    const piece = new Mesh(geometry, material);
+    const ray = new Raycaster(new Vector3(0, -1, 2), new Vector3(0, 1, 0));
+    const surfaceHeight = (x: number) => {
+      ray.ray.origin.x = x;
+      return ray.intersectObject(piece)[0].point.y;
+    };
+    const slopeHeight = surfaceHeight(0);
+    expect(slopeHeight).toBeCloseTo(2 * brickPitch / (brickPitch - .1));
+    for (const x of [-brickPitch / 2, brickPitch / 2]) expect(surfaceHeight(x)).toBeGreaterThan(slopeHeight + .3);
+    expect(await operate(weld(fromGeometry(geometry)), { kind: 'issues' })).toMatchObject({
+      report: { issues: [], inward: false, intersectionsChecked: true },
+    });
+    geometry.dispose();
+    material.dispose();
+  });
+
   it('plans an inverted slope from underneath once the piece above it has been placed', () => {
     const bricks: Brick[] = [
       { x: 0, y: 0, z: 0, width: 2, depth: 4, color: 0 },
