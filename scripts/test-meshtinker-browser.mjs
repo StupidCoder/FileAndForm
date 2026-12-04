@@ -214,6 +214,22 @@ try {
   await opening.click();
   await expect(opening).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => overview.equals(await repairCanvas.screenshot())).toBe(false);
+  await expect(repairCanvas).toBeInViewport({ ratio: .99 });
+  await expect.poll(async () => {
+    const { width, height, data, channels } = decode(await repairCanvas.screenshot());
+    let highlighted = 0, sumX = 0, sumY = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const offset = (y * width + x) * channels;
+        if (data[offset] > 80 || data[offset + 1] < 160 || data[offset + 2] < 200) continue;
+        highlighted++;
+        sumX += x;
+        sumY += y;
+      }
+    }
+    if (!highlighted) return 1;
+    return Math.max(Math.abs(sumX / highlighted / width - .5), Math.abs(sumY / highlighted / height - .5));
+  }).toBeLessThan(.12);
   await repairControls.button('Fill this opening').click();
   await expect(repair.getByText('One closed solid', { exact: true })).toBeVisible();
   await repairControls.button('Undo mesh operation').click();

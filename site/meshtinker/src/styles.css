@@ -15,7 +15,7 @@
 .mesh-workbench {
   display: grid;
   grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr);
-  flex: 1;
+  flex: 0 0 auto;
   height: max(34rem, calc(100dvh - 9rem));
 }
 

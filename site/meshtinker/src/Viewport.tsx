@@ -84,7 +84,11 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     renderer.setSize(width, height);
-    if (previousAspect !== camera.aspect) fit();
+    if (previousAspect !== camera.aspect) {
+      const issue = activeIssues?.[focusedIssue];
+      if (issue) focusIssue(issue);
+      else fit();
+    }
   }
 
   function theme() {
