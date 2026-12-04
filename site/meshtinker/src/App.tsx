@@ -218,8 +218,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
 
   function commitMesh(result: WorkingMesh) {
     setMeshHistory(history => [...history.slice(-3), working]);
-    const { report, mesh, diagnostics, patchOverlapsSolid } = result;
-    setWorking({ kind: 'mesh', mesh, diagnostics, patchOverlapsSolid });
+    const { report, mesh, diagnostics, patchOverlapsSolid, smoothingLimited } = result;
+    setWorking({ kind: 'mesh', mesh, diagnostics, patchOverlapsSolid, smoothingLimited });
     setIssueInspection(report && result.diagnostics.solids === null ? { mesh: result.mesh, report } : undefined);
     setSelectedIssue(-1);
     setCompare(false);
@@ -522,6 +522,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
               {t('Keep open boundaries fixed')}
             </label>
             <Action label="Subdivide ×4" disabled={disabled} onClick={() => meshOperation({ kind: 'subdivide', settings: subdivision })}/>
+            {!compare && working?.smoothingLimited && <p className="mesh-warning" role="status">
+              {t('Smoothing was reduced to keep the surface from crossing itself.')}
+            </p>}
           </Section>
           <Section title="Surface shading">
             <Range label="Crease angle (°)" value={crease} min={0} max={180} onChange={setCrease}/>

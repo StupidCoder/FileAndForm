@@ -1,5 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
-import { edgeKey, type Appearance, type MeshData } from './mesh';
+import { bounds, edgeKey, type Appearance, type MeshData } from './mesh';
+import { surfaceCrossings } from './surface-crossings';
 
 export type SubdivisionSettings = {
   strength: number;
@@ -21,7 +22,7 @@ type Edge = {
 };
 
 /** One Loop refinement, with crease and boundary masks and a strength blend. */
-export function subdivide({ positions, indices }: MeshData, settings: SubdivisionSettings): MeshData {
+export function subdivide({ positions, indices }: MeshData, settings: SubdivisionSettings, preventCrossings: boolean) {
   if (indices.length > 750_000) throw Error('Subdivision would exceed one million triangles.');
   const size = positions.length / 3;
   const strength = MathUtils.clamp(settings.strength / 100, 0, 1);
@@ -57,6 +58,8 @@ export function subdivide({ positions, indices }: MeshData, settings: Subdivisio
   }
 
   const output = new Float32Array((size + edges.size) * 3);
+  const reference = preventCrossings && strength > 0 ? new Float32Array(output.length) : undefined;
+  reference?.set(positions);
   const degree = new Uint32Array(size);
   const neighbors = new Float64Array(positions.length);
   const creaseDegree = new Uint32Array(size);
@@ -80,6 +83,7 @@ export function subdivide({ positions, indices }: MeshData, settings: Subdivisio
     for (let axis = 0; axis < 3; axis++) {
       const ai = a * 3 + axis, bi = b * 3 + axis;
       const average = (positions[ai] + positions[bi]) / 2;
+      if (reference) reference[midpoint * 3 + axis] = average;
       neighbors[ai] += positions[bi];
       neighbors[bi] += positions[ai];
       if (sharp) {
@@ -106,7 +110,67 @@ export function subdivide({ positions, indices }: MeshData, settings: Subdivisio
       output[i] = positions[i] + strength * weight * (sum[i] - count * positions[i]);
     }
   }
-  return { positions: output, indices: outputIndices };
+  const mesh = { positions: output, indices: outputIndices };
+  const smoothingLimited = !!reference && limitSmoothing(mesh, reference);
+  return { mesh, smoothingLimited };
+}
+
+// Keep Loop smoothing on the rest of the mesh when two surface patches
+// move through each other. The unsmoothed refinement gives each vertex a
+// reference point on the original surface, with identical connectivity.
+function limitSmoothing(mesh: MeshData, reference: Float32Array) {
+  const { positions, indices } = mesh;
+  const center = bounds(mesh).getCenter(new Vector3()).toArray();
+  const a = new Vector3(), b = new Vector3();
+  let length = 0;
+  for (let face = 0; face < indices.length; face += 3) {
+    for (let corner = 0; corner < 3; corner++)
+      length += a.fromArray(positions, indices[face + corner] * 3).distanceTo(b.fromArray(positions, indices[face + (corner + 1) % 3] * 3));
+  }
+  const unit = length / indices.length;
+  if (!unit) return false;
+  const normalized = Float64Array.from(positions, (value, axis) => (value - center[axis % 3]) / unit);
+  const crossing = surfaceCrossings(normalized, indices);
+  const update = (values: Float32Array) => {
+    for (let i = 0; i < values.length; i++) normalized[i] = (values[i] - center[i % 3]) / unit;
+  };
+  try {
+    if (!crossing.findCrossings(() => true)) return false;
+    update(reference);
+    if (crossing.findCrossings(() => true)) return false;
+
+    const rounded = positions.slice();
+    const weights = new Float32Array(positions.length / 3).fill(1);
+    update(positions);
+    for (let pass = 0; pass < 12; pass++) {
+      const involved = new Set<number>();
+      crossing.findCrossings((first, second) => {
+        for (let i = 0; i < 3; i++) {
+          involved.add(indices[first * 3 + i]);
+          involved.add(indices[second * 3 + i]);
+        }
+        return false;
+      });
+      if (!involved.size) return true;
+      for (const vertex of involved) {
+        weights[vertex] = weights[vertex] <= 1 / 32 ? 0 : weights[vertex] / 2;
+        for (let axis = 0; axis < 3; axis++) {
+          const i = vertex * 3 + axis;
+          positions[i] = MathUtils.lerp(reference[i], rounded[i], weights[vertex]);
+        }
+      }
+      update(positions);
+    }
+    // If unresolved contact spreads too far, keep the same refinement and
+    // use the largest globally reduced smoothing strength that passes.
+    for (let blend = .5; blend >= 1 / 32; blend /= 2) {
+      for (let i = 0; i < positions.length; i++) positions[i] = MathUtils.lerp(reference[i], rounded[i], blend);
+      update(positions);
+      if (!crossing.findCrossings(() => true)) return true;
+    }
+    positions.set(reference);
+    return true;
+  } finally { crossing.dispose(); }
 }
 
 // Attributes follow the original triangle's parametric midpoints, including

@@ -112,6 +112,7 @@ export const t = createTranslator({ de: {
   Subdivide: 'Unterteilen',
   'Subdivide ×4': 'Vierfach unterteilen',
   'Splits each triangle into four and rounds the surface.': 'Unterteilt jedes Dreieck in vier und rundet die Oberfläche ab.',
+  'Smoothing was reduced to keep the surface from crossing itself.': 'Die Glättung wurde reduziert, damit sich die Oberfläche nicht selbst schneidet.',
   'Smoothing strength (%)': 'Glättungsstärke (%)',
   'Subdivision crease angle (°)': 'Kantenwinkel für Unterteilung (°)',
   'Keep open boundaries fixed': 'Offene Ränder fixieren',

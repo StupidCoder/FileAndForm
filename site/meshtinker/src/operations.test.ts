@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { BoxGeometry, SphereGeometry } from 'three';
+import { BoxGeometry, ExtrudeGeometry, Shape, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry, weld } from './mesh';
 import { operate } from './operations';
 import { defaultInflation } from './inflation';
 import { inflationCollisions } from './inflation-collisions';
+import { subdivide } from './subdivision';
 import { surfaceAppearance } from './surface-geometry';
 import { transferAppearance } from './transfer-appearance';
 
@@ -151,6 +152,28 @@ describe('MeshTinker geometry', () => {
     const rounded = full.mesh.positions[0];
     expect(rounded).not.toBeCloseTo(original);
     expect(half.mesh.positions[0]).toBeCloseTo((original + rounded) / 2);
+  });
+
+  it('preserves local clearance on a closed mesh without removing smoothing elsewhere', async () => {
+    const outline = new Shape();
+    outline.moveTo(-5, -5).lineTo(5, -5).lineTo(5, 5).lineTo(.1, 5).lineTo(.1, -3)
+      .lineTo(-.1, -3).lineTo(-.1, 5).lineTo(-5, 5).closePath();
+    const geometry = new ExtrudeGeometry(outline, { depth: .15, bevelEnabled: false });
+    const input = fromGeometry(geometry);
+    const settings = { strength: 100, crease: 60, preserveBoundaries: true };
+    const unsafe = subdivide(weld(input), settings, false).mesh;
+    const inflation = { kind: 'inflate', settings: { ...defaultInflation, volume: 115 } } as const;
+    await expect(operate(unsafe, inflation)).rejects.toThrow('The starting mesh intersects itself.');
+
+    const refined = await operate(input, { kind: 'subdivide', settings });
+    if (refined.kind !== 'mesh') throw Error('Expected the subdivided mesh');
+    expect(refined.smoothingLimited).toBe(true);
+    expect(refined.mesh.indices).toEqual(unsafe.indices);
+    expect(refined.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 1 });
+    const adjusted = refined.mesh.positions.filter((value, i) => value !== unsafe.positions[i]);
+    expect(adjusted.length).toBeGreaterThan(0);
+    expect(adjusted.length).toBeLessThan(unsafe.positions.length / 2);
+    await expect(operate(refined.mesh, inflation)).resolves.toMatchObject({ kind: 'mesh', diagnostics: { solids: 1 } });
   });
 
   it('can round open boundaries while preserving parametric UVs', async () => {

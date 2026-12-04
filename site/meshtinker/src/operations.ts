@@ -34,7 +34,7 @@ export type Result =
   { kind: 'inspect'; diagnostics: Diagnostics } |
   { kind: 'solids'; solids: SolidPart[] } |
   { kind: 'issues'; report: IssueReport } |
-  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport; patchOverlapsSolid?: boolean; inflation?: { volume: number; limited: boolean } } |
+  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport; patchOverlapsSolid?: boolean; smoothingLimited?: boolean; inflation?: { volume: number; limited: boolean } } |
   CutResult |
   { kind: 'restore'; prepared?: MeshData; diagnostics?: Diagnostics; cut?: CutResult; issue?: string };
 
@@ -366,12 +366,13 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
     }
     if (operation.kind === 'subdivide') {
       const settings = operation.settings ?? defaultSubdivision;
-      const refined = subdivide(mesh, settings);
+      const wasClosed = !!solid || usable(make(mesh));
+      const { mesh: refined, smoothingLimited } = subdivide(mesh, settings, wasClosed);
       const diagnostics = inspect(refined);
-      if (diagnostics.solids === null && (solid || usable(make(mesh))))
+      if (diagnostics.solids === null && wasClosed)
         throw Error('Subdivision would open the solid. Try a lower smoothing strength.');
       const appearance = input.appearance && subdivideAppearance(input.appearance, mesh.indices.length / 3, sourceFaces);
-      return { kind: 'mesh', mesh: recalculateNormals({ ...refined, appearance }, settings.crease), diagnostics };
+      return { kind: 'mesh', mesh: recalculateNormals({ ...refined, appearance }, settings.crease), diagnostics, smoothingLimited };
     }
     if (operation.kind !== 'cut')
       return { kind: 'mesh', mesh: solid ? mesh : transferAppearance(input, mesh, sourceFaces), diagnostics: inspect(mesh, solid) };

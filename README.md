@@ -102,7 +102,8 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    surfaces. Parts with no volume overlap stay separate. **Recalculate normals**
    smooths shading across edges within the crease angle. **Subdivide ×4** rounds the shape with Loop
    subdivision. Adjust the smoothing strength, crease angle, and open
-   boundary behavior in Prepare. Each pass preserves the texture layout.
+   boundary behavior in Prepare. Each pass preserves the texture layout. On
+   closed meshes, smoothing backs off where it would introduce a surface crossing.
 3. **Tinker** inflates or deflates the posed, closed mesh. Adjust target volume,
    stretch resistance, and bending resistance. Contact constrains the local
    deformation while surfaces can still slide. If the solver cannot resolve
