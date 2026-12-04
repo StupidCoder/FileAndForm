@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry, weld } from './mesh';
 import { operate } from './operations';
 import { defaultInflation } from './inflation';
+import { inflationCollisions } from './inflation-collisions';
 import { surfaceAppearance } from './surface-geometry';
 import { transferAppearance } from './transfer-appearance';
 
@@ -67,6 +68,50 @@ describe('MeshTinker geometry', () => {
     expect(result.inflation?.volume).toBeGreaterThan(100);
     expect(result.diagnostics.solids).toBe(2);
     await expect(operate(result.mesh, { kind: 'merge' })).rejects.toThrow('No solids share volume.');
+  });
+
+  it('separates crossing triangle edges without undoing tangential motion', () => {
+    const previous = Float64Array.of(
+      -2, -2, 0, 2, -2, 0, 0, 2, 0,
+      -3, 0, 1, 3, 0, 1, 0, 0, 3,
+    );
+    const positions = previous.slice();
+    for (const vertex of [3, 4, 5]) {
+      positions[vertex * 3] += .4;
+      positions[vertex * 3 + 2] -= 1.05;
+    }
+    const indices = Uint32Array.of(0, 1, 2, 3, 4, 5);
+    const adjacent = [new Set([0, 1, 2]), new Set([3, 4, 5])];
+    const collision = inflationCollisions(positions, indices, Array.from({ length: 6 }, (_, index) => adjacent[Math.floor(index / 3)]));
+    const mass = new Float64Array(6).fill(1);
+    try {
+      expect(collision.intersects()).toBe(true);
+      collision.separate(previous, mass, .14);
+      expect(collision.intersects()).toBe(true);
+      expect(collision.resolveCrossings(previous, mass)).toBe(true);
+      expect(collision.intersects()).toBe(false);
+      expect(positions[9]).toBeCloseTo(previous[9] + .4);
+      expect(positions[12]).toBeCloseTo(previous[12] + .4);
+    } finally {
+      collision.dispose();
+    }
+  });
+
+  it('resolves a crossing while preserving a common triangle corner', () => {
+    const previous = Float64Array.of(-2, -2, 0, 2, -2, 0, 0, 2, 0, -2, -1, 1, 2, -1, 1);
+    const positions = previous.slice();
+    positions[11] = -.1;
+    positions[14] = .3;
+    const indices = Uint32Array.of(0, 1, 2, 2, 3, 4);
+    const collision = inflationCollisions(positions, indices, []);
+    try {
+      expect(collision.intersects()).toBe(true);
+      expect(collision.resolveCrossings(previous, new Float64Array(5).fill(1))).toBe(true);
+      expect(collision.intersects()).toBe(false);
+      expect(positions.slice(6, 9)).toEqual(previous.slice(6, 9));
+    } finally {
+      collision.dispose();
+    }
   });
 
   it('can rebuild the simulation mesh while retaining projected materials', async () => {

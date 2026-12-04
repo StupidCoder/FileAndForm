@@ -104,8 +104,10 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    subdivision. Adjust the smoothing strength, crease angle, and open
    boundary behavior in Prepare. Each pass preserves the texture layout.
 3. **Tinker** inflates or deflates the posed, closed mesh. Adjust target volume,
-   stretch resistance, and bending resistance. The preview stops when surface
-   contact limits the deformation. Apply the result or reset the preview.
+   stretch resistance, and bending resistance. Contact constrains the local
+   deformation while surfaces can still slide. If the solver cannot resolve
+   an overlap, the preview shows the last accepted volume. Apply the result
+   or reset the preview.
    Subdivision in Prepare can help coarse meshes bend more smoothly. Rebuilding
    the simulation mesh can help when narrow seams or uneven triangles block
    movement. It can soften small details and reprojects the original textures.

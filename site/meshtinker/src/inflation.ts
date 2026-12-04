@@ -78,7 +78,7 @@ function hingeSolver(positions: Float64Array, mass: Float64Array) {
   }
   return {
     angle: hingeAngle,
-    project(h: Edge, compliance: number) {
+    project(h: Edge, compliance: number, relaxation: number) {
       const angle = hingeAngle(h);
       const edgeLength = edge.length(), lengthSquared = edgeLength * edgeLength;
       const squareA = normalA.lengthSq(), squareB = normalB.lengthSq();
@@ -92,7 +92,7 @@ function hingeSolver(positions: Float64Array, mass: Float64Array) {
       let weight = compliance;
       for (let i = 0; i < 4; i++) weight += mass[p[i] / 3] * gradients[i].lengthSq();
       const difference = MathUtils.euclideanModulo(angle - h.restAngle + Math.PI, 2 * Math.PI) - Math.PI;
-      const impulse = (-difference - compliance * h.bend) / weight;
+      const impulse = (-difference - compliance * h.bend) / weight * relaxation;
       h.bend += impulse;
       for (let i = 0; i < 4; i++) {
         const at = p[i], amount = mass[at / 3] * impulse;
@@ -104,13 +104,13 @@ function hingeSolver(positions: Float64Array, mass: Float64Array) {
   };
 }
 
-function stretchEdge(positions: Float64Array, mass: Float64Array, edge: Edge, compliance: number) {
+function stretchEdge(positions: Float64Array, mass: Float64Array, edge: Edge, compliance: number, relaxation: number) {
   const { a, b, restLength } = edge;
   const x = positions[a] - positions[b], y = positions[a + 1] - positions[b + 1], z = positions[a + 2] - positions[b + 2];
   const length = Math.sqrt(x * x + y * y + z * z);
   if (length < 1e-10) return;
   const firstMass = mass[a / 3], secondMass = mass[b / 3];
-  const impulse = (restLength - length - compliance * edge.tension) / (firstMass + secondMass + compliance);
+  const impulse = (restLength - length - compliance * edge.tension) / (firstMass + secondMass + compliance) * relaxation;
   edge.tension += impulse;
   const fa = impulse * firstMass / length, fb = impulse * secondMass / length;
   positions[a] += x * fa; positions[a + 1] += y * fa; positions[a + 2] += z * fa;
@@ -199,20 +199,25 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings) {
   const previous = positions.slice();
   const goal = settings.volume / 100;
   const direction = Math.sign(goal - 1);
-  const increment = Math.abs(goal - 1) / (12 + Math.ceil(Math.abs(goal - 1) * 5));
+  // Use the same path for different targets so moving the slider farther
+  // does not change all of the earlier contact decisions.
+  const increment = .05;
   let reach = 1, step = increment;
   try {
     if (collision.intersects()) throw Error('The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.');
-    while (direction * (goal - reach) > 1e-7 && step >= increment / 16) {
+    while (direction * (goal - reach) > 1e-7 && step >= increment / 32) {
       const next = reach + direction * Math.min(step, Math.abs(goal - reach));
       for (const edge of edges) { edge.tension = 0; edge.bend = 0; }
+      // On a retry, reduce the elastic correction as well as the volume
+      // increment so the same fold is not forced through itself again.
+      const relaxation = step / increment;
       for (let iteration = 0; iteration < 8; iteration++) {
-        for (const edge of edges) stretchEdge(positions, inverseMass, edge, stretch);
-        for (const edge of edges) hinge.project(edge, bend);
+        for (const edge of edges) stretchEdge(positions, inverseMass, edge, stretch, relaxation);
+        for (const edge of edges) hinge.project(edge, bend, relaxation);
         for (const shell of shells) volume.project(shell, next);
         if (iteration === 3 || iteration === 7) collision.separate(previous, inverseMass, .14);
       }
-      if (collision.intersects()) {
+      if (!collision.resolveCrossings(previous, inverseMass)) {
         positions.set(previous);
         step /= 2;
         continue;

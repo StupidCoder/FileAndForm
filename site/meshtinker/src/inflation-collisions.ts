@@ -70,34 +70,53 @@ export function inflationCollisions(positions: Float64Array, indices: Uint32Arra
     tree.refit();
   }
 
+  function trianglesCross(first: Triangle, second: Triangle, i: number, j: number) {
+    const shared = sharedCorners(i, j);
+    if (shared === 3) return true;
+    first.getNormal(firstNormal);
+    second.getNormal(secondNormal);
+    if (!firstNormal.lengthSq() || !secondNormal.lengthSq()) return false;
+    const sideA = distanceToPlane(first, second, secondNormal, firstDistances);
+    if (sideA) return false;
+    const sideB = distanceToPlane(second, first, firstNormal, secondDistances);
+    if (sideB) return false;
+    const coplanar = firstDistances.every(value => !value) && secondDistances.every(value => !value);
+    if (coplanar) return overlapInPlane(first, second);
+    const crosses = (distances: number[]) => distances.some(value => value > 0) && distances.some(value => value < 0);
+    if (!crosses(firstDistances) && !crosses(secondDistances)) return false;
+    // Noncoplanar triangles that share an edge can only meet on that edge.
+    if (shared >= 2) return false;
+    line.crossVectors(firstNormal, secondNormal).normalize();
+    if (!line.lengthSq()) return false;
+    projectIntersection(first, firstDistances, firstRange);
+    projectIntersection(second, secondDistances, secondRange);
+    return Math.min(firstRange[1], secondRange[1]) - Math.max(firstRange[0], secondRange[0]) > epsilon;
+  }
+
+  function findCrossings(visit: (first: number, second: number) => boolean) {
+    sync();
+    return tree.bvhcast(tree, identity, {
+      intersectsTriangles: (first, second, i, j) => i < j && trianglesCross(first, second, i, j) && visit(i, j),
+    });
+  }
+
+  const resolveCrossing = crossingSolver(positions, indices, epsilon);
   return {
-    intersects() {
-      sync();
-      return tree.bvhcast(tree, identity, {
-        intersectsTriangles(first, second, i, j) {
-          if (i >= j) return false;
-          const shared = sharedCorners(i, j);
-          if (shared === 3) return true;
-          first.getNormal(firstNormal);
-          second.getNormal(secondNormal);
-          if (!firstNormal.lengthSq() || !secondNormal.lengthSq()) return false;
-          const sideA = distanceToPlane(first, second, secondNormal, firstDistances);
-          if (sideA) return false;
-          const sideB = distanceToPlane(second, first, firstNormal, secondDistances);
-          if (sideB) return false;
-          const coplanar = firstDistances.every(value => !value) && secondDistances.every(value => !value);
-          if (coplanar) return overlapInPlane(first, second);
-          const crosses = (distances: number[]) => distances.some(value => value > 0) && distances.some(value => value < 0);
-          if (!crosses(firstDistances) && !crosses(secondDistances)) return false;
-          // Noncoplanar triangles that share an edge can only meet on that edge.
-          if (shared >= 2) return false;
-          line.crossVectors(firstNormal, secondNormal).normalize();
-          if (!line.lengthSq()) return false;
-          projectIntersection(first, firstDistances, firstRange);
-          projectIntersection(second, secondDistances, secondRange);
-          return Math.min(firstRange[1], secondRange[1]) - Math.max(firstRange[0], secondRange[0]) > epsilon;
-        },
-      });
+    intersects: () => findCrossings(() => true),
+
+    resolveCrossings(previous: Float64Array, inverseMass: Float64Array) {
+      // A triangle can cross another at two edges without putting a vertex
+      // close to the opposing face. Resolve those pairs before reducing the step.
+      for (let sweep = 0; sweep < 20; sweep++) {
+        const pairs: [number, number][] = [];
+        findCrossings((a, b) => {
+          pairs.push([a, b]);
+          return pairs.length >= 256;
+        });
+        if (!pairs.length) return true;
+        for (const [a, b] of pairs) resolveCrossing(a, b, previous, inverseMass);
+      }
+      return !findCrossings(() => true);
     },
 
     separate(previous: Float64Array, inverseMass: Float64Array, clearance: number) {
@@ -151,5 +170,95 @@ export function inflationCollisions(positions: Float64Array, indices: Uint32Arra
       }
     },
     dispose: () => geometry.dispose(),
+  };
+}
+
+
+// Choose a separating plane that worked on the last accepted surface. Project
+// only the offending separation along its normal, leaving sliding unrestricted.
+function crossingSolver(positions: Float64Array, indices: Uint32Array, epsilon: number) {
+  const before = [new Triangle(), new Triangle()];
+  const edges = Array.from({ length: 2 }, () => Array.from({ length: 3 }, () => new Vector3()));
+  const normals = [new Vector3(), new Vector3()];
+  const axis = new Vector3(), direction = new Vector3(), point = new Vector3();
+  const ids = [[0, 0, 0], [0, 0, 0]];
+
+  return (a: number, b: number, previous: Float64Array, inverseMass: Float64Array) => {
+    const faces = [a, b];
+    for (let side = 0; side < 2; side++) {
+      const corners = [before[side].a, before[side].b, before[side].c];
+      for (let k = 0; k < 3; k++) {
+        const vertex = indices[faces[side] * 3 + k];
+        ids[side][k] = vertex;
+        corners[k].fromArray(previous, vertex * 3);
+      }
+      before[side].getNormal(normals[side]);
+      for (let k = 0; k < 3; k++) edges[side][k].subVectors(corners[(k + 1) % 3], corners[k]).normalize();
+    }
+
+    const shared = ids[0].filter(vertex => ids[1].includes(vertex));
+    let best = Infinity, gap = 0;
+    function consider() {
+      if (axis.lengthSq() < 1e-14) return;
+      axis.normalize();
+      const p = before[0], q = before[1];
+      const pa = [p.a.dot(axis), p.b.dot(axis), p.c.dot(axis)];
+      const qa = [q.a.dot(axis), q.b.dot(axis), q.c.dot(axis)];
+      const forward = Math.min(...qa) - Math.max(...pa);
+      const reverse = Math.min(...pa) - Math.max(...qa);
+      const separation = Math.max(forward, reverse);
+      if (separation < -epsilon) return;
+      if (reverse > forward) axis.negate();
+      const first = ids[0].map(vertex => point.fromArray(positions, vertex * 3).dot(axis));
+      const second = ids[1].map(vertex => point.fromArray(positions, vertex * 3).dot(axis));
+      const clearance = shared.length ? 0 : Math.min(Math.max(4 * epsilon, separation), 1e-3);
+      const penetration = clearance + Math.max(...first) - Math.min(...second);
+      if (penetration < best) {
+        best = penetration;
+        gap = clearance;
+        direction.copy(axis);
+      }
+    }
+
+    for (let side = 0; side < 2; side++) {
+      axis.copy(normals[side]); consider();
+      // Coplanar pairs can separate on an axis in their plane.
+      for (const edge of edges[side]) { axis.crossVectors(edge, normals[side]); consider(); }
+    }
+    for (const first of edges[0]) for (const second of edges[1]) { axis.crossVectors(first, second); consider(); }
+    if (!Number.isFinite(best)) return;
+    if (shared.length === 1) {
+      // A shared corner belongs on both sides of the plane. Treat it as the
+      // pivot instead of letting the two triangles pull it in opposite directions.
+      const pivot = point.fromArray(positions, shared[0] * 3).dot(direction);
+      for (let side = 0; side < 2; side++) {
+        const outward = side === 0 ? -1 : 1;
+        for (const vertex of ids[side]) {
+          if (vertex === shared[0]) continue;
+          const i = vertex * 3;
+          point.fromArray(positions, i);
+          const correction = 4 * epsilon - outward * (point.dot(direction) - pivot);
+          if (correction <= 0) continue;
+          point.addScaledVector(direction, outward * correction).toArray(positions, i);
+        }
+      }
+      return;
+    }
+    if (best <= 0) return;
+
+    // Solve the unilateral plane constraint for the active corner pairs.
+    // Rechecking all corners also handles crossed edges and near-parallel faces.
+    for (const first of ids[0]) for (const second of ids[1]) {
+      if (first === second) continue;
+      const i = first * 3, j = second * 3;
+      const penetration = gap + point.fromArray(positions, i).dot(direction) - point.fromArray(positions, j).dot(direction);
+      if (penetration <= 0) continue;
+      const impulse = penetration / (inverseMass[first] + inverseMass[second]);
+      for (let axis = 0; axis < 3; axis++) {
+        const offset = direction.getComponent(axis) * impulse;
+        positions[i + axis] -= inverseMass[first] * offset;
+        positions[j + axis] += inverseMass[second] * offset;
+      }
+    }
   };
 }
