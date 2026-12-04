@@ -1,11 +1,11 @@
 import { BufferGeometry, Color, Group, InstancedMesh, Matrix4, Mesh, MeshPhysicalMaterial,
   ShapeUtils, Vector2, type Material } from 'three';
-import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { brickHeight, brickPitch, studHeight, studRadius, type Brick, type BrickLayout } from './brickify';
 import { indexedGeometry } from './mesh';
 
 export function brickGeometry(width: number, depth: number) {
   const positions: number[] = [], indices: number[] = [];
+  const studStrips: { start: number; end: number; x: number; z: number; slope: number }[] = [];
   const halfWidth = (width * brickPitch - .2) / 2, halfDepth = (depth * brickPitch - .2) / 2;
   const bevel = .22;
 
@@ -60,28 +60,46 @@ export function brickGeometry(width: number, depth: number) {
   face(ceiling, [], false);
 
   const feet: Ring[] = [];
+  const studBevel = .15;
   for (let z = 0; z < depth; z++) for (let x = 0; x < width; x++) {
+    const centerX = (x + .5 - width / 2) * brickPitch;
+    const centerZ = (z + .5 - depth / 2) * brickPitch;
     function circle(radius: number) {
       return Array.from({ length: 16 }, (_, i) => {
         const angle = 2 * Math.PI * i / 16;
-        return new Vector2((x + .5 - width / 2) * brickPitch + radius * Math.cos(angle),
-          (z + .5 - depth / 2) * brickPitch + radius * Math.sin(angle));
+        return new Vector2(centerX + radius * Math.cos(angle), centerZ + radius * Math.sin(angle));
       });
     }
     const base = ring(circle(studRadius), brickHeight);
-    const shoulder = ring(base.outline, brickHeight + studHeight - .15);
-    const crown = ring(circle(studRadius - .15), brickHeight + studHeight);
+    const shoulder = ring(base.outline, brickHeight + studHeight - studBevel);
+    const crown = ring(circle(studRadius - studBevel), brickHeight + studHeight);
+    const wallStart = indices.length;
     sides(base, shoulder);
+    const bevelStart = indices.length;
     sides(shoulder, crown);
+    studStrips.push({ start: wallStart, end: bevelStart, x: centerX, z: centerZ, slope: 0 },
+      { start: bevelStart, end: indices.length, x: centerX, z: centerZ, slope: 1 });
     face(crown, [], true);
     feet.push(base);
   }
   face(top, feet, true);
 
-  const geometry = indexedGeometry({ positions: Float32Array.from(positions), indices: Uint32Array.from(indices) });
-  const roundedNormals = toCreasedNormals(geometry, Math.PI / 3);
-  if (roundedNormals !== geometry) geometry.dispose();
-  return roundedNormals;
+  const indexed = indexedGeometry({ positions: Float32Array.from(positions), indices: Uint32Array.from(indices) });
+  const geometry = indexed.toNonIndexed();
+  indexed.dispose();
+  // Give each planar face its own normals. Only the circular strips need
+  // smooth radial normals, with the rim tilted to follow its 45° bevel.
+  geometry.computeVertexNormals();
+  const vertices = geometry.getAttribute('position'), normals = geometry.getAttribute('normal');
+  for (const { start, end, x, z, slope } of studStrips) {
+    const horizontal = 1 / Math.hypot(1, slope);
+    for (let corner = start; corner < end; corner++) {
+      const dx = vertices.getX(corner) - x, dz = vertices.getZ(corner) - z;
+      const scale = horizontal / Math.hypot(dx, dz);
+      normals.setXYZ(corner, dx * scale, slope * horizontal, dz * scale);
+    }
+  }
+  return geometry;
 }
 
 export function brickObjects(layout: BrickLayout, instanced: boolean) {

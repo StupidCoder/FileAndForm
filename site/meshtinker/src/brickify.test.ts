@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BoxGeometry, ClampToEdgeWrapping, Matrix3, Vector3 } from 'three';
+import { BoxGeometry, ClampToEdgeWrapping, Matrix3, Triangle, Vector3 } from 'three';
 import { brickGeometry } from './brick-geometry';
 import { brickify, brickHeight, brickPitch, legoBrickColors, studHeight } from './brickify';
 import { bounds, fromGeometry, weld } from './mesh';
@@ -53,6 +53,40 @@ describe('Brickify', () => {
     expect(size.y).toBeCloseTo(brickHeight + studHeight, 4);
     expect(size.z).toBeCloseTo(depth * brickPitch - .2, 4);
     expect(await operate(mesh, { kind: 'inspect' })).toMatchObject({ diagnostics: { solids: 1, open: 0, branching: 0 } });
+    geometry.dispose();
+  });
+
+  it('keeps brick faces and stud caps flat while shading the stud walls radially', () => {
+    const geometry = brickGeometry(1, 1);
+    const positions = geometry.getAttribute('position');
+    const normals = geometry.getAttribute('normal');
+    const triangle = new Triangle(), expected = new Vector3(), actual = new Vector3();
+    let capTriangles = 0, wallTriangles = 0, bodyTriangles = 0;
+    for (let i = 0; i < positions.count; i += 3) {
+      triangle.a.fromBufferAttribute(positions, i);
+      triangle.b.fromBufferAttribute(positions, i + 1);
+      triangle.c.fromBufferAttribute(positions, i + 2);
+      const top = Math.max(triangle.a.y, triangle.b.y, triangle.c.y);
+      const bottom = Math.min(triangle.a.y, triangle.b.y, triangle.c.y);
+      const isBody = top <= brickHeight + 1e-5;
+      const isCap = bottom >= brickHeight + studHeight - 1e-5;
+      if (isBody || isCap) {
+        if (isBody) bodyTriangles++;
+        if (isCap) capTriangles++;
+        triangle.getNormal(expected);
+      } else if (top < brickHeight + studHeight - 1e-5) wallTriangles++;
+
+      for (let corner = i; corner < i + 3; corner++) {
+        if (!isBody && !isCap) {
+          expected.set(positions.getX(corner), 0, positions.getZ(corner)).normalize();
+          if (top >= brickHeight + studHeight - 1e-5) expected.setY(1).normalize();
+        }
+        expect(actual.fromBufferAttribute(normals, corner).distanceTo(expected)).toBeLessThan(1e-6);
+      }
+    }
+    expect(bodyTriangles).toBeGreaterThan(0);
+    expect(capTriangles).toBeGreaterThan(0);
+    expect(wallTriangles).toBeGreaterThan(0);
     geometry.dispose();
   });
 });
