@@ -84,9 +84,10 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
 2. **Prepare** checks the placed mesh for topology problems. **Inspect
    problems** highlights open edges, face direction conflicts, and branching
    edges. Select a group to zoom in. Correct face directions or fill individual
-   closed openings to keep the original surfaces and textures. New patch faces
-   use a neutral material. **Solidify** previews thickness on an open sheet,
-   preserving its textured faces and closing the rim. It can also join the
+   closed openings to keep the original surfaces and textures. Each patch triangle
+   samples a single material and texture island from the opening's rim.
+   **Solidify** previews thickness on an open sheet and carries each boundary
+   edge's material, UVs and vertex colors onto the new rim. It can also join the
    sheet to overlapping closed solids. A patch can overlap a separate closed
    shell while keeping the parts separate. **Rebuild solid** is available for
    more extensive repairs. Prepare also offers simplification and four-way subdivision.

@@ -224,6 +224,11 @@ describe('MeshTinker geometry', () => {
     const geometry = new BoxGeometry(50, 40, 30);
     const indices = cube.indices.slice(0, -6);
     const appearance = surfaceAppearance(geometry, indices);
+    const uvs = appearance.attributes.uv.array;
+    for (let corner = 0; corner < indices.length; corner++) {
+      const material = appearance.materials[Math.floor(corner / 3)];
+      uvs[corner * 2] = .2 * material + .1 * uvs[corner * 2];
+    }
     const source = { ...cube, indices, appearance };
     const inspection = await operate(source, { kind: 'issues' });
     if (inspection.kind !== 'issues') throw Error('Expected mesh problems');
@@ -237,8 +242,17 @@ describe('MeshTinker geometry', () => {
     expect(bounds(result.mesh)).toEqual(bounds(source));
     const { materials, attributes } = result.mesh.appearance!;
     expect(materials.slice(0, -2)).toEqual(appearance.materials);
-    expect(materials.slice(-2)).toEqual(Int32Array.of(-1, -1));
     expect(attributes.uv.array.slice(0, indices.length * 2)).toEqual(appearance.attributes.uv.array);
+    for (let face = materials.length - 2; face < materials.length; face++) {
+      const material = materials[face];
+      expect(material).toBeGreaterThanOrEqual(0);
+      expect(material).toBeLessThan(4);
+      for (let corner = 0; corner < 3; corner++) {
+        const u = attributes.uv.array[face * 6 + corner * 2];
+        expect(u).toBeGreaterThanOrEqual(.2 * material - 1e-6);
+        expect(u).toBeLessThanOrEqual(.2 * material + .1 + 1e-6);
+      }
+    }
     geometry.dispose();
   });
 
@@ -289,9 +303,21 @@ describe('MeshTinker geometry', () => {
     expect(result.diagnostics).toEqual({ triangles: 12, open: 0, branching: 0, solids: 1 });
     expect(result.mesh.positions.slice(0, source.positions.length)).toEqual(source.positions);
     expect(result.mesh.positions[14]).toBeLessThan(0);
-    expect(result.mesh.appearance?.materials).toEqual(Int32Array.of(1, 2, 1, 2, -1, -1, -1, -1, -1, -1, -1, -1));
-    expect(result.mesh.appearance?.attributes.uv.array.slice(0, 18))
+    const { materials, attributes } = result.mesh.appearance!;
+    expect(materials).toEqual(Int32Array.of(1, 2, 1, 2, 1, 1, 1, 1, 2, 2, 2, 2));
+    expect(attributes.uv.array.slice(0, 18))
       .toEqual(Float32Array.of(...source.appearance.attributes.uv.array, 0, 0, 1, 1, 1, 0));
+    // Both layers of each rim triangle use the corresponding UV endpoint on
+    // the original face, including the discontinuity at the shared corner.
+    expect(attributes.uv.array.slice(24)).toEqual(Float32Array.of(
+      1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0,
+      1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1,
+      0, 1, .8, .8, .8, .8, 0, 1, .8, .8, 0, 1,
+      .2, .2, 0, 1, 0, 1, .2, .2, 0, 1, .2, .2,
+    ));
+    const rimNormal = attributes.normal.array.slice(36, 39);
+    expect(rimNormal[1]).toBeLessThan(-.9);
+    expect(Math.hypot(...rimNormal)).toBeCloseTo(1);
   });
 
   it('joins a thickened sheet to an overlapping solid while preserving their material and texture coordinates', async () => {
@@ -316,10 +342,9 @@ describe('MeshTinker geometry', () => {
     if (joined.kind !== 'mesh') throw Error('Expected the joined mesh');
     expect(joined.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 2 });
     const { materials, attributes: joinedAttributes } = joined.mesh.appearance!;
-    expect(new Set(materials)).toEqual(new Set([1, 2, 3, -1]));
+    expect(new Set(materials)).toEqual(new Set([1, 2, 3]));
     expect(materials.filter(material => material === 3)).toHaveLength(12);
     materials.forEach((material, face) => {
-      if (material === -1) return;
       const expected = material === 1 ? .25 : material === 2 ? .75 : .9;
       for (const uv of joinedAttributes.uv.array.subarray(face * 6, face * 6 + 6)) expect(uv).toBeCloseTo(expected);
     });

@@ -1,6 +1,7 @@
 import { Box3, Line3, Plane, ShapeUtils, Vector2, Vector3 } from 'three';
 import { ExtendedTriangle, MeshBVH } from 'three-mesh-bvh';
 import { compact, edgeKey, indexedGeometry, toGeometry, type Appearance, type MeshData } from './mesh';
+import { textureCharts } from './transfer-appearance';
 
 export type MeshIssue = {
   kind: 'open' | 'winding' | 'branching';
@@ -212,7 +213,19 @@ function triangleNormal(positions: Float32Array, indices: ArrayLike<number>) {
   return b.sub(a).cross(c.sub(a)).normalize();
 }
 
-function editedAppearance(input: MeshData, mesh: MeshData, parents?: number[], flips?: Int8Array): Appearance {
+type CornerSample = readonly [from: number, to: number, fraction: number];
+type FaceSamples = { material: number; corners: readonly CornerSample[] };
+
+const exactCorner = (index: number): CornerSample => [index, index, 0];
+
+function sourceEdgeCorners({ corners: [corner] }: Edge, parents?: number[]) {
+  const face = Math.floor(corner / 3);
+  const from = (parents?.[face] ?? face) * 3 + corner % 3;
+  return [from, nextCorner(from)] as const;
+}
+
+function editedAppearance(input: MeshData, mesh: MeshData, parents?: number[], flips?: Int8Array,
+    generated?: ReadonlyMap<number, FaceSamples>): Appearance {
   const incoming = input.appearance;
   const materials = new Int32Array(mesh.indices.length / 3).fill(-1);
   const attributes: Appearance['attributes'] = {};
@@ -221,20 +234,29 @@ function editedAppearance(input: MeshData, mesh: MeshData, parents?: number[], f
   attributes.normal ??= { itemSize: 3, array: new Float32Array(mesh.indices.length * 3) };
   const n = new Vector3(), faceNormal = new Vector3();
   for (let face = 0; face < materials.length; face++) {
-    const parent = parents ? parents[face] ?? -1 : face < input.indices.length / 3 ? face : -1;
+    const samples = generated?.get(face);
+    const parent = samples ? -1 : parents ? parents[face] ?? -1 : face < input.indices.length / 3 ? face : -1;
     const existing = parent >= 0;
     const flipped = !!flips?.[face];
-    if (existing && incoming) materials[face] = incoming.materials[parent];
+    if (samples) materials[face] = samples.material;
+    else if (existing && incoming) materials[face] = incoming.materials[parent];
     if (!existing || flipped || !incoming?.attributes.normal)
       faceNormal.copy(triangleNormal(mesh.positions, mesh.indices.subarray(face * 3, face * 3 + 3)));
     for (let corner = 0; corner < 3; corner++) {
       const from = parent * 3 + (flipped && corner ? 3 - corner : corner);
       const to = face * 3 + corner;
       for (const [name, { array, itemSize }] of Object.entries(attributes)) {
-        const data = existing ? incoming?.attributes[name]?.array : undefined;
-        if (data) array.set(data.subarray(from * itemSize, (from + 1) * itemSize), to * itemSize);
+        const data = incoming?.attributes[name]?.array;
+        if (existing && data) array.set(data.subarray(from * itemSize, (from + 1) * itemSize), to * itemSize);
+        else if (samples && data && name !== 'normal') {
+          const [a, b, fraction] = samples.corners[corner];
+          for (let channel = 0; channel < itemSize; channel++) {
+            const start = data[a * itemSize + channel], end = data[b * itemSize + channel];
+            array[to * itemSize + channel] = start + (end - start) * fraction;
+          }
+        }
         if (name === 'normal') {
-          if (!data) faceNormal.toArray(array, to * 3);
+          if (!existing || !data) faceNormal.toArray(array, to * 3);
           else if (flipped && n.fromArray(array, to * 3).dot(faceNormal) < 0) n.negate().toArray(array, to * 3);
         }
       }
@@ -255,12 +277,6 @@ export function orientMeshFaces(input: MeshData, topology: MeshData, parents?: n
   });
   const result = { positions: topology.positions, indices };
   return { ...result, appearance: editedAppearance(input, result, parents, flips) };
-}
-
-function openingVertices(mesh: MeshData, issue: number) {
-  const group = issueGroups(mesh)[issue];
-  if (!group?.boundary) throw Error('This opening does not have a single closed boundary.');
-  return group.boundary;
 }
 
 function crossesSegments(a: Vector2, b: Vector2, c: Vector2, d: Vector2, tolerance: number) {
@@ -335,9 +351,70 @@ function onlyCrossesSeparateSolids(mesh: MeshData, crossings: ReadonlySet<number
   return true;
 }
 
+// Paint a patch from its rim. Every triangle stays in one material and
+// texture chart, even when the opening crosses a UV seam.
+function patchSamples(input: MeshData, topology: MeshData, boundaryEdges: Edge[], patch: number[], parents?: number[]) {
+  const { appearance } = input;
+  if (!appearance) return undefined;
+  const charts = textureCharts(input);
+  const edges = boundaryEdges.flatMap(edge => {
+    const [from, to] = sourceEdgeCorners(edge, parents);
+    const face = Math.floor(from / 3), material = appearance.materials[face];
+    if (material < 0) return [];
+    return [{ ...edge, from, to, material, chart: charts?.[face] ?? material }];
+  });
+  const result = new Map<number, FaceSamples>();
+  if (!edges.length) return result;
+  const adjacent = new Map<number, typeof edges>();
+  const chartEdges = new Map<number, typeof edges>();
+  for (const edge of edges) {
+    for (const vertex of [edge.a, edge.b]) {
+      const list = adjacent.get(vertex);
+      if (list) list.push(edge);
+      else adjacent.set(vertex, [edge]);
+    }
+    const list = chartEdges.get(edge.chart);
+    if (list) list.push(edge);
+    else chartEdges.set(edge.chart, [edge]);
+  }
+
+  const line = new Line3(), projected = new Vector3();
+  const point = (vertex: number) => new Vector3().fromArray(topology.positions, vertex * 3);
+  function useEdge(edge: Edge) {
+    return line.set(point(edge.a), point(edge.b));
+  }
+  function nearestEdge(candidates: typeof edges, position: Vector3) {
+    let best = candidates[0], distance = Infinity;
+    for (const edge of candidates) {
+      const error = useEdge(edge).closestPointToPoint(position, true, projected).distanceToSquared(position);
+      if (error < distance) { best = edge; distance = error; }
+    }
+    return best;
+  }
+
+  for (let i = 0; i < patch.length; i += 3) {
+    const vertices = patch.slice(i, i + 3);
+    const touching = vertices.flatMap(vertex => adjacent.get(vertex) ?? []);
+    const border = touching.filter(edge => vertices.includes(edge.a) && vertices.includes(edge.b));
+    const center = point(vertices[0]).add(point(vertices[1])).add(point(vertices[2])).multiplyScalar(1 / 3);
+    const anchor = nearestEdge(border.length ? border : touching.length ? touching : edges, center);
+    const corners = vertices.map(vertex => {
+      const edge = vertex === anchor.a || vertex === anchor.b ? anchor : adjacent.get(vertex)?.find(edge => edge.chart === anchor.chart);
+      if (edge) return exactCorner(vertex === edge.a ? edge.from : edge.to);
+      const position = point(vertex);
+      const nearest = nearestEdge(chartEdges.get(anchor.chart)!, position);
+      return [nearest.from, nearest.to, useEdge(nearest).closestPointToPointParameter(position, true)] as const;
+    });
+    result.set(topology.indices.length / 3 + i / 3, { material: anchor.material, corners });
+  }
+  return result;
+}
+
 export function fillMeshOpening(input: MeshData, topology: MeshData, issue: number,
     isClosedSolid: (part: MeshData) => boolean, parents?: number[]) {
-  const boundary = openingVertices(topology, issue).reverse();
+  const group = issueGroups(topology)[issue];
+  if (!group?.boundary) throw Error('This opening does not have a single closed boundary.');
+  const boundary = group.boundary.reverse();
   const points = boundary.map(vertex => new Vector3().fromArray(topology.positions, vertex * 3));
   const origin = points[0];
   const normal = new Vector3(), a = new Vector3(), b = new Vector3();
@@ -380,7 +457,9 @@ export function fillMeshOpening(input: MeshData, topology: MeshData, issue: numb
   indices.set(topology.indices);
   indices.set(patch, topology.indices.length);
   const result = { positions: topology.positions, indices };
-  return { mesh: { ...result, appearance: editedAppearance(input, result, parents) }, patchOverlapsSolid: crossings.size > 0 };
+  const samples = patchSamples(input, topology, group.edges, patch, parents);
+  return { mesh: { ...result, appearance: editedAppearance(input, result, parents, undefined, samples) },
+    patchOverlapsSolid: crossings.size > 0 };
 }
 
 
@@ -416,13 +495,23 @@ export function solidifyMeshSheet(input: MeshData, topology: MeshData, issue: nu
     shellIndices.set([part.indices[i] + frontCount, part.indices[i + 2] + frontCount, part.indices[i + 1] + frontCount], part.indices.length + i);
     flip[faces.length + i / 3] = 1;
   }
-  rim.forEach(({ a, b }, i) => {
+  const samples = new Map<number, FaceSamples>();
+  rim.forEach((edge, i) => {
+    const { a, b } = edge;
     shellIndices.set([b, a, a + frontCount, b, a + frontCount, b + frontCount], part.indices.length * 2 + i * 6);
+    if (!input.appearance) return;
+    const [from, to] = sourceEdgeCorners(edge, provenance);
+    const material = input.appearance.materials[Math.floor(from / 3)];
+    if (material < 0) return;
+    const aSample = exactCorner(from), bSample = exactCorner(to);
+    const face = faces.length * 2 + i * 2;
+    samples.set(face, { material, corners: [bSample, aSample, aSample] });
+    samples.set(face + 1, { material, corners: [bSample, aSample, bSample] });
   });
   const shell = { positions: shellPositions, indices: shellIndices };
   if (patchCrossings(shell, shell.indices, Math.max(1e-7, thickness * 1e-5), true).size)
     throw Error('This thickness makes the new shell intersect itself. Try a smaller thickness.');
-  return { shell: { ...shell, appearance: editedAppearance(input, shell, faceParents, flip) },
+  return { shell: { ...shell, appearance: editedAppearance(input, shell, faceParents, flip, samples) },
     otherFaces: components.filter((_, index) => index !== id) };
 }
 

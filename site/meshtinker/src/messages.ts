@@ -93,7 +93,7 @@ export const t = createTranslator({ de: {
   'Fill this opening': 'Diese Öffnung schließen',
   'More than two faces meet along each highlighted edge.': 'An jeder markierten Kante treffen mehr als zwei Flächen aufeinander.',
   'The faces on either side of these edges disagree about which side is outside.': 'Die Flächen an diesen Kanten sind unterschiedlich ausgerichtet.',
-  'Filling this opening adds a neutral patch along the highlighted rim.': 'Beim Schließen dieser Öffnung wird am markierten Rand eine Fläche mit neutralem Material eingefügt.',
+  'The patch inherits its appearance from the faces along the highlighted rim.': 'Die neue Fläche übernimmt das Aussehen der Flächen entlang des markierten Rands.',
   'These open edges do not form a single consistently oriented loop.': 'Diese offenen Kanten bilden keinen einzelnen, einheitlich ausgerichteten Ring.',
   'No edge faults found. The mesh needs a deeper topology check.': 'Keine Kantenfehler gefunden. Das Netz erfordert eine genauere Topologieprüfung.',
   'There are no face directions that can be corrected automatically.': 'Es lassen sich keine Flächenausrichtungen automatisch korrigieren.',

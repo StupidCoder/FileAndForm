@@ -36,7 +36,7 @@ export default function IssueInspector({ report, selected, disabled, canRepair, 
   const description = focus?.kind === 'branching' ? 'More than two faces meet along each highlighted edge.' :
     focus?.kind === 'winding' ? 'The faces on either side of these edges disagree about which side is outside.' :
     focus?.sheet ? 'Solidify adds thickness behind the existing surface and closes the rim.' :
-    focus?.loop ? 'Filling this opening adds a neutral patch along the highlighted rim.' :
+    focus?.loop ? 'The patch inherits its appearance from the faces along the highlighted rim.' :
     focus ? 'These open edges do not form a single consistently oriented loop.' : undefined;
   const locale = new Intl.NumberFormat(document.documentElement.lang);
   return <div id="meshtinker-issue-list" className="mesh-solid-list" role="group" aria-label={t('Mesh problems')}>

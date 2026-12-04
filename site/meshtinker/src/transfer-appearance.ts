@@ -9,8 +9,9 @@ function triangleAt(mesh: MeshData, face: number, target: Triangle) {
   return target;
 }
 
-function textureCharts(mesh: MeshData) {
-  const appearance = mesh.appearance!;
+export function textureCharts(mesh: MeshData) {
+  const appearance = mesh.appearance;
+  if (!appearance) return undefined;
   const channels = Object.entries(appearance.attributes).filter(([name]) => name.startsWith('uv')).map(([, property]) => property);
   if (!channels.length) return undefined;
   const nodes = Int32Array.from(appearance.materials, (_, face) => face);
@@ -57,8 +58,8 @@ function textureCharts(mesh: MeshData) {
 
 /**
  * Exact operations supply the parent face of each triangle. Geometry rebuilt
- * from scratch samples the closest source surface. A parent of -1 denotes a cap
- * or connector and gives it the fabrication material.
+ * from scratch samples the closest source surface. A parent of -1 gives the
+ * triangle the fabrication material, for example on cut faces or connectors.
  */
 export function transferAppearance(source: MeshData, result: MeshData, parents?: ArrayLike<number>): MeshData {
   const { appearance } = source;
