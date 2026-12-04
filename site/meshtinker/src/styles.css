@@ -118,3 +118,11 @@
   font-size: .9em;
   font-variant-numeric: tabular-nums;
 }
+.mesh-issue-label { display: inline-flex; gap: .45rem; align-items: center; }
+.mesh-issue-swatch {
+  width: .56rem;
+  height: .56rem;
+  flex: none;
+  border-radius: .13rem;
+  border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent);
+}

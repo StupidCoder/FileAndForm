@@ -1,0 +1,283 @@
+import { Box3, Line3, Plane, ShapeUtils, Vector2, Vector3 } from 'three';
+import { ExtendedTriangle, MeshBVH } from 'three-mesh-bvh';
+import { edgeKey, indexedGeometry, type Appearance, type MeshData } from './mesh';
+
+export type MeshIssue = {
+  kind: 'open' | 'winding' | 'branching';
+  segments: Float32Array;
+  loop: boolean;
+};
+
+type Edge = { a: number; b: number; corners: number[] };
+type IssueGroup = { kind: MeshIssue['kind']; edges: Edge[]; boundary?: number[] };
+
+function nextCorner(corner: number) {
+  return corner % 3 === 2 ? corner - 2 : corner + 1;
+}
+
+function meshEdges({ positions, indices }: MeshData) {
+  const edges = new Map<number, Edge>();
+  for (let corner = 0; corner < indices.length; corner++) {
+    const a = indices[corner], b = indices[nextCorner(corner)];
+    const key = edgeKey(a, b, positions.length / 3);
+    const edge = edges.get(key);
+    if (edge) edge.corners.push(corner);
+    else edges.set(key, { a, b, corners: [corner] });
+  }
+  return edges.values();
+}
+
+function boundaryLoop(edges: Edge[]) {
+  if (edges.length < 3) return undefined;
+  const next = new Map(edges.map(({ a, b }) => [a, b]));
+  if (next.size !== edges.length) return undefined;
+  const loop: number[] = [];
+  let vertex = edges[0].a;
+  while (next.has(vertex)) {
+    loop.push(vertex);
+    const following = next.get(vertex)!;
+    next.delete(vertex);
+    vertex = following;
+  }
+  return vertex === loop[0] && loop.length === edges.length ? loop : undefined;
+}
+
+function issueGroups(mesh: MeshData): IssueGroup[] {
+  const categories: Record<MeshIssue['kind'], Edge[]> = { open: [], winding: [], branching: [] };
+  for (const edge of meshEdges(mesh)) {
+    const { a, corners } = edge;
+    if (corners.length === 1) categories.open.push(edge);
+    else if (corners.length > 2) categories.branching.push(edge);
+    else if (mesh.indices[corners[1]] === a) categories.winding.push(edge);
+  }
+  const groups: IssueGroup[] = [];
+  for (const kind of ['open', 'winding', 'branching'] as const) {
+    const adjacent = new Map<number, Edge[]>();
+    const unseen = new Set(categories[kind]);
+    for (const edge of unseen) {
+      for (const vertex of [edge.a, edge.b]) {
+        const list = adjacent.get(vertex);
+        if (list) list.push(edge);
+        else adjacent.set(vertex, [edge]);
+      }
+    }
+    for (const edge of unseen) {
+      unseen.delete(edge);
+      const edges = [edge];
+      for (let i = 0; i < edges.length; i++) {
+        for (const vertex of [edges[i].a, edges[i].b]) {
+          for (const other of adjacent.get(vertex) ?? []) if (unseen.delete(other)) edges.push(other);
+          adjacent.delete(vertex);
+        }
+      }
+      groups.push({ kind, edges, boundary: kind === 'open' ? boundaryLoop(edges) : undefined });
+    }
+  }
+  return groups;
+}
+
+export function inspectMeshIssues(mesh: MeshData): MeshIssue[] {
+  return issueGroups(mesh).map(({ kind, edges, boundary }) => {
+    const segments = new Float32Array(edges.length * 6);
+    edges.forEach(({ a, b }, index) => {
+      segments.set(mesh.positions.subarray(a * 3, a * 3 + 3), index * 6);
+      segments.set(mesh.positions.subarray(b * 3, b * 3 + 3), index * 6 + 3);
+    });
+    return { kind, segments, loop: !!boundary };
+  });
+}
+
+// Propagate consistent winding through pairs of faces. For an orientable
+// component, choose the solution that changes the fewest existing faces.
+function windingFlips(mesh: MeshData) {
+  const { indices } = mesh;
+  const links = Array.from({ length: indices.length / 3 }, () => [] as { face: number; reverse: boolean }[]);
+  for (const { a, corners } of meshEdges(mesh)) {
+    if (corners.length !== 2) continue;
+    const first = Math.floor(corners[0] / 3), second = Math.floor(corners[1] / 3);
+    const reverse = indices[corners[1]] === a;
+    links[first].push({ face: second, reverse });
+    links[second].push({ face: first, reverse });
+  }
+  const flips = new Int8Array(links.length).fill(-1);
+  for (let seed = 0; seed < links.length; seed++) {
+    if (flips[seed] >= 0) continue;
+    const component = [seed];
+    flips[seed] = 0;
+    let orientable = true, count = 0;
+    for (let i = 0; i < component.length; i++) {
+      const current = component[i];
+      count += flips[current];
+      for (const { face, reverse } of links[current]) {
+        const expected = flips[current] ^ Number(reverse);
+        if (flips[face] < 0) {
+          flips[face] = expected;
+          component.push(face);
+        } else if (flips[face] !== expected) orientable = false;
+      }
+    }
+    for (const face of component) {
+      if (!orientable) flips[face] = 0;
+      else if (count > component.length / 2) flips[face] ^= 1;
+    }
+  }
+  return flips;
+}
+
+function triangleNormal(positions: Float32Array, indices: ArrayLike<number>) {
+  const a = new Vector3().fromArray(positions, indices[0] * 3);
+  const b = new Vector3().fromArray(positions, indices[1] * 3);
+  const c = new Vector3().fromArray(positions, indices[2] * 3);
+  return b.sub(a).cross(c.sub(a)).normalize();
+}
+
+function editedAppearance(input: MeshData, mesh: MeshData, parents?: number[], flips?: Int8Array): Appearance {
+  const incoming = input.appearance;
+  const oldFaces = parents?.length ?? input.indices.length / 3;
+  const materials = new Int32Array(mesh.indices.length / 3).fill(-1);
+  const attributes: Appearance['attributes'] = {};
+  for (const [name, { itemSize }] of Object.entries(incoming?.attributes ?? {}))
+    attributes[name] = { itemSize, array: new Float32Array(mesh.indices.length * itemSize).fill(name === 'color' ? 1 : 0) };
+  attributes.normal ??= { itemSize: 3, array: new Float32Array(mesh.indices.length * 3) };
+  const n = new Vector3(), faceNormal = new Vector3();
+  for (let face = 0; face < materials.length; face++) {
+    const parent = parents?.[face] ?? face;
+    const existing = face < oldFaces;
+    const flipped = !!flips?.[face];
+    if (existing && incoming) materials[face] = incoming.materials[parent];
+    if (!existing || flipped || !incoming?.attributes.normal)
+      faceNormal.copy(triangleNormal(mesh.positions, mesh.indices.subarray(face * 3, face * 3 + 3)));
+    for (let corner = 0; corner < 3; corner++) {
+      const from = parent * 3 + (flipped && corner ? 3 - corner : corner);
+      const to = face * 3 + corner;
+      for (const [name, { array, itemSize }] of Object.entries(attributes)) {
+        const data = existing ? incoming?.attributes[name]?.array : undefined;
+        if (data) array.set(data.subarray(from * itemSize, (from + 1) * itemSize), to * itemSize);
+        if (name === 'normal') {
+          if (!data) faceNormal.toArray(array, to * 3);
+          else if (flipped && n.fromArray(array, to * 3).dot(faceNormal) < 0) n.negate().toArray(array, to * 3);
+        }
+      }
+    }
+  }
+  return { materials, attributes };
+}
+
+export function orientMeshFaces(input: MeshData, topology: MeshData, parents?: number[], reverse = false): MeshData {
+  const flips = reverse ? new Int8Array(topology.indices.length / 3).fill(1) : windingFlips(topology);
+  if (!flips.some(flip => flip)) throw Error('There are no face directions that can be corrected automatically.');
+  const indices = topology.indices.slice();
+  flips.forEach((flip, face) => {
+    if (flip) {
+      const i = face * 3;
+      [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
+    }
+  });
+  const result = { positions: topology.positions, indices };
+  return { ...result, appearance: editedAppearance(input, result, parents, flips) };
+}
+
+function openingVertices(mesh: MeshData, issue: number) {
+  const group = issueGroups(mesh)[issue];
+  if (!group?.boundary) throw Error('This opening does not have a single closed boundary.');
+  return group.boundary;
+}
+
+function crossesSegments(a: Vector2, b: Vector2, c: Vector2, d: Vector2, tolerance: number) {
+  const area = (p: Vector2, q: Vector2, r: Vector2) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const sign = (value: number) => value > tolerance ? 1 : value < -tolerance ? -1 : 0;
+  if (Math.max(a.x, b.x) < Math.min(c.x, d.x) || Math.max(c.x, d.x) < Math.min(a.x, b.x) ||
+      Math.max(a.y, b.y) < Math.min(c.y, d.y) || Math.max(c.y, d.y) < Math.min(a.y, b.y)) return false;
+  return sign(area(a, b, c)) * sign(area(a, b, d)) <= 0 && sign(area(c, d, a)) * sign(area(c, d, b)) <= 0;
+}
+
+function coplanarOverlap(first: Vector3[], second: Vector3[], normal: Vector3, tolerance: number) {
+  const axis = new Vector3();
+  for (const triangle of [first, second]) {
+    for (let i = 0; i < 3; i++) {
+      axis.subVectors(triangle[(i + 1) % 3], triangle[i]).cross(normal).normalize();
+      const p = first.map(point => point.dot(axis)), q = second.map(point => point.dot(axis));
+      if (Math.min(Math.max(...p), Math.max(...q)) - Math.max(Math.min(...p), Math.min(...q)) <= tolerance) return false;
+    }
+  }
+  return true;
+}
+
+function patchCrossesMesh(mesh: MeshData, patch: number[], tolerance: number) {
+  const geometry = indexedGeometry(mesh);
+  try {
+    const bvh = new MeshBVH(geometry, { indirect: true });
+    const target = new Line3(), contact = new Line3(), plane = new Plane(), nearest = new Vector3();
+    const point = (index: number) => new Vector3().fromArray(mesh.positions, index * 3);
+    for (let i = 0; i < patch.length; i += 3) {
+      const face = patch.slice(i, i + 3);
+      const points = face.map(point);
+      const triangle = new ExtendedTriangle(points[0], points[1], points[2]);
+      triangle.getPlane(plane);
+      const box = new Box3().setFromPoints(points);
+      const crosses = bvh.shapecast({
+        intersectsBounds: bounds => bounds.intersectsBox(box),
+        intersectsTriangle: (other, index) => {
+          if (!triangle.intersectsTriangle(other, target, true)) return false;
+          const vertices = [other.a, other.b, other.c];
+          if (vertices.every(vertex => Math.abs(plane.distanceToPoint(vertex)) <= tolerance))
+            return coplanarOverlap(points, vertices, plane.normal, tolerance);
+          const shared = face.filter(v => mesh.indices[index * 3] === v || mesh.indices[index * 3 + 1] === v || mesh.indices[index * 3 + 2] === v);
+          if (!shared.length) return true;
+          const start = point(shared[0]);
+          if (shared.length === 1) return target.start.distanceTo(start) > tolerance || target.end.distanceTo(start) > tolerance;
+          contact.set(start, point(shared[1]));
+          return [target.start, target.end].some(end => contact.closestPointToPoint(end, true, nearest).distanceTo(end) > tolerance);
+        },
+      });
+      if (crosses) return true;
+    }
+    return false;
+  } finally { geometry.dispose(); }
+}
+
+export function fillMeshOpening(input: MeshData, topology: MeshData, issue: number, parents?: number[]): MeshData {
+  const boundary = openingVertices(topology, issue).reverse();
+  const points = boundary.map(vertex => new Vector3().fromArray(topology.positions, vertex * 3));
+  const origin = points[0];
+  const normal = new Vector3(), a = new Vector3(), b = new Vector3();
+  let diameter = 0;
+  for (let i = 0; i < points.length; i++) {
+    a.subVectors(points[i], origin);
+    diameter = Math.max(diameter, a.length());
+    normal.add(a.cross(b.subVectors(points[(i + 1) % points.length], origin)));
+  }
+  const tolerance = Math.max(1e-6 * diameter, 1e-7);
+  const areaTolerance = tolerance * diameter;
+  if (normal.length() <= areaTolerance) throw Error('This opening could not be triangulated safely.');
+  normal.normalize();
+  const seed = Math.abs(normal.x) < .8 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+  const u = seed.cross(normal).normalize();
+  const v = normal.clone().cross(u);
+  const projected = points.map(point => {
+    a.subVectors(point, origin);
+    return new Vector2(a.dot(u), a.dot(v));
+  });
+  for (let i = 0; i < projected.length; i++) {
+    const next = (i + 1) % projected.length;
+    for (let j = i + 2; j < projected.length; j++) {
+      const following = (j + 1) % projected.length;
+      if (i !== following && crossesSegments(projected[i], projected[next], projected[j], projected[following], areaTolerance))
+        throw Error('This opening could not be triangulated safely.');
+    }
+  }
+  const triangles = ShapeUtils.triangulateShape(projected, []);
+  if (triangles.length !== boundary.length - 2) throw Error('This opening could not be triangulated safely.');
+  const patch = triangles.flatMap(([i, j, k]) => {
+    const indices = [boundary[i], boundary[j], boundary[k]];
+    if (triangleNormal(topology.positions, indices).dot(normal) < 0) [indices[1], indices[2]] = [indices[2], indices[1]];
+    return indices;
+  });
+  if (patchCrossesMesh(topology, patch, tolerance))
+    throw Error('Filling this opening would intersect the existing surface.');
+  const indices = new Uint32Array(topology.indices.length + patch.length);
+  indices.set(topology.indices);
+  indices.set(patch, topology.indices.length);
+  const result = { positions: topology.positions, indices };
+  return { ...result, appearance: editedAppearance(input, result, parents) };
+}

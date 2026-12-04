@@ -3,8 +3,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { cutFrame, toGeometry, type CutSettings, type MeshData } from './mesh';
 import type { ModelPose } from './pose';
+import type { MeshIssue } from './mesh-inspection';
+import { issueColors } from './IssueInspector';
 import type { SolidPart } from './operations';
 import type { CutMesh } from './storage';
 import { fabricationMaterial, materialGeometry } from './surface-geometry';
@@ -31,11 +36,14 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   const pieceMaterials = new Map<THREE.Mesh, { material: THREE.Material | THREE.Material[]; solid?: number }>();
   let wireframe = false;
   let inspecting = false;
+  let activeIssues: MeshIssue[] | undefined;
+  let focusedIssue = -1;
   let selectedSolid = -1;
   const jointMaterials = [0xf6d16c, 0xee8054].map(color => new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false }));
   const jointGeometry = new THREE.SphereGeometry(1, 12, 8);
   const markers = new THREE.Group();
   const planeGroup = new THREE.Group();
+  const issueGroup = new THREE.Group();
   const pieces = new THREE.Group();
   const grid = new THREE.GridHelper(1, 20, 0x788b80, 0x788b80);
   const light = new THREE.DirectionalLight(0xffefd9, 2.4);
@@ -43,7 +51,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   const fill = new THREE.DirectionalLight(0xa6c8f3, .7);
   fill.position.set(-4, 2, -3);
   scene.add(new THREE.HemisphereLight(0xf4fafc, 0x576458, 1.8), light, fill, grid,
-    transform.getHelper(), markers, planeGroup, pieces);
+    transform.getHelper(), markers, planeGroup, pieces, issueGroup);
   const orientation = new THREE.Vector3(1, .7, 1.6).normalize();
   let reference: THREE.Object3D | undefined;
   let visiblePose: ModelPose | undefined;
@@ -167,6 +175,26 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
     }
   }
 
+  function clearIssueLines() {
+    for (const line of [...issueGroup.children] as LineSegments2[]) {
+      line.geometry.dispose();
+      line.material.dispose();
+      issueGroup.remove(line);
+    }
+  }
+
+  function focusIssue(issue: MeshIssue) {
+    const box = new THREE.Box3().setFromArray(issue.segments);
+    if (box.isEmpty()) return;
+    const target = box.getCenter(new THREE.Vector3());
+    const extent = Math.max(box.getSize(new THREE.Vector3()).length(), span * .035);
+    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect));
+    const direction = camera.position.clone().sub(orbit.target).normalize();
+    camera.position.copy(target).addScaledVector(direction, extent * .85 / Math.sin(halfFov));
+    orbit.target.copy(target);
+    orbit.update();
+  }
+
   return {
     fit,
     setJoint(index: number) {
@@ -225,6 +253,28 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       selectedSolid = index;
       updatePieceMaterials();
     },
+    showIssues(issues: MeshIssue[] | undefined, selected: number) {
+      if (issues !== activeIssues) {
+        clearIssueLines();
+        for (const issue of issues ?? []) {
+          const geometry = new LineSegmentsGeometry().setPositions(issue.segments);
+          const edge = new LineSegments2(geometry, new LineMaterial({
+            color: issueColors[issue.kind], linewidth: 2.5, transparent: true, depthTest: false, depthWrite: false,
+          }));
+          edge.renderOrder = 20;
+          issueGroup.add(edge);
+        }
+      }
+      issueGroup.children.forEach((element, index) => {
+        const { material } = element as LineSegments2;
+        material.linewidth = index === selected ? 4 : 2.5;
+        material.opacity = selected < 0 || selected === index ? 1 : .22;
+      });
+      if (issues?.[selected]) focusIssue(issues[selected]);
+      else if ((issues && !activeIssues) || focusedIssue >= 0) fit();
+      focusedIssue = selected;
+      activeIssues = issues;
+    },
     showPlane(settings?: CutSettings) {
       clearMeshes(planeGroup, true);
       if (!settings) return;
@@ -260,15 +310,17 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       grid.material.dispose();
       clearMeshes(pieces);
       clearMeshes(planeGroup, true);
+      clearIssueLines();
       renderer.dispose();
       renderer.domElement.remove();
     },
   };
 }
 
-export default function Viewport({ pose, source, mesh, cut, solids, settings, separation, size, selected, selectedSolid, title,
+export default function Viewport({ pose, source, mesh, cut, solids, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
   resetLabel, wireLabel, failedLabel, onJoint, onPose, onSolid }: {
   pose?: ModelPose; source?: boolean; mesh?: MeshData; cut?: CutMesh; solids?: SolidPart[]; settings?: CutSettings;
+  issues?: MeshIssue[]; selectedIssue: number;
   separation: number; size: number; selected: number; selectedSolid: number;
   title: string; resetLabel: string; wireLabel: string; failedLabel: string;
   onJoint: (index: number) => void; onPose: () => void; onSolid: (index: number) => void;
@@ -296,6 +348,7 @@ export default function Viewport({ pose, source, mesh, cut, solids, settings, se
   useEffect(() => state.current?.setJoint(selected), [selected]);
   useEffect(() => state.current?.setSolid(selectedSolid), [selectedSolid]);
   useEffect(() => state.current?.showPlane(settings), [settings, size]);
+  useEffect(() => state.current?.showIssues(issues, selectedIssue), [issues, selectedIssue]);
   useEffect(() => state.current?.setWireframe(wireframe), [wireframe]);
   return <section className={solids ? "mesh-viewport mesh-pick-solids" : "mesh-viewport"} aria-label={title}>
     <div className="mesh-canvas" ref={host}/>

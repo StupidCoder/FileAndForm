@@ -5,11 +5,15 @@ import { Matrix4, Vector3 } from 'three';
 import { compact, cutFrame, edgeIssues, weld, type CutSettings, type MeshData } from './mesh';
 import { transferAppearance } from './transfer-appearance';
 import { recalculateNormals } from './recalculate-normals';
+import { fillMeshOpening, inspectMeshIssues, orientMeshFaces, type MeshIssue } from './mesh-inspection';
 import { defaultSubdivision, subdivide, subdivideAppearance, type SubdivisionSettings } from './subdivision';
 import { voxelField } from './voxel';
 
 export type Operation = { kind: 'inspect' } |
   { kind: 'solids' } |
+  { kind: 'issues' } |
+  { kind: 'orient' } |
+  { kind: 'fill-opening'; issue: number } |
   { kind: 'repair'; detail: number; shell: boolean } |
   { kind: 'simplify'; percent: number; error: number } |
   { kind: 'subdivide'; settings?: SubdivisionSettings } |
@@ -17,13 +21,15 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
 
+export type IssueReport = { issues: MeshIssue[]; inward: boolean };
 export type SolidPart = { surfaces: MeshData[]; volume: number };
 export type Diagnostics = { triangles: number; open: number; branching: number; solids: number | null };
 type CutResult = { kind: 'cut'; parts: [MeshData, MeshData]; normal: [number, number, number] };
 export type Result =
   { kind: 'inspect'; diagnostics: Diagnostics } |
   { kind: 'solids'; solids: SolidPart[] } |
-  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics } |
+  { kind: 'issues'; report: IssueReport } |
+  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport } |
   CutResult |
   { kind: 'restore'; prepared?: MeshData; diagnostics?: Diagnostics; cut?: CutResult; issue?: string };
 
@@ -120,7 +126,7 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
     };
   }
   try {
-    const tracksFaces = !!input.appearance && operation.kind !== 'inspect' && operation.kind !== 'normals';
+    const tracksFaces = !!input.appearance && operation.kind !== 'inspect' && operation.kind !== 'normals' && operation.kind !== 'issues';
     const sourceId = tracksFaces && (operation.kind === 'cut' || operation.kind === 'repair' || operation.kind === 'solids') ? module.Manifold.reserveIDs(1) : undefined;
     // A rebuilt solid can have separate topological vertices at the same
     // coordinates. Keep its indices when Manifold already accepts them.
@@ -136,6 +142,26 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
       const model = solid ?? make(mesh, sourceId, sourceFaces);
       if (!usable(model)) throw Error('A closed mesh is required to inspect its solids.');
       return { kind: 'solids', solids: solidParts(model.decompose().map(own), input, sourceId) };
+    }
+    if (operation.kind === 'issues' || operation.kind === 'orient' || operation.kind === 'fill-opening') {
+      function report(topology: MeshData): IssueReport {
+        const issues = inspectMeshIssues(topology);
+        const shell = issues.length ? undefined : make(topology);
+        const inward = !!shell && shell.status() === 'NoError' && shell.volume() < 0 && shell.decompose().map(own).length === 1;
+        return { issues, inward };
+      }
+      const initial = report(mesh);
+      if (operation.kind === 'issues') return { kind: 'issues', report: initial };
+      const repaired = operation.kind === 'orient' ? orientMeshFaces(input, mesh, sourceFaces, initial.inward) :
+        fillMeshOpening(input, mesh, operation.issue, sourceFaces);
+      const diagnostics = inspect(repaired);
+      if (operation.kind === 'fill-opening') {
+        const before = edgeIssues(mesh);
+        const edgeCount = initial.issues[operation.issue].segments.length / 6;
+        if (diagnostics.open !== before.open - edgeCount || diagnostics.branching !== before.branching)
+          throw Error('This opening could not be triangulated safely.');
+      }
+      return { kind: 'mesh', mesh: repaired, diagnostics, report: report(repaired) };
     }
     if (operation.kind === 'repair') {
       const model = solid ?? make(mesh, sourceId, sourceFaces);

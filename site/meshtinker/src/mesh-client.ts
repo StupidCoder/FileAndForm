@@ -15,7 +15,7 @@ export function runMeshOperation(mesh: MeshData, operation: Operation) {
       worker.terminate();
       reject(Error(event.message || 'The mesh worker could not start.'));
     };
-    const input = operation.kind === 'inspect' ? { positions: mesh.positions, indices: mesh.indices } : mesh;
+    const input = operation.kind === 'inspect' || operation.kind === 'issues' ? { positions: mesh.positions, indices: mesh.indices } : mesh;
     worker.postMessage({ mesh: input, operation });
   });
   return { result, cancel: () => cancel() };

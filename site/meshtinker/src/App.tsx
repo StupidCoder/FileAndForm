@@ -9,10 +9,11 @@ import { loadModelSelection, modelSourceName, type PreparedModel } from '../../s
 import { bounds, type CutSettings, type MeshData } from './mesh';
 import { runMeshOperation } from './mesh-client';
 import { t } from './messages';
-import type { Diagnostics, Operation, Result, SolidPart } from './operations';
+import type { Diagnostics, IssueReport, Operation, Result, SolidPart } from './operations';
 import { applyPose, bakePose, createPose, pairedJoint, type ModelPose, type PoseEdits } from './pose';
 import { restoreProject, saveProject, type CutMesh, type Project, type WorkingMesh } from './storage';
 import Viewport from './Viewport';
+import IssueInspector from './IssueInspector';
 import { defaultSubdivision } from './subdivision';
 
 const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
@@ -61,6 +62,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [compare, setCompare] = useState(false);
   const [solidInspection, setSolidInspection] = useState<{ mesh: MeshData; solids: SolidPart[] }>();
   const [selectedSolid, setSelectedSolid] = useState(-1);
+  const [issueInspection, setIssueInspection] = useState<{ mesh: MeshData; report: IssueReport }>();
+  const [selectedIssue, setSelectedIssue] = useState(-1);
   const [detail, setDetail] = useState(96);
   const [shell, setShell] = useState(false);
   const [percent, setPercent] = useState(45);
@@ -83,6 +86,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const shownMesh = stage === 'prepare' && compare ? baked : data;
   const shownStats = stage === 'prepare' && compare ? diagnostics : stats;
   const visibleSolids = stage === 'prepare' && solidInspection?.mesh === shownMesh ? solidInspection?.solids : undefined;
+  const visibleIssues = stage === 'prepare' && issueInspection?.mesh === shownMesh ? issueInspection?.report : undefined;
   const shownClosed = shownStats && shownStats.solids !== null && shownStats.solids > 0;
   const closed = stats && stats.solids !== null && stats.solids > 0;
   const name = pose ? modelSourceName(pose.prepared.recipe.source, t) : '';
@@ -100,6 +104,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setDiagnostics(undefined);
     setCompare(false);
     setSolidInspection(undefined);
+    setIssueInspection(undefined);
     setCut(undefined);
     setCutOutdated(false);
     setError('');
@@ -210,6 +215,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     void running.result.then((result: Result) => {
       if (request.current !== running) return;
       if (result.kind === 'inspect') setDiagnostics(result.diagnostics);
+      if (result.kind === 'issues') {
+        setIssueInspection({ mesh: input, report: result.report });
+        setSelectedIssue(-1);
+      }
       if (result.kind === 'solids') {
         setSolidInspection({ mesh: input, solids: result.solids });
         setSelectedSolid(-1);
@@ -222,7 +231,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       }
       if (result.kind === 'mesh') {
         setMeshHistory(history => [...history.slice(-3), working]);
-        setWorking(result);
+        const { report, ...workingMesh } = result;
+        setWorking(workingMesh);
+        setIssueInspection(report && result.diagnostics.solids === null ? { mesh: result.mesh, report } : undefined);
+        setSelectedIssue(-1);
         setCompare(false);
         setSolidInspection(undefined);
         setCut(undefined);
@@ -265,6 +277,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setWorking(reset ? undefined : meshHistory.at(-1));
     setMeshHistory(reset ? [] : meshHistory.slice(0, -1));
     setSolidInspection(undefined);
+    setIssueInspection(undefined);
     setCut(undefined);
     setCutOutdated(false);
     if (!diagnostics && baked) perform(baked, { kind: 'inspect' });
@@ -363,6 +376,24 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                 <dt>{t('Open edges')}</dt><dd>{number.format(shownStats.open)}</dd>
                 <dt>{t('Branching edges')}</dt><dd>{number.format(shownStats.branching)}</dd>
               </dl>
+              {shownStats.solids === null && shownMesh && <>
+                <button type="button" className="suite-button" aria-expanded={!!visibleIssues}
+                  aria-controls={visibleIssues ? 'meshtinker-issue-list' : undefined} disabled={!visibleIssues && !!pending}
+                  onClick={() => {
+                    if (visibleIssues) {
+                      setIssueInspection(undefined);
+                      setError('');
+                    } else perform(shownMesh, { kind: 'issues' });
+                  }}>
+                  {t(visibleIssues ? 'Close problem inspector' : 'Inspect problems')}
+                </button>
+                {visibleIssues && <IssueInspector report={visibleIssues} selected={selectedIssue} disabled={!!pending}
+                  canRepair={!compare} error={error} select={index => {
+                    setSelectedIssue(index);
+                    setError('');
+                  }} orient={() => perform(shownMesh, { kind: 'orient' })}
+                  fill={() => perform(shownMesh, { kind: 'fill-opening', issue: selectedIssue })}/>}
+              </>}
               {shownClosed && shownStats.solids! > 1 && shownMesh && <>
                 <button type="button" className="suite-button" aria-expanded={!!visibleSolids}
                   aria-controls={visibleSolids ? 'meshtinker-solid-list' : undefined} disabled={!visibleSolids && !!pending}
@@ -467,14 +498,15 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           </> : <Action label="Download STL" disabled={disabled || exporting || cutOutdated} onClick={() => void download('stl')}/>}
           {exporting && <p role="status">{t('Exporting…')}</p>}
         </Section>}
-        {(error || saveError) && <div className="mesh-errors" role="alert">
-          {error && <p>{t(error)}</p>}{saveError && <p>{t(saveError)}</p>}
+        {((error && !visibleIssues) || saveError) && <div className="mesh-errors" role="alert">
+          {error && !visibleIssues && <p>{t(error)}</p>}{saveError && <p>{t(saveError)}</p>}
         </div>}
       </aside>
 
       <div className="mesh-preview">
         <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : shownMesh}
           solids={visibleSolids} selectedSolid={selectedSolid} onSolid={setSelectedSolid}
+          issues={visibleIssues?.issues} selectedIssue={selectedIssue}
           cut={displayCut} settings={stage === 'cut' && !cut ? cutSettings : undefined}
           size={size} separation={separation} selected={stage === 'pose' ? selected : -1} onJoint={setSelected} onPose={commitGizmo}
           title={t('3D preview')} resetLabel={t('Reset view')} wireLabel={t('Wireframe')}

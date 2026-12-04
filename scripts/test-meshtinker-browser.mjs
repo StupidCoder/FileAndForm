@@ -194,6 +194,32 @@ try {
   await expect(solid1).toHaveCount(0);
   await inspector.close();
 
+  console.log('Locating and patching an opening without rebuilding the mesh');
+  const repair = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
+  trackErrors(repair);
+  await repair.goto(new URL('/meshtinker/', origin).href);
+  const box = new BoxGeometry(50, 40, 30);
+  const boxStl = new STLExporter().parse(new Mesh(box), { binary: true });
+  box.dispose();
+  const openStl = Buffer.from(boxStl.buffer.slice(0, -100));
+  openStl.writeUInt32LE(10, 80);
+  await selectModel(repair, dialog => chooseFile(dialog, { name: 'open-box.stl', mimeType: 'model/stl', buffer: openStl }));
+  const repairControls = getControls(repair);
+  await repairControls.tab('Prepare').click();
+  await repairControls.button('Inspect problems').click();
+  const opening = repair.getByRole('button', { name: /^Opening 1 4 edges$/ });
+  await expect(opening).toBeVisible();
+  const repairCanvas = repair.locator('.mesh-canvas canvas');
+  const overview = await repairCanvas.screenshot();
+  await opening.click();
+  await expect(opening).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => overview.equals(await repairCanvas.screenshot())).toBe(false);
+  await repairControls.button('Fill this opening').click();
+  await expect(repair.getByText('One closed solid', { exact: true })).toBeVisible();
+  await repairControls.button('Undo mesh operation').click();
+  await expect(repairControls.button('Inspect problems')).toBeVisible();
+  await repair.close();
+
   console.log('Posing the animated Toy Robot and rebuilding the result');
   const rig = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
   trackErrors(rig);

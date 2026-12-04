@@ -88,6 +88,77 @@ describe('MeshTinker geometry', () => {
     expect(result).toMatchObject({ kind: 'mesh', diagnostics: { open: 0, branching: 0, solids: 1 } });
   });
 
+  it('localizes a closed opening and fills it without changing the existing UVs or materials', async () => {
+    const geometry = new BoxGeometry(50, 40, 30);
+    const indices = cube.indices.slice(0, -6);
+    const appearance = surfaceAppearance(geometry, indices);
+    const source = { ...cube, indices, appearance };
+    const inspection = await operate(source, { kind: 'issues' });
+    if (inspection.kind !== 'issues') throw Error('Expected mesh problems');
+    expect(inspection.report.issues).toMatchObject([{ kind: 'open', loop: true }]);
+    expect(inspection.report.issues[0].segments).toHaveLength(24);
+
+    const result = await operate(source, { kind: 'fill-opening', issue: 0 });
+    if (result.kind !== 'mesh') throw Error('Expected the patched mesh');
+    expect(result.diagnostics).toEqual({ triangles: 12, open: 0, branching: 0, solids: 1 });
+    expect(result.report?.issues).toEqual([]);
+    expect(bounds(result.mesh)).toEqual(bounds(source));
+    const { materials, attributes } = result.mesh.appearance!;
+    expect(materials.slice(0, -2)).toEqual(appearance.materials);
+    expect(materials.slice(-2)).toEqual(Int32Array.of(-1, -1));
+    expect(attributes.uv.array.slice(0, indices.length * 2)).toEqual(appearance.attributes.uv.array);
+    geometry.dispose();
+  });
+
+  it('refuses to patch an opening when the patch would intersect an existing triangle', async () => {
+    const source = {
+      positions: Float32Array.of(...cube.positions, -4, -4, -18, 5, -4, -18, 0, 7, -13),
+      indices: Uint32Array.of(...cube.indices.slice(0, -6), 24, 25, 26),
+    };
+    await expect(operate(source, { kind: 'fill-opening', issue: 0 })).rejects.toThrow('intersect');
+  });
+
+  it('localizes and repairs a face direction conflict without changing the underlying surface', async () => {
+    const geometry = new BoxGeometry(50, 40, 30);
+    const indices = cube.indices.slice();
+    [indices[1], indices[2]] = [indices[2], indices[1]];
+    const appearance = surfaceAppearance(geometry, indices);
+    const source = { ...cube, indices, appearance };
+    const inspection = await operate(source, { kind: 'issues' });
+    if (inspection.kind !== 'issues') throw Error('Expected mesh problems');
+    expect(inspection.report.issues).toMatchObject([{ kind: 'winding', loop: false }]);
+    expect(inspection.report.issues[0].segments).toHaveLength(18);
+    const result = await operate(source, { kind: 'orient' });
+    if (result.kind !== 'mesh') throw Error('Expected the reoriented mesh');
+    expect(result.diagnostics).toEqual({ triangles: 12, open: 0, branching: 0, solids: 1 });
+    expect(bounds(result.mesh)).toEqual(bounds(source));
+    const restored = surfaceAppearance(geometry, cube.indices);
+    expect(result.mesh.appearance?.materials).toEqual(restored.materials);
+    expect(result.mesh.appearance?.attributes.uv.array).toEqual(restored.attributes.uv.array);
+    geometry.dispose();
+  });
+
+  it('reports the precise branching edge when three faces meet', async () => {
+    const source = {
+      positions: Float32Array.of(0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, -4, 0),
+      indices: Uint32Array.of(0, 1, 2, 1, 0, 3, 0, 1, 4),
+    };
+    const inspection = await operate(source, { kind: 'issues' });
+    if (inspection.kind !== 'issues') throw Error('Expected mesh problems');
+    const branch = inspection.report.issues.find(issue => issue.kind === 'branching');
+    expect(branch).toEqual({ kind: 'branching', loop: false, segments: Float32Array.of(0, 0, 0, 4, 0, 0) });
+  });
+
+  it('can turn an entirely inward-facing closed shell outward', async () => {
+    const indices = cube.indices.slice();
+    for (let i = 0; i < indices.length; i += 3) [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
+    const source = { ...cube, indices };
+    const inspection = await operate(source, { kind: 'issues' });
+    expect(inspection).toMatchObject({ kind: 'issues', report: { inward: true, issues: [] } });
+    const result = await operate(source, { kind: 'orient' });
+    expect(result).toMatchObject({ kind: 'mesh', diagnostics: { solids: 1 }, report: { inward: false, issues: [] } });
+  });
+
   it('joins overlapping shells without changing their overall bounds', async () => {
     const boxGeometry = mergeGeometries([
       new BoxGeometry(20, 20, 20),
