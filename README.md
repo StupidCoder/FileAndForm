@@ -88,7 +88,9 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    original surfaces, so fine details near texture seams can shift. For open
    surfaces, wrapping adds thickness based on the chosen detail and can leave
    the interior hollow. Widely separated solids can remain separate and are
-   counted in the review.
+   counted in the review. Use **Inspect solids** to select a separate solid
+   in the preview or from the volume list. Other solids fade while a
+   selection is active.
 3. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
    and socket have adjustable diameter, depth, position, and radial clearance.
    MeshTinker checks for material on both sides and enough wall thickness

@@ -9,7 +9,7 @@ import { loadModelSelection, modelSourceName, type PreparedModel } from '../../s
 import { bounds, type CutSettings, type MeshData } from './mesh';
 import { runMeshOperation } from './mesh-client';
 import { t } from './messages';
-import type { Diagnostics, Operation, Result } from './operations';
+import type { Diagnostics, Operation, Result, SolidPart } from './operations';
 import { applyPose, bakePose, createPose, pairedJoint, type ModelPose, type PoseEdits } from './pose';
 import { restoreProject, saveProject, type CutMesh, type Project, type WorkingMesh } from './storage';
 import Viewport from './Viewport';
@@ -58,6 +58,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [meshHistory, setMeshHistory] = useState<(WorkingMesh | undefined)[]>([]);
   const [diagnostics, setDiagnostics] = useState<Diagnostics>();
   const [compare, setCompare] = useState(false);
+  const [solidInspection, setSolidInspection] = useState<{ mesh: MeshData; solids: SolidPart[] }>();
+  const [selectedSolid, setSelectedSolid] = useState(-1);
   const [detail, setDetail] = useState(96);
   const [shell, setShell] = useState(false);
   const [percent, setPercent] = useState(45);
@@ -75,7 +77,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const data = working?.mesh ?? baked;
   const exportSourceMaterials = cut ? cut.parts.some(part => part.appearance) : !!data?.appearance;
   const stats = working?.diagnostics ?? diagnostics;
+  const shownMesh = stage === 'prepare' && compare ? baked : data;
   const shownStats = stage === 'prepare' && compare ? diagnostics : stats;
+  const visibleSolids = stage === 'prepare' && solidInspection?.mesh === shownMesh ? solidInspection?.solids : undefined;
   const shownClosed = shownStats && shownStats.solids !== null && shownStats.solids > 0;
   const closed = stats && stats.solids !== null && stats.solids > 0;
   const name = pose ? modelSourceName(pose.prepared.recipe.source, t) : '';
@@ -92,6 +96,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setMeshHistory([]);
     setDiagnostics(undefined);
     setCompare(false);
+    setSolidInspection(undefined);
     setCut(undefined);
     setCutOutdated(false);
     setError('');
@@ -202,6 +207,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     void running.result.then((result: Result) => {
       if (request.current !== running) return;
       if (result.kind === 'inspect') setDiagnostics(result.diagnostics);
+      if (result.kind === 'solids') {
+        setSolidInspection({ mesh: input, solids: result.solids });
+        setSelectedSolid(-1);
+      }
       if (result.kind === 'restore') {
         if (result.prepared && working) setWorking({ ...working, mesh: result.prepared });
         if (result.cut) setCut(result.cut);
@@ -212,6 +221,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         setMeshHistory(history => [...history.slice(-3), working]);
         setWorking(result);
         setCompare(false);
+        setSolidInspection(undefined);
         setCut(undefined);
         setCutOutdated(false);
       }
@@ -251,6 +261,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     cancelOperation();
     setWorking(reset ? undefined : meshHistory.at(-1));
     setMeshHistory(reset ? [] : meshHistory.slice(0, -1));
+    setSolidInspection(undefined);
     setCut(undefined);
     setCutOutdated(false);
     if (!diagnostics && baked) perform(baked, { kind: 'inspect' });
@@ -349,7 +360,25 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                 <dt>{t('Open edges')}</dt><dd>{number.format(shownStats.open)}</dd>
                 <dt>{t('Branching edges')}</dt><dd>{number.format(shownStats.branching)}</dd>
               </dl>
-              {shownClosed && shownStats.solids! > 1 && <p>{t('Try a coarser rebuild to bridge small gaps between parts.')}</p>}
+              {shownClosed && shownStats.solids! > 1 && shownMesh && <>
+                <button type="button" className="suite-button" aria-expanded={!!visibleSolids}
+                  aria-controls={visibleSolids ? 'meshtinker-solid-list' : undefined} disabled={!visibleSolids && !!pending}
+                  onClick={() => visibleSolids ? setSolidInspection(undefined) : perform(shownMesh, { kind: 'solids' })}>
+                  {t(visibleSolids ? 'Close solid inspector' : 'Inspect solids')}
+                </button>
+                {visibleSolids && <div id="meshtinker-solid-list" className="mesh-solid-list" role="group" aria-label={t('Closed solids')}>
+                  <p>{t('Select a solid in the list or click it in the preview.')}</p>
+                  <button type="button" className="suite-button" aria-pressed={selectedSolid < 0}
+                    onClick={() => setSelectedSolid(-1)}>{t('All solids')}</button>
+                  <div className="mesh-solid-entries">
+                    {visibleSolids.map(({ volume }, index) => <button key={index} type="button" className="suite-button"
+                      aria-pressed={selectedSolid === index} onClick={() => setSelectedSolid(index)}>
+                      <span>{t('Solid {number}', { number: index + 1 })}</span>
+                      <span>{number.format(Number(volume.toPrecision(3)))} mm³</span>
+                    </button>)}
+                  </div>
+                </div>}
+              </>}
             </> : pending === 'inspect' && <p>{t('Checking geometry…')}</p>}
             {!!working && <label className="mesh-check"><input type="checkbox" checked={compare} onChange={event => setCompare(event.target.checked)}/>{t('Show source mesh')}</label>}
             {!!meshHistory.length && <Action label="Undo mesh operation" disabled={disabled} onClick={() => undoMesh()}/>}
@@ -424,7 +453,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : stage === 'prepare' && compare ? baked : data}
+        <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : shownMesh}
+          solids={visibleSolids} selectedSolid={selectedSolid} onSolid={setSelectedSolid}
           cut={displayCut} settings={stage === 'cut' && !cut ? cutSettings : undefined}
           size={size} separation={separation} selected={stage === 'pose' ? selected : -1} onJoint={setSelected} onPose={commitGizmo}
           title={t('3D preview')} resetLabel={t('Reset view')} wireLabel={t('Wireframe')}

@@ -1,4 +1,4 @@
-import initManifold, { type Manifold, type Mat4 } from 'manifold-3d';
+import initManifold, { type Manifold, type Mat4, type Vec3 } from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { Matrix4, Vector3 } from 'three';
@@ -7,16 +7,19 @@ import { transferAppearance } from './transfer-appearance';
 import { voxelField } from './voxel';
 
 export type Operation = { kind: 'inspect' } |
+  { kind: 'solids' } |
   { kind: 'repair'; detail: number; shell: boolean } |
   { kind: 'simplify'; percent: number; error: number } |
   { kind: 'subdivide' } |
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
 
+export type SolidPart = { surfaces: MeshData[]; volume: number };
 export type Diagnostics = { triangles: number; open: number; branching: number; solids: number | null };
 type CutResult = { kind: 'cut'; parts: [MeshData, MeshData]; normal: [number, number, number] };
 export type Result =
   { kind: 'inspect'; diagnostics: Diagnostics } |
+  { kind: 'solids'; solids: SolidPart[] } |
   { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics } |
   CutResult |
   { kind: 'restore'; prepared?: MeshData; diagnostics?: Diagnostics; cut?: CutResult; issue?: string };
@@ -41,6 +44,35 @@ function readMesh(model: Manifold, source?: MeshData, sourceId?: number): MeshDa
     parents.set(faceID.subarray(start, end), start);
   });
   return transferAppearance(source, mesh, parents);
+}
+
+function solidParts(shells: Manifold[], source: MeshData, sourceId?: number): SolidPart[] {
+  const regions = shells.map(shell => ({ shell, volume: shell.volume() }));
+  const solids = regions.filter(({ volume }) => volume > 0).sort((a, b) => a.volume - b.volume)
+    .map(({ shell, volume }) => ({
+      shell, box: shell.boundingBox(), volume, surfaces: [readMesh(shell, source, sourceId)],
+    }));
+  for (const { shell, volume } of regions) {
+    if (volume >= 0) continue;
+    const mesh = readMesh(shell, source, sourceId);
+    const point: Vec3 = [mesh.positions[0], mesh.positions[1], mesh.positions[2]];
+    const cavity = shell.boundingBox();
+    // A disconnected inward-facing surface bounds a cavity. Attribute it to
+    // the smallest exterior that encloses it, including for nested solids.
+    const host = solids.find(({ shell: exterior, box }) => {
+      if (cavity.min.some((value, axis) => value < box.min[axis] || cavity.max[axis] > box.max[axis])) return false;
+      const span = Math.max(...box.max.map((value, axis) => value - box.min[axis]));
+      const direction = new Vector3(span * 1.13, span * .37, span * .19);
+      const end = direction.clone().add(new Vector3(...point));
+      const hit = exterior.rayCast(point, end.toArray()).find(hit => Math.abs(direction.dot(new Vector3(...hit.normal))) > span * 1e-8);
+      return hit && direction.dot(new Vector3(...hit.normal)) > 0;
+    });
+    if (host) {
+      host.surfaces.push(mesh);
+      host.volume += volume;
+    }
+  }
+  return solids.sort((a, b) => b.volume - a.volume).map(({ volume, surfaces }) => ({ volume, surfaces }));
 }
 
 async function restoreMaterials(source: MeshData, operation: Extract<Operation, { kind: 'restore' }>): Promise<Result> {
@@ -86,7 +118,7 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
   }
   try {
     const tracksFaces = !!input.appearance && operation.kind !== 'inspect';
-    const sourceId = tracksFaces && (operation.kind === 'cut' || operation.kind === 'repair') ? module.Manifold.reserveIDs(1) : undefined;
+    const sourceId = tracksFaces && (operation.kind === 'cut' || operation.kind === 'repair' || operation.kind === 'solids') ? module.Manifold.reserveIDs(1) : undefined;
     // A rebuilt solid can have separate topological vertices at the same
     // coordinates. Keep its indices when Manifold already accepts them.
     const indexed = input.indices.length > input.positions.length / 3 ? make(input, sourceId) : undefined;
@@ -95,6 +127,11 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
     let mesh = solid ? input : weld(input, sourceFaces);
     if (!mesh.indices.length) throw Error('This model has no usable triangles.');
     if (operation.kind === 'inspect') return { kind: 'inspect', diagnostics: inspect(mesh, solid) };
+    if (operation.kind === 'solids') {
+      const model = solid ?? make(mesh, sourceId, sourceFaces);
+      if (!usable(model)) throw Error('A closed mesh is required to inspect its solids.');
+      return { kind: 'solids', solids: solidParts(model.decompose().map(own), input, sourceId) };
+    }
     if (operation.kind === 'repair') {
       const model = solid ?? make(mesh, sourceId, sourceFaces);
       if (!operation.shell && usable(model)) {

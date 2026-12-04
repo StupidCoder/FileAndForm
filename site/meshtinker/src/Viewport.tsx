@@ -5,12 +5,14 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { cutFrame, toGeometry, type CutSettings, type MeshData } from './mesh';
 import type { ModelPose } from './pose';
+import type { SolidPart } from './operations';
 import type { CutMesh } from './storage';
 import { fabricationMaterial, materialGeometry } from './surface-geometry';
 
 type SceneState = ReturnType<typeof makeScene>;
 
-function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, changeJoint: () => void) {
+function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, changeJoint: () => void,
+    selectSolid: (index: number) => void) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   host.append(renderer.domElement);
@@ -25,8 +27,11 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   const materials = [0x73a99f, 0xab784b].map(color => new THREE.MeshStandardMaterial({ color, roughness: .8 }));
   const fabricated = fabricationMaterial();
   const wireMaterial = new THREE.MeshBasicMaterial({ color: 0x32776b, wireframe: true });
-  const pieceMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+  const fadedMaterial = new THREE.MeshBasicMaterial({ color: 0x7d928a, opacity: .20, transparent: true, depthWrite: false });
+  const pieceMaterials = new Map<THREE.Mesh, { material: THREE.Material | THREE.Material[]; solid?: number }>();
   let wireframe = false;
+  let inspecting = false;
+  let selectedSolid = -1;
   const jointMaterials = [0xf6d16c, 0xee8054].map(color => new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false }));
   const jointGeometry = new THREE.SphereGeometry(1, 12, 8);
   const markers = new THREE.Group();
@@ -89,15 +94,22 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   transform.addEventListener('mouseUp', changeJoint);
   function pointerDown(event: PointerEvent) {
     rotateDrag = transform.dragging;
-    clickStart = new THREE.Vector2(event.clientX, event.clientY);
+    clickStart = event.isPrimary && event.button === 0 ? new THREE.Vector2(event.clientX, event.clientY) : undefined;
   }
   function pointerUp(event: PointerEvent) {
-    if (!clickStart || rotateDrag || clickStart.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) > 5) return;
+    const start = clickStart;
+    clickStart = undefined;
+    if (!start || rotateDrag || start.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) > 5) return;
     const rect = renderer.domElement.getBoundingClientRect();
     raycaster.setFromCamera(new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1,
       1 - (event.clientY - rect.top) / rect.height * 2), camera);
-    const hit = raycaster.intersectObjects(markers.children, false)[0];
-    if (hit) selectJoint(markers.children.indexOf(hit.object));
+    if (inspecting) {
+      const hit = raycaster.intersectObjects(pieces.children, false)[0];
+      selectSolid(hit ? pieceMaterials.get(hit.object as THREE.Mesh)?.solid ?? -1 : -1);
+    } else {
+      const hit = raycaster.intersectObjects(markers.children, false)[0];
+      if (hit) selectJoint(markers.children.indexOf(hit.object));
+    }
   }
   renderer.domElement.addEventListener('pointerdown', pointerDown);
   renderer.domElement.addEventListener('pointerup', pointerUp);
@@ -124,7 +136,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   }
   render();
 
-  function addPiece(mesh: MeshData, source: THREE.Material[], index: number) {
+  function addPiece(mesh: MeshData, source: THREE.Material[], index: number, solid?: number) {
     let surface;
     if (mesh.appearance && source.length) surface = materialGeometry(mesh, source, fabricated);
     else {
@@ -134,9 +146,17 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       if (geometry !== indexed) indexed.dispose();
       surface = { geometry, materials: materials[index] };
     }
-    const piece = new THREE.Mesh(surface.geometry, wireframe ? wireMaterial : surface.materials);
-    pieceMaterials.set(piece, surface.materials);
+    const piece = new THREE.Mesh(surface.geometry, surface.materials);
+    pieceMaterials.set(piece, { material: surface.materials, solid });
     pieces.add(piece);
+  }
+
+  function updatePieceMaterials() {
+    fadedMaterial.wireframe = wireframe;
+    pieceMaterials.forEach(({ material, solid }, piece) => {
+      const faded = inspecting && selectedSolid >= 0 && solid !== selectedSolid;
+      piece.material = faded ? fadedMaterial : wireframe ? wireMaterial : material;
+    });
   }
 
   function clearMeshes(group: THREE.Group, disposeMaterial = false) {
@@ -156,7 +176,8 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       if (joint) transform.attach(joint.bone);
       markers.children.forEach((marker, i) => { (marker as THREE.Mesh).material = jointMaterials[i === selected ? 1 : 0]; });
     },
-    setObjects(pose: ModelPose | undefined, source: THREE.Material[], mesh: MeshData | undefined, cut: CutMesh | undefined, refit: boolean) {
+    setObjects(pose: ModelPose | undefined, source: THREE.Material[], mesh: MeshData | undefined,
+        cut: CutMesh | undefined, solids: SolidPart[] | undefined, refit: boolean) {
       transform.detach();
       if (reference) scene.remove(reference);
       reference = pose?.frame;
@@ -171,9 +192,13 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       clearMeshes(pieces);
       pieceMaterials.clear();
       cutNormal = cut && new THREE.Vector3().fromArray(cut.normal);
-      if (cut) {
+      inspecting = !!solids;
+      if (solids) {
+        solids.forEach(({ surfaces }, index) => surfaces.forEach(surface => addPiece(surface, source, 0, index)));
+      } else if (cut) {
         cut.parts.forEach((part, index) => addPiece(part, source, index));
       } else if (mesh) addPiece(mesh, source, 0);
+      updatePieceMaterials();
       const box = new THREE.Box3().setFromObject(reference ?? pieces, true);
       if (!box.isEmpty()) {
         const size = box.getSize(new THREE.Vector3());
@@ -194,7 +219,11 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
     },
     setWireframe(enabled: boolean) {
       wireframe = enabled;
-      pieceMaterials.forEach((original, piece) => { piece.material = enabled ? wireMaterial : original; });
+      updatePieceMaterials();
+    },
+    setSolid(index: number) {
+      selectedSolid = index;
+      updatePieceMaterials();
     },
     showPlane(settings?: CutSettings) {
       clearMeshes(planeGroup, true);
@@ -224,6 +253,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       materials.forEach(material => material.dispose());
       fabricated.dispose();
       wireMaterial.dispose();
+      fadedMaterial.dispose();
       jointMaterials.forEach(material => material.dispose());
       jointGeometry.dispose();
       grid.geometry.dispose();
@@ -236,36 +266,38 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   };
 }
 
-export default function Viewport({ pose, source, mesh, cut, settings, separation, size, selected, title,
-  resetLabel, wireLabel, failedLabel, onJoint, onPose }: {
-  pose?: ModelPose; source?: boolean; mesh?: MeshData; cut?: CutMesh; settings?: CutSettings;
-  separation: number; size: number; selected: number;
+export default function Viewport({ pose, source, mesh, cut, solids, settings, separation, size, selected, selectedSolid, title,
+  resetLabel, wireLabel, failedLabel, onJoint, onPose, onSolid }: {
+  pose?: ModelPose; source?: boolean; mesh?: MeshData; cut?: CutMesh; solids?: SolidPart[]; settings?: CutSettings;
+  separation: number; size: number; selected: number; selectedSolid: number;
   title: string; resetLabel: string; wireLabel: string; failedLabel: string;
-  onJoint: (index: number) => void; onPose: () => void;
+  onJoint: (index: number) => void; onPose: () => void; onSolid: (index: number) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const state = useRef<SceneState>(undefined);
-  const callbacks = useRef({ onJoint, onPose });
-  callbacks.current = { onJoint, onPose };
+  const callbacks = useRef({ onJoint, onPose, onSolid });
+  callbacks.current = { onJoint, onPose, onSolid };
   const last = useRef<{ pose?: ModelPose; size: number }>(undefined);
   const [failed, setFailed] = useState(false);
   const [wireframe, setWireframe] = useState(false);
   useEffect(() => {
     try {
-      const current = makeScene(host.current!, index => callbacks.current.onJoint(index), () => callbacks.current.onPose());
+      const current = makeScene(host.current!, index => callbacks.current.onJoint(index),
+        () => callbacks.current.onPose(), index => callbacks.current.onSolid(index));
       state.current = current;
       return () => { current.dispose(); state.current = undefined; };
     } catch { setFailed(true); }
   }, []);
   useEffect(() => {
-    state.current?.setObjects(source ? pose : undefined, pose?.materials ?? [], mesh, cut, last.current?.pose !== pose || last.current?.size !== size);
+    state.current?.setObjects(source ? pose : undefined, pose?.materials ?? [], mesh, cut, solids, last.current?.pose !== pose || last.current?.size !== size);
     last.current = { pose, size };
-  }, [source, pose, mesh, cut, size]);
+  }, [source, pose, mesh, cut, solids, size]);
   useEffect(() => state.current?.separateParts(separation), [cut, separation]);
   useEffect(() => state.current?.setJoint(selected), [selected]);
+  useEffect(() => state.current?.setSolid(selectedSolid), [selectedSolid]);
   useEffect(() => state.current?.showPlane(settings), [settings, size]);
   useEffect(() => state.current?.setWireframe(wireframe), [wireframe]);
-  return <section className="mesh-viewport" aria-label={title}>
+  return <section className={solids ? "mesh-viewport mesh-pick-solids" : "mesh-viewport"} aria-label={title}>
     <div className="mesh-canvas" ref={host}/>
     {failed && <p className="mesh-view-error">{failedLabel}</p>}
     {pose && <div className="mesh-view-tools">

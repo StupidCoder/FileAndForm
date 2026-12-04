@@ -83,3 +83,38 @@
   .mesh-sidebar { border-inline-end: 0; border-top: 1px solid var(--frame); overflow-y: visible; scrollbar-gutter: auto; }
   .mesh-section { padding-inline: .85rem; }
 }
+
+.mesh-pick-solids .mesh-canvas canvas { cursor: pointer; }
+
+.mesh-solid-list {
+  display: grid;
+  gap: .35rem;
+}
+.mesh-solid-entries {
+  display: grid;
+  gap: .35rem;
+  max-height: 15rem;
+  overflow-y: auto;
+  padding: .18rem;
+  margin: -.18rem;
+}
+.mesh-solid-entries button:focus-visible { outline-offset: -3px; }
+.mesh-solid-list p { margin-block: .12rem .2rem; }
+.mesh-solid-list button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .25rem .4rem;
+  text-align: start;
+}
+.mesh-solid-list button[aria-pressed="true"] {
+  border-color: var(--workspace-accent);
+  background: var(--workspace-hover);
+}
+.mesh-solid-list button[aria-pressed="true"]:hover,
+.mesh-solid-list button[aria-pressed="true"]:focus-visible { color: var(--ink); }
+.mesh-solid-list button span + span {
+  font-size: .9em;
+  font-variant-numeric: tabular-nums;
+}

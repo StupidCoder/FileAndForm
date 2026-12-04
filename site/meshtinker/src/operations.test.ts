@@ -138,6 +138,23 @@ describe('MeshTinker geometry', () => {
     for (const part of result.parts) expect(edgeIssues(part)).toEqual({ open: 0, branching: 0 });
   });
 
+  it('lists separate solids by material volume and keeps enclosed cavities with their solid', async () => {
+    const geometry = mergeGeometries([
+      new BoxGeometry(20, 20, 20),
+      new BoxGeometry(10, 10, 10).scale(-1, 1, 1),
+      new BoxGeometry(5, 5, 5).translate(24, 0, 0),
+    ]);
+    const mesh = fromGeometry(geometry);
+    geometry.dispose();
+    const result = await operate(mesh, { kind: 'solids' });
+    if (result.kind !== 'solids') throw Error('Expected separate solids');
+    expect(result.solids).toHaveLength(2);
+    expect(result.solids[0].volume).toBeCloseTo(7000);
+    expect(result.solids[0].surfaces).toHaveLength(2);
+    expect(result.solids[1].volume).toBeCloseTo(125);
+    expect(result.solids[1].surfaces).toHaveLength(1);
+  });
+
   it.each([
     [0, 'There is no material here for either the pin or the socket'],
     [-5.5, 'The pin has no material to attach to'],

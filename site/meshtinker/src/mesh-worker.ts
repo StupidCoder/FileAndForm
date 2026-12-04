@@ -5,6 +5,7 @@ self.onmessage = async ({ data }: MessageEvent<{ mesh: MeshData; operation: Oper
   try {
     const result = await operate(data.mesh, data.operation);
     const meshes: MeshData[] = [];
+    if (result.kind === 'solids') for (const part of result.solids) meshes.push(...part.surfaces);
     if (result.kind === 'mesh') meshes.push(result.mesh);
     if (result.kind === 'cut') meshes.push(...result.parts);
     if (result.kind === 'restore') {

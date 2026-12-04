@@ -3,6 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { decode } from 'fast-png';
 import { chromium, devices, expect } from '@playwright/test';
 import { BoxGeometry, Mesh } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 
 const origin = process.argv[2] ?? 'http://127.0.0.1:4185';
@@ -157,6 +158,42 @@ try {
   await tab('Export').click();
   await expect(button('Download GLB')).toBeDisabled();
 
+  console.log('Inspecting separate solids from the list and the 3D view');
+  const inspector = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
+  trackErrors(inspector);
+  await inspector.goto(new URL('/meshtinker/', origin).href);
+  const blocks = [new BoxGeometry(18, 24, 12).translate(-19, 0, 0), new BoxGeometry(12, 14, 10).translate(17, 0, 0)];
+  const combined = mergeGeometries(blocks);
+  const blockMesh = new Mesh(combined);
+  const stl = new STLExporter().parse(blockMesh, { binary: true });
+  blockMesh.material.dispose();
+  combined.dispose();
+  blocks.forEach(block => block.dispose());
+  await selectModel(inspector, dialog => chooseFile(dialog, { name: 'separate-blocks.stl', mimeType: 'model/stl', buffer: Buffer.from(stl.buffer) }));
+  const inspection = getControls(inspector);
+  await inspection.tab('Prepare').click();
+  await expect(inspector.getByText('2 separate closed solids', { exact: true })).toBeVisible();
+  await inspection.button('Inspect solids').click();
+  const solid1 = inspector.getByRole('button', { name: /^Solid 1 / });
+  const solid2 = inspector.getByRole('button', { name: /^Solid 2 / });
+  const canvas = inspector.locator('.mesh-canvas canvas');
+  await expect(solid2).toBeVisible();
+  const allSolids = await canvas.screenshot();
+  await solid1.click();
+  await expect(solid1).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => allSolids.equals(await canvas.screenshot())).toBe(false);
+  await inspector.screenshot({ path: `${artifacts}/meshtinker-solids.png` });
+
+  const viewport = await canvas.boundingBox();
+  assert.ok(viewport);
+  await canvas.click({ position: { x: viewport.width * .68, y: viewport.height * .55 } });
+  await expect(solid2).toHaveAttribute('aria-pressed', 'true');
+  await inspection.button('All solids').click();
+  await expect(solid2).toHaveAttribute('aria-pressed', 'false');
+  await inspection.button('Close solid inspector').click();
+  await expect(solid1).toHaveCount(0);
+  await inspector.close();
+
   console.log('Posing the animated Toy Robot and rebuilding the result');
   const rig = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
   trackErrors(rig);
@@ -250,6 +287,12 @@ try {
   });
   const wrapControls = getControls(wrapped);
   await wrapControls.tab('Prepare').click();
+  await expect(wrapped.getByText('2 separate closed solids', { exact: true })).toBeVisible();
+  await wrapControls.button('Inspect solids').click();
+  const robotSolid = wrapped.getByRole('button', { name: /^Solid 2 / });
+  await robotSolid.click();
+  await expect(robotSolid).toHaveAttribute('aria-pressed', 'true');
+  await wrapControls.button('Close solid inspector').click();
   await wrapped.getByRole('checkbox', { name: 'Wrap open surfaces', exact: true }).check();
   await wrapControls.button('Rebuild solid').click();
   await expect(wrapControls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
