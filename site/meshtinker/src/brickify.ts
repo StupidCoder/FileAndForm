@@ -1,19 +1,23 @@
-import { Color, MathUtils, Matrix3, MirroredRepeatWrapping, RepeatWrapping, SRGBColorSpace, Triangle, Vector2, Vector3 } from 'three';
+import { Color, DoubleSide, MathUtils, Matrix3, MirroredRepeatWrapping, Ray, RepeatWrapping, SRGBColorSpace, Triangle, Vector2, Vector3 } from 'three';
 import { MeshBVH, type HitPointInfo } from 'three-mesh-bvh';
 import { bounds, indexedGeometry, type MeshData } from './mesh';
 import { floodExterior, rasterizeCells } from './voxel';
+import { planBrickAssembly, taperPosition, type BrickAssembly } from './brick-connections';
+import { emptyBrickCell as empty, interiorBrickCell as interior, packBricks } from './brick-packing';
 
 export const brickPitch = 8;
 export const brickHeight = 9.6;
 export const studRadius = 2.4;
 export const studHeight = 1.6;
 
-export type BrickSettings = { studs: number; palette: 'lego' | 'model'; detailedUnderside?: boolean };
+export type BrickSettings = { studs: number; palette: 'lego' | 'model'; detailedUnderside?: boolean; includeSlopes?: boolean };
 export const brickDetailRange = { min: 8, max: 40 };
-export const defaultBrickSettings: BrickSettings = { studs: 20, palette: 'lego', detailedUnderside: false };
+export const defaultBrickSettings: BrickSettings = { studs: 20, palette: 'lego', detailedUnderside: false, includeSlopes: true };
 
-export type Brick = { x: number; y: number; z: number; width: number; depth: number; color: number };
-export type BrickLayout = { bricks: Brick[]; size: [number, number, number]; settings: BrickSettings };
+export type BrickShape = 'slope' | 'inverted';
+export type BrickTurn = 0 | 1 | 2 | 3;
+export type Brick = { x: number; y: number; z: number; width: number; depth: number; color: number; shape?: BrickShape; turn?: BrickTurn };
+export type BrickLayout = { bricks: Brick[]; size: [number, number, number]; settings: BrickSettings; assembly?: BrickAssembly };
 export type BrickMaterialSample = {
   color: [number, number, number];
   vertexColors: boolean;
@@ -31,15 +35,10 @@ export const legoBrickColors = [
   0x1e5aa8, 0x19325a, 0x7396c8, 0x9dc3f7, 0x00852b, 0x00451a, 0x58ab41, 0xa5ca18, 0x00aaa4,
 ] as const;
 const fallbackColor = 0x1e5aa8;
-const footprints: ReadonlyArray<readonly [number, number]> = [[4, 2], [3, 2], [2, 2], [4, 1], [3, 1], [2, 1], [1, 1]];
-const empty = -1;
-const interior = -2;
 
-function sampleSurfaceColors(mesh: MeshData, materials: BrickMaterialSample[]) {
-  if (!mesh.appearance || !materials.length) return { colorAt: () => fallbackColor, dispose: () => {} };
+function sampleSurfaceColors(mesh: MeshData, materials: BrickMaterialSample[], tree?: MeshBVH) {
+  if (!mesh.appearance || !materials.length || !tree) return () => fallbackColor;
   const { appearance } = mesh;
-  const geometry = indexedGeometry(mesh);
-  const tree = new MeshBVH(geometry, { indirect: true });
   const hit = {} as HitPointInfo;
   const triangle = new Triangle(), weights = new Vector3();
   const uv = new Vector2(), matrix = new Matrix3();
@@ -60,36 +59,33 @@ function sampleSurfaceColors(mesh: MeshData, materials: BrickMaterialSample[]) {
     return MathUtils.clamp(value, 0, 1);
   }
 
-  return {
-    colorAt(point: Vector3) {
-      if (!tree.closestPointToPoint(point, hit)) return fallbackColor;
-      const face = hit.faceIndex, material = materials[appearance.materials[face]];
-      if (!material) return fallbackColor;
-      color.setRGB(...material.color);
-      const map = material.map, uvName = map?.channel ? `uv${map.channel}` : 'uv';
-      const hasUv = map && appearance.attributes[uvName];
-      const hasVertexColor = material.vertexColors && appearance.attributes.color;
-      if (hasUv || hasVertexColor) {
-        triangle.a.fromArray(mesh.positions, mesh.indices[face * 3] * 3);
-        triangle.b.fromArray(mesh.positions, mesh.indices[face * 3 + 1] * 3);
-        triangle.c.fromArray(mesh.positions, mesh.indices[face * 3 + 2] * 3);
-        if (triangle.getBarycoord(hit.point, weights)) {
-          if (hasVertexColor) color.multiply(textureColor.setRGB(
-            attributeAt('color', face, 0), attributeAt('color', face, 1), attributeAt('color', face, 2)));
-          if (hasUv) {
-            uv.set(attributeAt(uvName, face, 0), attributeAt(uvName, face, 1)).applyMatrix3(matrix.fromArray(map.matrix));
-            const u = wrap(uv.x, map.wrapS), v = wrap(uv.y, map.wrapT);
-            const x = Math.min(map.width - 1, Math.floor(u * map.width));
-            const y = Math.min(map.height - 1, Math.floor((map.flipY ? 1 - v : v) * map.height));
-            const at = (x + y * map.width) * 4;
-            color.multiply(textureColor.setRGB(map.pixels[at] / 255, map.pixels[at + 1] / 255, map.pixels[at + 2] / 255,
-              map.srgb ? SRGBColorSpace : undefined));
-          }
+  return (point: Vector3) => {
+    if (!tree.closestPointToPoint(point, hit)) return fallbackColor;
+    const face = hit.faceIndex, material = materials[appearance.materials[face]];
+    if (!material) return fallbackColor;
+    color.setRGB(...material.color);
+    const map = material.map, uvName = map?.channel ? `uv${map.channel}` : 'uv';
+    const hasUv = map && appearance.attributes[uvName];
+    const hasVertexColor = material.vertexColors && appearance.attributes.color;
+    if (hasUv || hasVertexColor) {
+      triangle.a.fromArray(mesh.positions, mesh.indices[face * 3] * 3);
+      triangle.b.fromArray(mesh.positions, mesh.indices[face * 3 + 1] * 3);
+      triangle.c.fromArray(mesh.positions, mesh.indices[face * 3 + 2] * 3);
+      if (triangle.getBarycoord(hit.point, weights)) {
+        if (hasVertexColor) color.multiply(textureColor.setRGB(
+          attributeAt('color', face, 0), attributeAt('color', face, 1), attributeAt('color', face, 2)));
+        if (hasUv) {
+          uv.set(attributeAt(uvName, face, 0), attributeAt(uvName, face, 1)).applyMatrix3(matrix.fromArray(map.matrix));
+          const u = wrap(uv.x, map.wrapS), v = wrap(uv.y, map.wrapT);
+          const x = Math.min(map.width - 1, Math.floor(u * map.width));
+          const y = Math.min(map.height - 1, Math.floor((map.flipY ? 1 - v : v) * map.height));
+          const at = (x + y * map.width) * 4;
+          color.multiply(textureColor.setRGB(map.pixels[at] / 255, map.pixels[at + 1] / 255, map.pixels[at + 2] / 255,
+            map.srgb ? SRGBColorSpace : undefined));
         }
       }
-      return color.getHex();
-    },
-    dispose: () => geometry.dispose(),
+    }
+    return color.getHex();
   };
 }
 
@@ -143,44 +139,6 @@ function colorMap(samples: Map<number, number>, palette: readonly number[]) {
   }));
 }
 
-function packBricks(cells: Int32Array, [nx, ny, nz]: [number, number, number], fillColor: number) {
-  const bricks: Brick[] = [];
-  const slab = nx * ny;
-  for (let y = 0; y < ny; y++) {
-    // Reverse the scan and the preferred orientation on alternate levels.
-    const reverse = !!(y % 2);
-    for (let row = 0; row < nz; row++) for (let column = 0; column < nx; column++) {
-      const x = reverse ? nx - 1 - column : column, z = reverse ? nz - 1 - row : row;
-      if (cells[x + y * nx + z * slab] === empty) continue;
-      placeBrick(x, y, z, reverse);
-    }
-  }
-  return bricks;
-
-  function placeBrick(x: number, y: number, z: number, reverse: boolean) {
-    for (const [major, minor] of footprints) {
-      const orientations = reverse ? [[minor, major], [major, minor]] : [[major, minor], [minor, major]];
-      for (const [width, depth] of major === minor ? orientations.slice(0, 1) : orientations) {
-        const left = reverse ? x - width + 1 : x, back = reverse ? z - depth + 1 : z;
-        if (left < 0 || back < 0 || left + width > nx || back + depth > nz) continue;
-        let color = interior, fits = true;
-        for (let dz = 0; dz < depth && fits; dz++) for (let dx = 0; dx < width; dx++) {
-          const value = cells[left + dx + y * nx + (back + dz) * slab];
-          if (value === empty || (value >= 0 && color >= 0 && value !== color)) { fits = false; break; }
-          if (value >= 0) color = value;
-        }
-        if (!fits) continue;
-        for (let dz = 0; dz < depth; dz++) {
-          const start = left + y * nx + (back + dz) * slab;
-          cells.fill(empty, start, start + width);
-        }
-        bricks.push({ x: left, y, z: back, width, depth, color: color === interior ? fillColor : color });
-        return;
-      }
-    }
-  }
-}
-
 export function brickify(mesh: MeshData, settings: BrickSettings, materials: BrickMaterialSample[]): BrickLayout {
   const box = bounds(mesh), extent = box.getSize(new Vector3());
   const longest = Math.max(...extent.toArray());
@@ -190,7 +148,7 @@ export function brickify(mesh: MeshData, settings: BrickSettings, materials: Bri
     MathUtils.clamp(Math.round(settings.studs), brickDetailRange.min, brickDetailRange.max) : defaultBrickSettings.studs;
   const step = longest / studs;
   const pitch = new Vector3(step, step * brickHeight / brickPitch, step);
-  const [nx, ny, nz] = extent.clone().divide(pitch).toArray().map(length => Math.max(1, Math.ceil(length - 1e-8)));
+  const [nx, ny, nz] = extent.clone().divide(pitch).toArray().map(length => Math.max(1, Math.ceil(length - 1e-6)));
   const size: [number, number, number] = [nx, ny, nz];
   const origin = box.getCenter(new Vector3()).sub(new Vector3(...size).multiply(pitch).multiplyScalar(.5));
   // Keep the first layer aligned with the model's bottom. A padded, finer
@@ -216,9 +174,14 @@ export function brickify(mesh: MeshData, settings: BrickSettings, materials: Bri
   }
   if (!occupied.includes(interior)) occupied[bestCell] = interior;
 
-  const samples = new Map<number, number>();
+  const includeSlopes = settings.includeSlopes ?? defaultBrickSettings.includeSlopes;
+  const geometry = includeSlopes || (mesh.appearance && materials.length) ? indexedGeometry(mesh) : undefined;
+  const tree = geometry && new MeshBVH(geometry, { indirect: true });
   const point = new Vector3();
-  const sampler = sampleSurfaceColors(mesh, materials);
+  const colorAt = sampleSurfaceColors(mesh, materials, tree);
+  const samples = new Map<number, number>();
+  const columns = new Map<number, [number, number][] | null>();
+  const ray = new Ray(new Vector3(), new Vector3(0, 1, 0));
   try {
     for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
       const index = x + y * nx + z * slab;
@@ -228,16 +191,73 @@ export function brickify(mesh: MeshData, settings: BrickSettings, materials: Bri
           occupied[index - nx] !== empty && occupied[index + nx] !== empty &&
           occupied[index - slab] !== empty && occupied[index + slab] !== empty) continue;
       point.set(x + .5, y + .5, z + .5).multiply(pitch).add(origin);
-      const color = sampler.colorAt(point);
+      const color = colorAt(point);
       occupied[index] = color;
       samples.set(color, (samples.get(color) ?? 0) + 1);
     }
-  } finally { sampler.dispose(); }
+    const palette = settings.palette === 'lego' ? legoBrickColors : modelPalette(samples);
+    const swatches = colorMap(samples, palette);
+    let mostCommon = fallbackColor, frequency = 0;
+    for (const [color, count] of samples) if (count > frequency) { mostCommon = color; frequency = count; }
+    for (let i = 0; i < occupied.length; i++) if (occupied[i] >= 0) occupied[i] = swatches.get(occupied[i])!;
+    const bricks = packBricks(occupied, size, swatches.get(mostCommon) ?? fallbackColor, includeSlopes ? slopeFit : undefined);
+    return { bricks, size, settings: { ...settings, studs, includeSlopes }, assembly: planBrickAssembly({ bricks, size }) };
+  } finally { geometry?.dispose(); }
 
-  const palette = settings.palette === 'lego' ? legoBrickColors : modelPalette(samples);
-  const swatches = colorMap(samples, palette);
-  let mostCommon = fallbackColor, frequency = 0;
-  for (const [color, count] of samples) if (count > frequency) { mostCommon = color; frequency = count; }
-  for (let i = 0; i < occupied.length; i++) if (occupied[i] >= 0) occupied[i] = swatches.get(occupied[i])!;
-  return { bricks: packBricks(occupied, size, swatches.get(mostCommon) ?? fallbackColor), size, settings: { ...settings, studs } };
+  function column(x: number, z: number) {
+    const key = x + z * nx * 4;
+    if (columns.has(key)) return columns.get(key);
+    ray.origin.set(origin.x + (x + .5) * pitch.x / 4, origin.y - pitch.y, origin.z + (z + .5) * pitch.z / 4);
+    const hits = tree!.raycast(ray, DoubleSide).sort((a, b) => a.distance - b.distance);
+    const intervals: [number, number][] = [];
+    let winding = 0, start = 0;
+    for (let i = 0; i < hits.length;) {
+      const height = hits[i].distance / pitch.y - 1;
+      let direction = 0;
+      // Coalesce coplanar hits along triangle edges and texture seams.
+      while (i < hits.length && hits[i].distance / pitch.y - 1 - height < 1e-5) {
+        direction += Math.sign(hits[i++].face?.normal.y ?? 0);
+      }
+      const next = winding + Math.sign(direction);
+      if (winding === 0 && next !== 0) start = height;
+      if (winding !== 0 && next === 0) intervals.push([start, height]);
+      winding = next;
+    }
+    const result = winding === 0 ? intervals : null;
+    columns.set(key, result);
+    return result;
+  }
+
+  function covered(intervals: [number, number][], low: number, high: number) {
+    return intervals.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, high) - Math.max(a, low)), 0);
+  }
+
+  function slopeFit(left: number, y: number, back: number, shape: BrickShape, turn: BrickTurn) {
+    let gain = 0;
+    for (let z = 0; z < 8; z++) for (let x = 0; x < 8; x++) {
+      const intervals = column(left * 4 + x, back * 4 + z);
+      const along = taperPosition(turn, (x + .5) / 4, (z + .5) / 4);
+      const height = 1 - Math.max(0, along - 1) * (brickPitch / brickHeight);
+      const cellX = left + (x >> 2), cellZ = back + (z >> 2);
+      const original = occupied[cellX + y * nx + cellZ * slab] === empty ? 0 : 1;
+      const low = shape === 'slope' ? y : y + 1 - height;
+      const high = low + height;
+      if (intervals) {
+        const filled = covered(intervals, y, y + 1);
+        const overlap = covered(intervals, low, high);
+        gain += (original ? 1 - filled : filled) - (filled + height - 2 * overlap);
+      } else {
+        // Open columns fall back to the conservative raster used for bricks.
+        const start = left * 2 + (x >> 1) + 1 + (y * 2 + 1) * fx + (back * 2 + (z >> 1) + 1) * fineSlab;
+        for (let h = 0; h < 2; h++) {
+          const cell = fine[start + h * fx];
+          const target = cell === 0 ? 1 : cell === 1 ? .7 : 0;
+          const level = shape === 'slope' ? h : 1 - h;
+          const slope = MathUtils.clamp(height * 2 - level, 0, 1);
+          gain += (Math.abs(original - target) - Math.abs(slope - target)) / 2;
+        }
+      }
+    }
+    return gain / 16;
+  }
 }

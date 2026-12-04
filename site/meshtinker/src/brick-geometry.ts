@@ -1,9 +1,10 @@
 import { BufferGeometry, Color, Group, InstancedMesh, Matrix4, Mesh, MeshPhysicalMaterial,
   ShapeUtils, Vector2, type Material } from 'three';
-import { brickHeight, brickPitch, studHeight, studRadius, type Brick, type BrickLayout } from './brickify';
+import { brickHeight, brickPitch, studHeight, studRadius, type Brick, type BrickLayout, type BrickShape } from './brickify';
 import { indexedGeometry } from './mesh';
+import { planBrickAssembly } from './brick-connections';
 
-export function brickGeometry(width: number, depth: number, detailedUnderside = false): BufferGeometry {
+export function brickGeometry(width: number, depth: number, detailedUnderside = false, slope?: BrickShape): BufferGeometry {
   if (detailedUnderside && width < depth) return brickGeometry(depth, width, true).rotateY(Math.PI / 2);
   const positions: number[] = [], indices: number[] = [];
   const roundStrips: { start: number; end: number; x: number; z: number; slope: number; inward: boolean }[] = [];
@@ -48,9 +49,10 @@ export function brickGeometry(width: number, depth: number, detailedUnderside = 
     roundStrips.push({ start, end: indices.length, x, z, slope, inward });
   }
 
-  function face(outside: Ring, holes: Ring[], upward: boolean) {
+  function face(outside: Ring, holes: Ring[], upward: boolean, perimeter?: number[]) {
     const loops = [outside, ...holes];
     const vertices = loops.flatMap(({ start, outline }) => outline.map((_, i) => start + i));
+    if (perimeter) vertices.splice(0, outside.outline.length, ...perimeter);
     for (const polygon of ShapeUtils.triangulateShape(outside.outline, holes.map(hole => hole.outline))) {
       const [a, b, c] = polygon.map(index => vertices[index]);
       const crossY = (positions[b * 3 + 2] - positions[a * 3 + 2]) * (positions[c * 3] - positions[a * 3]) -
@@ -59,15 +61,6 @@ export function brickGeometry(width: number, depth: number, detailedUnderside = 
       else indices.push(a, c, b);
     }
   }
-
-  const outside = rectangle(halfWidth, halfDepth), inset = rectangle(halfWidth - bevel, halfDepth - bevel);
-  const bottom = ring(inset, 0);
-  const lowerBevel = ring(outside, bevel);
-  const upperBevel = ring(outside, brickHeight - bevel);
-  const top = ring(inset, brickHeight);
-  sides(bottom, lowerBevel);
-  sides(lowerBevel, upperBevel);
-  sides(upperBevel, top);
 
   // Tube and peg footprints become holes in the cavity ceiling so each
   // support shares a boundary with the brick and exports as a single solid.
@@ -173,37 +166,89 @@ export function brickGeometry(width: number, depth: number, detailedUnderside = 
     chamber(farLeft, nearLeft, leftArc, -1);
   }
 
-  if (detailedUnderside && twoByFour) measuredCavity(bottom);
-  else {
-    const wall = detailedUnderside ? 1.5 : .9;
-    const inside = rectangle(halfWidth - wall, halfDepth - wall);
-    const mouth = ring(inside, 0), ceiling = ring(inside, recessDepth);
-    sides(mouth, ceiling, true);
-    face(bottom, [mouth], false);
-    const supports: Ring[] = [];
-    if (detailedUnderside) {
-      for (let x = 1; x < width; x++) {
-        const center = (x - width / 2) * brickPitch;
-        supports.push(depth === 1 ? support(center, 0, 1.6) : support(center, 0, 3.2, studRadius));
+  function rectangularBody() {
+    const outside = rectangle(halfWidth, halfDepth), inset = rectangle(halfWidth - bevel, halfDepth - bevel);
+    const bottom = ring(inset, 0);
+    const lowerBevel = ring(outside, bevel);
+    const upperBevel = ring(outside, brickHeight - bevel);
+    const top = ring(inset, brickHeight);
+    sides(bottom, lowerBevel);
+    sides(lowerBevel, upperBevel);
+    sides(upperBevel, top);
+
+    if (detailedUnderside && twoByFour) measuredCavity(bottom);
+    else {
+      const wall = detailedUnderside ? 1.5 : .9;
+      const inside = rectangle(halfWidth - wall, halfDepth - wall);
+      const mouth = ring(inside, 0), ceiling = ring(inside, recessDepth);
+      sides(mouth, ceiling, true);
+      face(bottom, [mouth], false);
+      const supports: Ring[] = [];
+      if (detailedUnderside) {
+        for (let x = 1; x < width; x++) {
+          const center = (x - width / 2) * brickPitch;
+          supports.push(depth === 1 ? support(center, 0, 1.6) : support(center, 0, 3.2, studRadius));
+        }
       }
+      face(ceiling, supports, false);
     }
-    face(ceiling, supports, false);
+    face(top, studs(depth), true);
   }
 
-  const feet: Ring[] = [];
-  const studBevel = .15;
-  for (let z = 0; z < depth; z++) for (let x = 0; x < width; x++) {
-    const centerX = (x + .5 - width / 2) * brickPitch;
-    const centerZ = (z + .5 - depth / 2) * brickPitch;
-    const base = ring(circle(centerX, centerZ, studRadius), brickHeight);
-    const shoulder = ring(base.outline, brickHeight + studHeight - studBevel);
-    const crown = ring(circle(centerX, centerZ, studRadius - studBevel), brickHeight + studHeight);
-    roundSides(base, shoulder, centerX, centerZ);
-    roundSides(shoulder, crown, centerX, centerZ, false, 1);
-    face(crown, [], true);
-    feet.push(base);
+  function studs(rows: number) {
+    const feet: Ring[] = [];
+    const studBevel = .15;
+    for (let z = 0; z < rows; z++) for (let x = 0; x < width; x++) {
+      const centerX = (x + .5 - width / 2) * brickPitch;
+      const centerZ = (z + .5 - depth / 2) * brickPitch;
+      const base = ring(circle(centerX, centerZ, studRadius), brickHeight);
+      const shoulder = ring(base.outline, brickHeight + studHeight - studBevel);
+      const crown = ring(circle(centerX, centerZ, studRadius - studBevel), brickHeight + studHeight);
+      roundSides(base, shoulder, centerX, centerZ);
+      roundSides(shoulder, crown, centerX, centerZ, false, 1);
+      face(crown, [], true);
+      feet.push(base);
+    }
+    return feet;
   }
-  face(top, feet, true);
+
+  function slopedBody(shape: BrickShape) {
+    const upright = shape === 'slope';
+    const tip = brickHeight - brickPitch;
+    // The full-height column is at negative Z for both profiles. The flat
+    // top and bottom edges carry only the connections exposed on that side.
+    const profile = (upright ? [[-halfDepth, 0], [halfDepth, 0], [halfDepth, tip], [0, brickHeight], [-halfDepth, brickHeight]] :
+      [[-halfDepth, 0], [0, 0], [halfDepth, brickHeight - tip], [halfDepth, brickHeight], [-halfDepth, brickHeight]])
+      .map(([z, y]) => new Vector2(z, y));
+    const start = positions.length / 3;
+    for (const x of [-halfWidth, halfWidth]) for (const { x: z, y } of profile) positions.push(x, y, z);
+    for (const [a, b, c] of ShapeUtils.triangulateShape(profile, [])) {
+      indices.push(start + a, start + b, start + c, start + a + 5, start + c + 5, start + b + 5);
+    }
+    for (let i = 0; i < 5; i++) {
+      const next = (i + 1) % 5;
+      if (i !== 0 && i !== 3) indices.push(start + i, start + i + 5, start + next, start + i + 5, start + next + 5, start + next);
+    }
+    // Join the horizontal panels to the same perimeter vertices as the prism.
+    function panel(i: number, j: number, holes: Ring[], upward: boolean) {
+      const outline = [new Vector2(-halfWidth, profile[i].x), new Vector2(halfWidth, profile[i].x),
+        new Vector2(halfWidth, profile[j].x), new Vector2(-halfWidth, profile[j].x)];
+      const corners = [start + i, start + i + 5, start + j + 5, start + j];
+      face({ outline, start: 0 }, holes, upward, corners);
+    }
+    const inset = 1.2;
+    const end = upright ? halfDepth - inset : -inset;
+    const opening = [new Vector2(-halfWidth + inset, -halfDepth + inset), new Vector2(halfWidth - inset, -halfDepth + inset),
+      new Vector2(halfWidth - inset, end), new Vector2(-halfWidth + inset, end)];
+    const mouth = ring(opening, 0), ceiling = ring(opening, upright ? 2.2 : recessDepth);
+    sides(mouth, ceiling, true);
+    face(ceiling, [], false);
+    panel(0, 1, [mouth], false);
+    panel(3, 4, studs(upright ? 1 : 2), true);
+  }
+
+  if (slope) slopedBody(slope);
+  else rectangularBody();
 
   const indexed = indexedGeometry({ positions: Float32Array.from(positions), indices: Uint32Array.from(indices) });
   const geometry = indexed.toNonIndexed();
@@ -228,19 +273,19 @@ export function brickObjects(layout: BrickLayout, instanced: boolean) {
   group.name = 'Brickify';
   const geometry = new Map<string, BufferGeometry>();
   const materials = new Map<number, MeshPhysicalMaterial>();
-  const parts = new Map<string, Brick[]>();
+  const batches: { mesh: InstancedMesh; steps: number[] }[] = [];
   const { size, bricks } = layout;
   const placement = (brick: Brick) => [
     (brick.x + (brick.width - size[0]) / 2) * brickPitch,
     (brick.y - size[1] / 2) * brickHeight,
     (brick.z + (brick.depth - size[2]) / 2) * brickPitch,
   ] as const;
-  const footprint = (brick: Brick) => `${brick.width} × ${brick.depth}`;
+  const footprint = (brick: Brick) => `${brick.width} × ${brick.depth}${brick.shape ? ' ' + brick.shape : ''}`;
   function surface(brick: Brick) {
     const key = footprint(brick);
     let shape = geometry.get(key);
     if (!shape) {
-      shape = brickGeometry(brick.width, brick.depth, layout.settings.detailedUnderside);
+      shape = brickGeometry(brick.width, brick.depth, layout.settings.detailedUnderside, brick.shape);
       geometry.set(key, shape);
     }
     return shape;
@@ -255,18 +300,25 @@ export function brickObjects(layout: BrickLayout, instanced: boolean) {
     return material;
   }
   if (instanced) {
-    for (const brick of bricks) {
+    const assembly = layout.assembly ?? planBrickAssembly(layout);
+    const ranks = new Int32Array(bricks.length).fill(assembly.steps.length + 1);
+    assembly.steps.forEach(({ piece }, i) => { ranks[piece] = i + 1; });
+    const parts = new Map<string, { brick: Brick; step: number }[]>();
+    bricks.forEach((brick, i) => {
       const key = footprint(brick), group = parts.get(key);
-      if (group) group.push(brick);
-      else parts.set(key, [brick]);
-    }
+      const item = { brick, step: ranks[i] };
+      if (group) group.push(item);
+      else parts.set(key, [item]);
+    });
     const transform = new Matrix4(), color = new Color();
     for (const batch of parts.values()) {
-      const mesh = new InstancedMesh(surface(batch[0]), plastic(0xffffff), batch.length);
-      batch.forEach((brick, i) => {
-        mesh.setMatrixAt(i, transform.makeTranslation(...placement(brick)));
+      batch.sort((a, b) => a.step - b.step);
+      const mesh = new InstancedMesh(surface(batch[0].brick), plastic(0xffffff), batch.length);
+      batch.forEach(({ brick }, i) => {
+        mesh.setMatrixAt(i, transform.makeRotationY((brick.turn ?? 0) * Math.PI / 2).setPosition(...placement(brick)));
         mesh.setColorAt(i, color.setHex(brick.color));
       });
+      batches.push({ mesh, steps: batch.map(item => item.step) });
       group.add(mesh);
     }
   } else {
@@ -274,12 +326,19 @@ export function brickObjects(layout: BrickLayout, instanced: boolean) {
       const mesh = new Mesh(surface(brick), plastic(brick.color));
       mesh.name = footprint(brick);
       mesh.position.set(...placement(brick));
+      mesh.rotation.y = (brick.turn ?? 0) * Math.PI / 2;
       group.add(mesh);
     });
   }
 
   return {
     group,
+    setAssemblyStep(step?: number) {
+      for (const { mesh, steps } of batches) {
+        const hidden = step === undefined ? -1 : steps.findIndex(rank => rank > step);
+        mesh.count = hidden === -1 ? steps.length : hidden;
+      }
+    },
     setWireframe(enabled: boolean, wire: Material) {
       group.children.forEach(child => {
         if (child instanceof InstancedMesh) child.material = enabled ? wire : plastic(0xffffff);

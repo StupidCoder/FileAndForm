@@ -293,6 +293,9 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
     updatePositions(positions: Float32Array) {
       liveSurface?.update(positions);
     },
+    setAssemblyStep(step?: number) {
+      brickModel?.setAssemblyStep(step);
+    },
     separateParts(distance: number) {
       if (!cutNormal) return;
       pieces.children.forEach((piece, i) => piece.position.copy(cutNormal!).multiplyScalar(distance * (i ? -.5 : .5)));
@@ -374,10 +377,10 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   };
 }
 
-export default function Viewport({ pose, source, mesh, previewPositions, cut, solids, bricks, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
+export default function Viewport({ pose, source, mesh, previewPositions, cut, solids, bricks, assemblyStep, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
   resetLabel, wireLabel, failedLabel, onJoint, onPose, onSolid }: {
   pose?: ModelPose; source?: boolean; mesh?: MeshData; previewPositions?: Float32Array; cut?: CutMesh; solids?: SolidPart[]; settings?: CutSettings;
-  bricks?: BrickLayout;
+  bricks?: BrickLayout; assemblyStep?: number;
   issues?: MeshIssue[]; selectedIssue: number;
   separation: number; size: number; selected: number; selectedSolid: number;
   title: string; resetLabel: string; wireLabel: string; failedLabel: string;
@@ -404,6 +407,7 @@ export default function Viewport({ pose, source, mesh, previewPositions, cut, so
       last.current?.pose !== pose || last.current?.size !== size || last.current?.bricks?.bricks !== bricks?.bricks, animated);
     last.current = { pose, size, bricks };
   }, [source, pose, mesh, cut, solids, bricks, size, animated]);
+  useEffect(() => state.current?.setAssemblyStep(assemblyStep), [bricks, assemblyStep]);
   useEffect(() => {
     if (previewPositions) state.current?.updatePositions(previewPositions);
   }, [previewPositions]);

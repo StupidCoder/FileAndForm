@@ -1,12 +1,81 @@
 import { describe, expect, it } from 'vitest';
-import { BoxGeometry, ClampToEdgeWrapping, Matrix3, Mesh, MeshBasicMaterial, Raycaster, Triangle, Vector3 } from 'three';
+import { BoxGeometry, ClampToEdgeWrapping, ExtrudeGeometry, Matrix3, Mesh, MeshBasicMaterial, Raycaster, Shape, Triangle, Vector3 } from 'three';
 import { brickGeometry } from './brick-geometry';
-import { brickify, brickHeight, brickPitch, legoBrickColors, studHeight } from './brickify';
+import { brickify, brickHeight, brickPitch, legoBrickColors, studHeight, type Brick } from './brickify';
+import { planBrickAssembly } from './brick-connections';
 import { bounds, fromGeometry, weld } from './mesh';
 import { operate } from './operations';
 import { surfaceAppearance } from './surface-geometry';
 
 describe('Brickify', () => {
+  it('bridges the seam in the four-stud tower', () => {
+    // The full model uses an eight-stud maximum dimension and a 4 × 4 base.
+    const geometry = new BoxGeometry(32, 64, 32);
+    const result = brickify(fromGeometry(geometry), { studs: 8, palette: 'lego', includeSlopes: false }, []);
+    expect(result.bricks.filter(brick => brick.y === 0)).toEqual([
+      expect.objectContaining({ width: 4, depth: 2 }), expect.objectContaining({ width: 4, depth: 2 }),
+    ]);
+    expect(result.bricks.filter(brick => brick.y === 1)).toEqual([
+      expect.objectContaining({ width: 2, depth: 4 }), expect.objectContaining({ width: 2, depth: 4 }),
+    ]);
+    expect(result.assembly).toMatchObject({ groups: 1, blocked: 0 });
+    geometry.dispose();
+  });
+
+  it.each(['slope', 'inverted'] as const)('uses the %s where it fits a slanted surface', shape => {
+    const points = shape === 'slope' ? [[0, 0], [16, 0], [16, 11.2], [8, 19.2], [0, 19.2]] :
+      [[0, 0], [8, 0], [16, 8], [16, 19.2], [0, 19.2]];
+    const outline = new Shape();
+    outline.moveTo(points[0][0], points[0][1]);
+    for (const [x, y] of points.slice(1)) outline.lineTo(x, y);
+    outline.closePath();
+    const geometry = new ExtrudeGeometry(outline, { depth: 64, bevelEnabled: false }).rotateY(Math.PI / 2);
+    const mesh = fromGeometry(geometry);
+    const result = brickify(mesh, { studs: 8, palette: 'lego', includeSlopes: true }, []);
+    expect(result.bricks.some(brick => brick.shape === shape)).toBe(true);
+    expect(brickify(mesh, { studs: 8, palette: 'lego', includeSlopes: false }, []).bricks.every(brick => !brick.shape)).toBe(true);
+    geometry.dispose();
+  });
+
+  it.each(['slope', 'inverted'] as const)('exports the %s as a closed solid with the expected stud rows', async shape => {
+    const geometry = brickGeometry(2, 2, false, shape);
+    const mesh = weld(fromGeometry(geometry));
+    expect(await operate(mesh, { kind: 'inspect' })).toMatchObject({ diagnostics: { solids: 1, open: 0, branching: 0 } });
+    const plastic = new MeshBasicMaterial();
+    const piece = new Mesh(geometry, plastic);
+    const ray = new Raycaster(new Vector3(4, 20, 4), new Vector3(0, -1, 0));
+    expect(ray.intersectObject(piece)[0].point.y).toBeCloseTo(shape === 'slope' ? 5.55 : brickHeight + studHeight, 1);
+    geometry.dispose();
+    plastic.dispose();
+  });
+
+  it('plans an inverted slope from underneath once the piece above it has been placed', () => {
+    const bricks: Brick[] = [
+      { x: 0, y: 0, z: 0, width: 2, depth: 4, color: 0 },
+      { x: 0, y: 1, z: 0, width: 4, depth: 2, color: 0 },
+      { x: 2, y: 0, z: 0, width: 2, depth: 2, color: 0, shape: 'inverted' },
+    ];
+    expect(planBrickAssembly({ bricks, size: [4, 2, 4] })).toEqual({ groups: 1, blocked: 0, steps: [
+      { piece: 0, direction: 'base' }, { piece: 1, direction: 'above' }, { piece: 2, direction: 'below' },
+    ] });
+  });
+
+  it('tries another starting point when building bottom-up blocks an insertion', () => {
+    const bricks: Brick[] = [
+      { x: 0, y: 0, z: 0, width: 2, depth: 4, color: 0 },
+      { x: 0, y: 1, z: 0, width: 1, depth: 2, color: 0 },
+      { x: 0, y: 2, z: 0, width: 3, depth: 2, color: 0 },
+      { x: 1, y: 1, z: 0, width: 2, depth: 2, color: 0, shape: 'inverted', turn: 3 },
+    ];
+    const result = planBrickAssembly({ bricks, size: [3, 3, 4] });
+    expect(result).toMatchObject({ groups: 1, blocked: 0 });
+    expect(result.steps[0].piece).not.toBe(0);
+  });
+
+  it('reports the two separate stacks when a tower repeats the same seam', () => {
+    const bricks: Brick[] = [0, 1].flatMap(y => [0, 2].map(z => ({ x: 0, y, z, width: 4, depth: 2, color: 0 })));
+    expect(planBrickAssembly({ bricks, size: [4, 2, 4] })).toMatchObject({ groups: 2, blocked: 0 });
+  });
   it('fills box layers exactly with whole rectangular footprints and alternate directions', () => {
     const source = fromGeometry(new BoxGeometry(64, 56, 64));
     const result = brickify(source, { studs: 8, palette: 'lego' }, []);

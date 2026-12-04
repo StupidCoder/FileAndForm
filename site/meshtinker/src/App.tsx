@@ -19,6 +19,7 @@ import { defaultSubdivision } from './subdivision';
 import { defaultInflation, inflationVolumeRange, type InflationSettings } from './inflation';
 import { brickDetailRange, defaultBrickSettings, type BrickLayout } from './brickify';
 import { sampleBrickMaterials } from './brick-materials';
+import { planBrickAssembly } from './brick-connections';
 
 const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
 const stages = [['pose', 'Load & Pose'], ['prepare', 'Prepare'], ['tinker', 'Tinker'], ['cut', 'Cut & Connect'], ['export', 'Export']] as const;
@@ -74,6 +75,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [inflationProgress, setInflationProgress] = useState<{ mesh: MeshData; positions: Float32Array; volume: number }>();
   const [brickSettings, setBrickSettings] = useState(defaultBrickSettings);
   const [bricks, setBricks] = useState<BrickLayout>();
+  const [assemblyStep, setAssemblyStep] = useState<number>();
   const [showBricks, setShowBricks] = useState(true);
   const [exportBricks, setExportBricks] = useState(true);
   const [detail, setDetail] = useState(96);
@@ -116,6 +118,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setInflation(defaultInflation);
     setInflationPreview(undefined);
     setBricks(undefined);
+    setAssemblyStep(undefined);
     setBrickSettings(defaultBrickSettings);
     setBaked(undefined);
     setWorking(undefined);
@@ -145,7 +148,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setCutSettings(saved?.cutSettings ?? defaultCut);
     setWorking(saved?.working);
     setBricks(saved?.bricks);
-    setBrickSettings(saved?.bricks?.settings ?? defaultBrickSettings);
+    setBrickSettings({ ...defaultBrickSettings, ...saved?.bricks?.settings });
     setShowBricks(true);
     setExportBricks(true);
     setCut(saved?.cut);
@@ -292,6 +295,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       }
       if (result.kind === 'brickify') {
         setBricks(result.layout);
+        setAssemblyStep(undefined);
         setShowBricks(true);
         setExportBricks(true);
       }
@@ -412,6 +416,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const meshOperation = (operation: Operation) => { if (data) perform(data, operation); };
   const currentInflation = inflationPreview?.settings === inflation ? inflationPreview.result.inflation : undefined;
   const displayBricks = (stage === 'tinker' && showBricks) || (stage === 'export' && exportBricks) ? bricks : undefined;
+  const brickAssembly = useMemo(() => bricks && (bricks.assembly ?? planBrickAssembly(bricks)), [bricks]);
+  const currentStep = assemblyStep === undefined ? undefined : brickAssembly?.steps[assemblyStep - 1];
+  const assemblyBrick = currentStep && bricks?.bricks[currentStep.piece];
   const displayCut = (stage === 'cut' || stage === 'export') && !displayBricks ? cut : undefined;
   const renderSource = stage === 'pose' || !data;
   const disabled = !!pending || !data;
@@ -598,6 +605,13 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             </select>
           </label>
           <label className="mesh-check">
+            <input type="checkbox" checked={!!brickSettings.includeSlopes} disabled={!!pending} onChange={event => {
+              const includeSlopes = event.target.checked;
+              setBrickSettings(previous => ({ ...previous, includeSlopes }));
+            }}/>
+            {t('Include slopes')}
+          </label>
+          <label className="mesh-check">
             <input type="checkbox" checked={!!brickSettings.detailedUnderside} disabled={!!pending} onChange={event => {
               const detailedUnderside = event.target.checked;
               setBrickSettings(previous => ({ ...previous, detailedUnderside }));
@@ -608,6 +622,18 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           <Action label="Generate bricks" primary disabled={disabled} onClick={generateBricks}/>
           {bricks && <>
             <p role="status">{t('{count} bricks', { count: number.format(bricks.bricks.length) })}</p>
+            {showBricks && brickAssembly && <>
+              {brickAssembly.groups > 1 && <p className="mesh-warning">{t('{count} separate brick groups', { count: brickAssembly.groups })}</p>}
+              {brickAssembly.blocked > 0 && <p className="mesh-warning">{t('{count} pieces have no clear straight insertion in this sequence.',
+                { count: number.format(brickAssembly.blocked) })}</p>}
+              {currentStep && assemblyBrick && assemblyStep !== undefined ? <>
+                <Range label="Assembly step" min={1} max={brickAssembly.steps.length} value={assemblyStep} onChange={setAssemblyStep}/>
+                <p aria-live="polite">{t(assemblyBrick.shape === 'slope' ? '2 × 2 slope' : assemblyBrick.shape === 'inverted' ?
+                  '2 × 2 inverted slope' : '{width} × {depth} brick', assemblyBrick)} · {t(currentStep.direction === 'base' ?
+                  'Start a group' : currentStep.direction === 'above' ? 'Attach from above' : 'Attach from below')}</p>
+                <Action label="Show all bricks" onClick={() => setAssemblyStep(undefined)}/>
+              </> : <Action label="Review assembly" onClick={() => setAssemblyStep(1)}/>}
+            </>}
             <Action label={showBricks ? 'Show source model' : 'Show brick model'} disabled={!!pending} onClick={() => {
               changeInflation({ ...inflation, volume: 100 });
               setShowBricks(!showBricks);
@@ -708,7 +734,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource} bricks={displayBricks}
+        <Viewport pose={pose} source={renderSource} bricks={displayBricks} assemblyStep={stage === 'tinker' ? assemblyStep : undefined}
           mesh={renderSource || displayCut || displayBricks ? undefined : repairPreview?.result.mesh ??
             (stage === 'tinker' ? inflationProgress?.mesh ?? inflationPreview?.result.mesh : undefined) ?? shownMesh}
           previewPositions={stage === 'tinker' ? inflationProgress?.positions : undefined}
