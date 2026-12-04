@@ -13,6 +13,7 @@ import type { Diagnostics, Operation, Result, SolidPart } from './operations';
 import { applyPose, bakePose, createPose, pairedJoint, type ModelPose, type PoseEdits } from './pose';
 import { restoreProject, saveProject, type CutMesh, type Project, type WorkingMesh } from './storage';
 import Viewport from './Viewport';
+import { defaultSubdivision } from './subdivision';
 
 const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
 const stages = [['pose', 'Load & Pose'], ['prepare', 'Prepare'], ['cut', 'Cut & Connect'], ['export', 'Export']] as const;
@@ -65,6 +66,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [percent, setPercent] = useState(45);
   const [deviation, setDeviation] = useState(.25);
   const [crease, setCrease] = useState(60);
+  const [subdivision, setSubdivision] = useState(defaultSubdivision);
 
   const [cutSettings, setCutSettings] = useState(defaultCut);
   const [cut, setCut] = useState<CutMesh>();
@@ -398,8 +400,20 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             <Action label="Simplify" disabled={disabled} onClick={() => meshOperation({ kind: 'simplify', percent, error: deviation })}/>
           </Section>
           <Section title="Subdivide">
-            <p>{t('Splits each triangle into four on the same surface.')}</p>
-            <Action label="Subdivide ×4" disabled={disabled} onClick={() => meshOperation({ kind: 'subdivide' })}/>
+            <p>{t('Splits each triangle into four and rounds the surface.')}</p>
+            <Range label="Smoothing strength (%)" min={1} max={100} value={subdivision.strength}
+              onChange={strength => setSubdivision(previous => ({ ...previous, strength }))}/>
+            <Range label="Subdivision crease angle (°)" min={0} max={180} value={subdivision.crease}
+              onChange={crease => setSubdivision(previous => ({ ...previous, crease }))}/>
+            <label className="mesh-check">
+              <input type="checkbox" checked={subdivision.preserveBoundaries}
+                onChange={event => {
+                  const preserveBoundaries = event.currentTarget.checked;
+                  setSubdivision(previous => ({ ...previous, preserveBoundaries }));
+                }}/>
+              {t('Keep open boundaries fixed')}
+            </label>
+            <Action label="Subdivide ×4" disabled={disabled} onClick={() => meshOperation({ kind: 'subdivide', settings: subdivision })}/>
           </Section>
           <Section title="Surface shading">
             <Range label="Crease angle (°)" value={crease} min={0} max={180} onChange={setCrease}/>

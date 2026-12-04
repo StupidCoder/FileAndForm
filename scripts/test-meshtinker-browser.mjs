@@ -48,13 +48,13 @@ function glbContents(data) {
   return { json: JSON.parse(data.toString('utf8', 20, end)), binary: data.subarray(end + 8) };
 }
 
-function vectorBytes({ json, binary }, attribute = 'POSITION') {
+function vectorBytes({ json, binary }, attribute = 'POSITION', size = 3) {
   const accessor = json.accessors[json.meshes[0].primitives[0].attributes[attribute]];
   const view = json.bufferViews[accessor.bufferView];
   const offset = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
   assert.equal(accessor.componentType, 5126);
-  assert.equal(accessor.type, 'VEC3');
-  return binary.subarray(offset, offset + accessor.count * 12);
+  assert.equal(accessor.type, `VEC${size}`);
+  return binary.subarray(offset, offset + accessor.count * size * 4);
 }
 
 async function setRange(range, value) {
@@ -349,14 +349,37 @@ try {
     await controls.tab('Export').click();
     const original = glbContents((await download(local, 'Download GLB')).data);
     await controls.tab('Prepare').click();
-    await setRange(local.getByRole('slider', { name: 'Crease angle (°)' }), 85);
+    await setRange(local.getByRole('slider', { name: 'Crease angle (°)', exact: true }), 85);
     await controls.button('Recalculate normals').click();
     await expect(controls.button('Undo mesh operation')).toBeEnabled({ timeout: 30000 });
     await controls.tab('Export').click();
     const recalculated = glbContents((await download(local, 'Download GLB')).data);
     assert.deepEqual(vectorBytes(recalculated), vectorBytes(original));
     assert.notDeepEqual(vectorBytes(recalculated, 'NORMAL'), vectorBytes(original, 'NORMAL'));
+
+    console.log('Checking that subdivision rounds the local model and keeps its UVs');
+    async function exportWithSubdivision(strength) {
+      await controls.tab('Prepare').click();
+      await setRange(local.getByRole('slider', { name: 'Smoothing strength (%)' }), strength);
+      await setRange(local.getByRole('slider', { name: 'Subdivision crease angle (°)' }), 110);
+      await controls.button('Subdivide ×4').click();
+      await expect(controls.button('Undo mesh operation')).toBeEnabled({ timeout: 30000 });
+      await expect(local.getByRole('alert')).toHaveCount(0);
+      await controls.tab('Export').click();
+      return glbContents((await download(local, 'Download GLB')).data);
+    }
+
+    const subtle = await exportWithSubdivision(5);
     await controls.tab('Prepare').click();
+    await controls.button('Undo mesh operation').click();
+    const rounded = await exportWithSubdivision(100);
+    assert.ok(vectorBytes(rounded).length > vectorBytes(original).length);
+    assert.equal(vectorBytes(rounded).length, vectorBytes(subtle).length);
+    assert.notDeepEqual(vectorBytes(rounded), vectorBytes(subtle));
+    assert.deepEqual(vectorBytes(rounded, 'TEXCOORD_0', 2), vectorBytes(subtle, 'TEXCOORD_0', 2));
+
+    await controls.tab('Prepare').click();
+    await controls.button('Undo mesh operation').click();
     await controls.button('Rebuild solid').click();
     await expect(controls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
     console.log('Local GLB:', await local.locator('.mesh-condition').textContent());

@@ -47,6 +47,39 @@ describe('MeshTinker geometry', () => {
     expect(bounds(result.mesh)).toEqual(bounds(cube));
   });
 
+  it('rounds a closed mesh at an adjustable strength and preserves its topology', async () => {
+    const operation = { kind: 'subdivide', settings: { strength: 100, crease: 120, preserveBoundaries: true } } as const;
+    const full = await operate(cube, operation);
+    const half = await operate(cube, { ...operation, settings: { ...operation.settings, strength: 50 } });
+    if (full.kind !== 'mesh' || half.kind !== 'mesh') throw Error('Expected subdivided meshes');
+    expect(full.diagnostics).toEqual({ triangles: 48, open: 0, branching: 0, solids: 1 });
+    expect(full.mesh.indices).toEqual(half.mesh.indices);
+    const original = cube.positions[0];
+    const rounded = full.mesh.positions[0];
+    expect(rounded).not.toBeCloseTo(original);
+    expect(half.mesh.positions[0]).toBeCloseTo((original + rounded) / 2);
+  });
+
+  it('can round open boundaries while preserving parametric UVs', async () => {
+    const input = {
+      positions: Float32Array.of(0, 0, 0, 4, 0, 0, 0, 4, 0),
+      indices: Uint32Array.of(0, 1, 2),
+      appearance: {
+        materials: Int32Array.of(1),
+        attributes: { uv: { itemSize: 2, array: Float32Array.of(0, 0, 1, 0, 0, 1) } },
+      },
+    };
+    const operation = { kind: 'subdivide', settings: { strength: 100, crease: 60, preserveBoundaries: false } } as const;
+    const rounded = await operate(input, operation);
+    const fixed = await operate(input, { ...operation, settings: { ...operation.settings, preserveBoundaries: true } });
+    if (rounded.kind !== 'mesh' || fixed.kind !== 'mesh') throw Error('Expected subdivided meshes');
+    expect(rounded.mesh.positions.slice(0, 3)).toEqual(Float32Array.of(.5, .5, 0));
+    expect(fixed.mesh.positions.slice(0, 9)).toEqual(input.positions);
+    expect(rounded.mesh.appearance?.materials).toEqual(Int32Array.of(1, 1, 1, 1));
+    expect(rounded.mesh.appearance?.attributes.uv.array.slice(0, 6)).toEqual(Float32Array.of(0, 0, .5, 0, 0, .5));
+    expect(rounded.mesh.appearance?.attributes.uv).toEqual(fixed.mesh.appearance?.attributes.uv);
+  });
+
   it('detects an open box and can wrap its remaining faces into a closed solid', async () => {
     const open = { ...cube, indices: cube.indices.slice(0, -6) };
     const inspection = await operate(open, { kind: 'inspect' });

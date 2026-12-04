@@ -2,16 +2,17 @@ import initManifold, { type Manifold, type Mat4, type Vec3 } from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { Matrix4, Vector3 } from 'three';
-import { compact, cutFrame, edgeIssues, subdivide, weld, type CutSettings, type MeshData } from './mesh';
+import { compact, cutFrame, edgeIssues, weld, type CutSettings, type MeshData } from './mesh';
 import { transferAppearance } from './transfer-appearance';
 import { recalculateNormals } from './recalculate-normals';
+import { defaultSubdivision, subdivide, subdivideAppearance, type SubdivisionSettings } from './subdivision';
 import { voxelField } from './voxel';
 
 export type Operation = { kind: 'inspect' } |
   { kind: 'solids' } |
   { kind: 'repair'; detail: number; shell: boolean } |
   { kind: 'simplify'; percent: number; error: number } |
-  { kind: 'subdivide' } |
+  { kind: 'subdivide'; settings?: SubdivisionSettings } |
   { kind: 'normals'; crease: number } |
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
@@ -189,12 +190,13 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
       }
     }
     if (operation.kind === 'subdivide') {
-      mesh = subdivide(mesh);
-      const parents = tracksFaces ? Int32Array.from({ length: mesh.indices.length / 3 }, (_, face) => {
-        const parent = Math.floor(face / 4);
-        return sourceFaces?.[parent] ?? parent;
-      }) : undefined;
-      return { kind: 'mesh', mesh: transferAppearance(input, mesh, parents), diagnostics: inspect(mesh) };
+      const settings = operation.settings ?? defaultSubdivision;
+      const refined = subdivide(mesh, settings);
+      const diagnostics = inspect(refined);
+      if (diagnostics.solids === null && (solid || usable(make(mesh))))
+        throw Error('Subdivision would open the solid. Try a lower smoothing strength.');
+      const appearance = input.appearance && subdivideAppearance(input.appearance, mesh.indices.length / 3, sourceFaces);
+      return { kind: 'mesh', mesh: recalculateNormals({ ...refined, appearance }, settings.crease), diagnostics };
     }
     if (operation.kind !== 'cut')
       return { kind: 'mesh', mesh: solid ? mesh : transferAppearance(input, mesh, sourceFaces), diagnostics: inspect(mesh, solid) };

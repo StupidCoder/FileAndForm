@@ -91,9 +91,9 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    counted in the review. Use **Inspect solids** to select a separate solid
    in the preview or from the volume list. Other solids fade while a
    selection is active. **Recalculate normals** smooths shading across edges
-   within the crease angle. **Subdivide ×4** splits triangles along the
-   existing surface. **Smooth geometry** in the model picker can round that
-   surface.
+   within the crease angle. **Subdivide ×4** rounds the shape with Loop
+   subdivision. Adjust the smoothing strength, crease angle, and open
+   boundary behavior in Prepare. Each pass preserves the texture layout.
 3. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
    and socket have adjustable diameter, depth, position, and radial clearance.
    MeshTinker checks for material on both sides and enough wall thickness

@@ -84,7 +84,7 @@ export function weld({ positions, indices }: MeshData, sourceFaces?: number[]): 
   return compact({ positions: Float32Array.from(packed), indices: Uint32Array.from(faces) });
 }
 
-const edgeKey = (a: number, b: number, size: number) => a < b ? a * size + b : b * size + a;
+export const edgeKey = (a: number, b: number, size: number) => a < b ? a * size + b : b * size + a;
 
 export function edgeIssues({ positions, indices }: MeshData) {
   const size = positions.length / 3;
@@ -101,31 +101,6 @@ export function edgeIssues({ positions, indices }: MeshData) {
     if (count > 2) branching++;
   }
   return { open, branching };
-}
-
-export function subdivide({ positions, indices }: MeshData): MeshData {
-  if (indices.length > 750_000) throw Error('Subdivision would exceed one million triangles.');
-  const size = positions.length / 3;
-  const midpoints = new Map<number, number>();
-  const output = Array.from(positions);
-  function midpoint(a: number, b: number) {
-    const key = edgeKey(a, b, size);
-    let index = midpoints.get(key);
-    if (index === undefined) {
-      index = output.length / 3;
-      for (let axis = 0; axis < 3; axis++)
-        output.push((positions[a * 3 + axis] + positions[b * 3 + axis]) / 2);
-      midpoints.set(key, index);
-    }
-    return index;
-  }
-  const triangles = new Uint32Array(indices.length * 4);
-  for (let i = 0; i < indices.length; i += 3) {
-    const a = indices[i], b = indices[i + 1], c = indices[i + 2];
-    const ab = midpoint(a, b), bc = midpoint(b, c), ca = midpoint(c, a);
-    triangles.set([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], i * 4);
-  }
-  return { positions: Float32Array.from(output), indices: triangles };
 }
 
 export type CutSettings = {
