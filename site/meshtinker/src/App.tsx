@@ -376,6 +376,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                 <dt>{t('Open edges')}</dt><dd>{number.format(shownStats.open)}</dd>
                 <dt>{t('Branching edges')}</dt><dd>{number.format(shownStats.branching)}</dd>
               </dl>
+              {!compare && working?.patchOverlapsSolid && <p className="mesh-warning" role="status">
+                {t('The patch overlaps a separate closed shell.')}
+              </p>}
               {shownStats.solids === null && shownMesh && <>
                 <button type="button" className="suite-button" aria-expanded={!!visibleIssues}
                   aria-controls={visibleIssues ? 'meshtinker-issue-list' : undefined} disabled={!visibleIssues && !!pending}

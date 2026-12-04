@@ -1,6 +1,6 @@
 import { Box3, Line3, Plane, ShapeUtils, Vector2, Vector3 } from 'three';
 import { ExtendedTriangle, MeshBVH } from 'three-mesh-bvh';
-import { edgeKey, indexedGeometry, type Appearance, type MeshData } from './mesh';
+import { compact, edgeKey, indexedGeometry, type Appearance, type MeshData } from './mesh';
 
 export type MeshIssue = {
   kind: 'open' | 'winding' | 'branching';
@@ -203,7 +203,8 @@ function coplanarOverlap(first: Vector3[], second: Vector3[], normal: Vector3, t
   return true;
 }
 
-function patchCrossesMesh(mesh: MeshData, patch: number[], tolerance: number) {
+function patchCrossings(mesh: MeshData, patch: number[], tolerance: number) {
+  const crossings = new Set<number>();
   const geometry = indexedGeometry(mesh);
   try {
     const bvh = new MeshBVH(geometry, { indirect: true });
@@ -215,28 +216,74 @@ function patchCrossesMesh(mesh: MeshData, patch: number[], tolerance: number) {
       const triangle = new ExtendedTriangle(points[0], points[1], points[2]);
       triangle.getPlane(plane);
       const box = new Box3().setFromPoints(points);
-      const crosses = bvh.shapecast({
+      bvh.shapecast({
         intersectsBounds: bounds => bounds.intersectsBox(box),
         intersectsTriangle: (other, index) => {
           if (!triangle.intersectsTriangle(other, target, true)) return false;
           const vertices = [other.a, other.b, other.c];
-          if (vertices.every(vertex => Math.abs(plane.distanceToPoint(vertex)) <= tolerance))
-            return coplanarOverlap(points, vertices, plane.normal, tolerance);
+          if (vertices.every(vertex => Math.abs(plane.distanceToPoint(vertex)) <= tolerance)) {
+            if (coplanarOverlap(points, vertices, plane.normal, tolerance)) crossings.add(index);
+            return false;
+          }
           const shared = face.filter(v => mesh.indices[index * 3] === v || mesh.indices[index * 3 + 1] === v || mesh.indices[index * 3 + 2] === v);
-          if (!shared.length) return true;
-          const start = point(shared[0]);
-          if (shared.length === 1) return target.start.distanceTo(start) > tolerance || target.end.distanceTo(start) > tolerance;
-          contact.set(start, point(shared[1]));
-          return [target.start, target.end].some(end => contact.closestPointToPoint(end, true, nearest).distanceTo(end) > tolerance);
+          if (shared.length === 0) crossings.add(index);
+          else if (shared.length === 1) {
+            const start = point(shared[0]);
+            if (target.start.distanceTo(start) > tolerance || target.end.distanceTo(start) > tolerance) crossings.add(index);
+          } else {
+            contact.set(point(shared[0]), point(shared[1]));
+            if ([target.start, target.end].some(end => contact.closestPointToPoint(end, true, nearest).distanceTo(end) > tolerance))
+              crossings.add(index);
+          }
+          return false;
         },
       });
-      if (crosses) return true;
     }
-    return false;
+    return crossings;
   } finally { geometry.dispose(); }
 }
 
-export function fillMeshOpening(input: MeshData, topology: MeshData, issue: number, parents?: number[]): MeshData {
+function onlyCrossesSeparateSolids(mesh: MeshData, crossings: ReadonlySet<number>, openingVertex: number,
+    isClosedSolid: (part: MeshData) => boolean) {
+  const { indices, positions } = mesh;
+  // A vertex shared with the opening's component makes a shell ineligible,
+  // even when the two surfaces have no shared edge there.
+  const firstCorner = new Int32Array(positions.length / 3).fill(-1);
+  const nextAtVertex = new Int32Array(indices.length);
+  for (let corner = 0; corner < indices.length; corner++) {
+    const vertex = indices[corner];
+    nextAtVertex[corner] = firstCorner[vertex];
+    firstCorner[vertex] = corner;
+  }
+  const visited = new Uint8Array(indices.length / 3);
+  for (const seed of crossings) {
+    if (visited[seed]) continue;
+    const faces = [seed];
+    const partIndices: number[] = [];
+    visited[seed] = 1;
+    for (let i = 0; i < faces.length; i++) {
+      const first = faces[i] * 3;
+      for (let corner = first; corner < first + 3; corner++) {
+        const vertex = indices[corner];
+        if (vertex === openingVertex) return false;
+        partIndices.push(vertex);
+        for (let neighbour = firstCorner[vertex]; neighbour >= 0; neighbour = nextAtVertex[neighbour]) {
+          const face = Math.floor(neighbour / 3);
+          if (visited[face]) continue;
+          visited[face] = 1;
+          faces.push(face);
+        }
+        // Every face incident to this vertex has been queued.
+        firstCorner[vertex] = -1;
+      }
+    }
+    if (!isClosedSolid(compact({ positions, indices: Uint32Array.from(partIndices) }))) return false;
+  }
+  return true;
+}
+
+export function fillMeshOpening(input: MeshData, topology: MeshData, issue: number,
+    isClosedSolid: (part: MeshData) => boolean, parents?: number[]) {
   const boundary = openingVertices(topology, issue).reverse();
   const points = boundary.map(vertex => new Vector3().fromArray(topology.positions, vertex * 3));
   const origin = points[0];
@@ -273,11 +320,12 @@ export function fillMeshOpening(input: MeshData, topology: MeshData, issue: numb
     if (triangleNormal(topology.positions, indices).dot(normal) < 0) [indices[1], indices[2]] = [indices[2], indices[1]];
     return indices;
   });
-  if (patchCrossesMesh(topology, patch, tolerance))
-    throw Error('Filling this opening would intersect the existing surface.');
+  const crossings = patchCrossings(topology, patch, tolerance);
+  if (crossings.size && !onlyCrossesSeparateSolids(topology, crossings, boundary[0], isClosedSolid))
+    throw Error('The patch would intersect its own surface or another open shell.');
   const indices = new Uint32Array(topology.indices.length + patch.length);
   indices.set(topology.indices);
   indices.set(patch, topology.indices.length);
   const result = { positions: topology.positions, indices };
-  return { ...result, appearance: editedAppearance(input, result, parents) };
+  return { mesh: { ...result, appearance: editedAppearance(input, result, parents) }, patchOverlapsSolid: crossings.size > 0 };
 }

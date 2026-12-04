@@ -29,7 +29,7 @@ export type Result =
   { kind: 'inspect'; diagnostics: Diagnostics } |
   { kind: 'solids'; solids: SolidPart[] } |
   { kind: 'issues'; report: IssueReport } |
-  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport } |
+  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport; patchOverlapsSolid?: boolean } |
   CutResult |
   { kind: 'restore'; prepared?: MeshData; diagnostics?: Diagnostics; cut?: CutResult; issue?: string };
 
@@ -152,16 +152,18 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
       }
       const initial = report(mesh);
       if (operation.kind === 'issues') return { kind: 'issues', report: initial };
-      const repaired = operation.kind === 'orient' ? orientMeshFaces(input, mesh, sourceFaces, initial.inward) :
-        fillMeshOpening(input, mesh, operation.issue, sourceFaces);
-      const diagnostics = inspect(repaired);
       if (operation.kind === 'fill-opening') {
+        const { mesh: repaired, patchOverlapsSolid } = fillMeshOpening(input, mesh, operation.issue,
+          part => usable(make(part)), sourceFaces);
+        const diagnostics = inspect(repaired);
         const before = edgeIssues(mesh);
         const edgeCount = initial.issues[operation.issue].segments.length / 6;
         if (diagnostics.open !== before.open - edgeCount || diagnostics.branching !== before.branching)
           throw Error('This opening could not be triangulated safely.');
+        return { kind: 'mesh', mesh: repaired, diagnostics, report: report(repaired), patchOverlapsSolid };
       }
-      return { kind: 'mesh', mesh: repaired, diagnostics, report: report(repaired) };
+      const repaired = orientMeshFaces(input, mesh, sourceFaces, initial.inward);
+      return { kind: 'mesh', mesh: repaired, diagnostics: inspect(repaired), report: report(repaired) };
     }
     if (operation.kind === 'repair') {
       const model = solid ?? make(mesh, sourceId, sourceFaces);

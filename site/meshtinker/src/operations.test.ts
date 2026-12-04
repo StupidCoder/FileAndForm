@@ -110,12 +110,36 @@ describe('MeshTinker geometry', () => {
     geometry.dispose();
   });
 
-  it('refuses to patch an opening when the patch would intersect an existing triangle', async () => {
+  it('refuses to patch an opening through a separate open shell', async () => {
     const source = {
       positions: Float32Array.of(...cube.positions, -4, -4, -18, 5, -4, -18, 0, 7, -13),
       indices: Uint32Array.of(...cube.indices.slice(0, -6), 24, 25, 26),
     };
     await expect(operate(source, { kind: 'fill-opening', issue: 0 })).rejects.toThrow('intersect');
+  });
+
+  it('closes a wrist-like opening across a detached solid while keeping both shells', async () => {
+    const insert = fromGeometry(new BoxGeometry(8, 10, 12).translate(3, -2, -15));
+    const input = {
+      positions: Float32Array.of(...cube.positions, ...insert.positions),
+      indices: Uint32Array.of(...cube.indices.slice(0, -6), ...insert.indices.map(id => id + cube.positions.length / 3)),
+    };
+    const result = await operate(input, { kind: 'fill-opening', issue: 0 });
+    if (result.kind !== 'mesh') throw Error('Expected the patched mesh');
+    expect(result.diagnostics).toEqual({ triangles: 24, open: 0, branching: 0, solids: 2 });
+    expect(result.patchOverlapsSolid).toBe(true);
+    expect(result.mesh.indices.slice(0, -6)).toEqual(weld(input).indices);
+    expect(result.mesh.positions).toEqual(weld(input).positions);
+  });
+
+  it('refuses a closure that crosses the same shell', async () => {
+    // Replace the face opposite the opening with a fold that passes through it.
+    const tip = cube.positions.length / 3;
+    const input = {
+      positions: Float32Array.of(...cube.positions, 2, 1, -22),
+      indices: Uint32Array.of(...cube.indices.slice(0, -12), 16, 18, tip, 18, 19, tip, 19, 17, tip, 17, 16, tip),
+    };
+    await expect(operate(input, { kind: 'fill-opening', issue: 0 })).rejects.toThrow('intersect');
   });
 
   it('localizes and repairs a face direction conflict without changing the underlying surface', async () => {

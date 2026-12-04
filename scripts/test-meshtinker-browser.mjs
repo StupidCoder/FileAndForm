@@ -194,15 +194,18 @@ try {
   await expect(solid1).toHaveCount(0);
   await inspector.close();
 
-  console.log('Locating and patching an opening without rebuilding the mesh');
+  console.log('Locating and patching an opening that overlaps a separate closed solid');
   const repair = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
   trackErrors(repair);
   await repair.goto(new URL('/meshtinker/', origin).href);
   const box = new BoxGeometry(50, 40, 30);
   const boxStl = new STLExporter().parse(new Mesh(box), { binary: true });
   box.dispose();
-  const openStl = Buffer.from(boxStl.buffer.slice(0, -100));
-  openStl.writeUInt32LE(10, 80);
+  const insert = new BoxGeometry(8, 10, 12).translate(3, -2, -15);
+  const insertStl = new STLExporter().parse(new Mesh(insert), { binary: true });
+  insert.dispose();
+  const openStl = Buffer.concat([Buffer.from(boxStl.buffer.slice(0, -100)), Buffer.from(insertStl.buffer, 84)]);
+  openStl.writeUInt32LE(22, 80);
   await selectModel(repair, dialog => chooseFile(dialog, { name: 'open-box.stl', mimeType: 'model/stl', buffer: openStl }));
   const repairControls = getControls(repair);
   await repairControls.tab('Prepare').click();
@@ -241,7 +244,8 @@ try {
   assert.deepEqual(await repairCanvas.boundingBox(), canvasBeforeScroll);
   assert.equal(await repair.evaluate(() => window.scrollY), 0);
   await repairControls.button('Fill this opening').click();
-  await expect(repair.getByText('One closed solid', { exact: true })).toBeVisible();
+  await expect(repair.getByRole('status')).toContainText('The patch overlaps a separate closed shell.');
+  await expect(repair.getByText('2 separate closed solids', { exact: true })).toBeVisible();
   await repairControls.button('Undo mesh operation').click();
   await expect(repairControls.button('Inspect problems')).toBeVisible();
   await repair.close();
