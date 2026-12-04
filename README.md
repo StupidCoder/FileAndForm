@@ -85,9 +85,11 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    problems** highlights open edges, face direction conflicts, and branching
    edges. Select a group to zoom in. Correct face directions or fill individual
    closed openings to keep the original surfaces and textures. New patch faces
-   use a neutral material. A patch can overlap a separate closed shell while
-   keeping the parts separate. **Rebuild solid** is available for more extensive
-   repairs. Prepare also offers simplification and four-way subdivision.
+   use a neutral material. **Solidify** previews thickness on an open sheet,
+   preserving its textured faces and closing the rim. It can also join the
+   sheet to overlapping closed solids. A patch can overlap a separate closed
+   shell while keeping the parts separate. **Rebuild solid** is available for
+   more extensive repairs. Prepare also offers simplification and four-way subdivision.
    Compare the result with the source geometry in the original materials.
    Rebuilding and simplification project the textures from the closest
    original surfaces, so fine details near texture seams can shift. For open

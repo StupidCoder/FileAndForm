@@ -64,6 +64,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [selectedSolid, setSelectedSolid] = useState(-1);
   const [issueInspection, setIssueInspection] = useState<{ mesh: MeshData; report: IssueReport }>();
   const [selectedIssue, setSelectedIssue] = useState(-1);
+  const [solidifyPreview, setSolidifyPreview] = useState<WorkingMesh>();
   const [detail, setDetail] = useState(96);
   const [shell, setShell] = useState(false);
   const [percent, setPercent] = useState(45);
@@ -105,6 +106,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setCompare(false);
     setSolidInspection(undefined);
     setIssueInspection(undefined);
+    setSolidifyPreview(undefined);
     setCut(undefined);
     setCutOutdated(false);
     setError('');
@@ -206,8 +208,27 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     if (joint) setJointRotation(joint.base.clone().invert().multiply(joint.bone.quaternion));
   }
 
+  function commitMesh(result: WorkingMesh) {
+    setMeshHistory(history => [...history.slice(-3), working]);
+    const { report, ...workingMesh } = result;
+    setWorking(workingMesh);
+    setIssueInspection(report && result.diagnostics.solids === null ? { mesh: result.mesh, report } : undefined);
+    setSelectedIssue(-1);
+    setCompare(false);
+    setSolidInspection(undefined);
+    setSolidifyPreview(undefined);
+    setCut(undefined);
+    setCutOutdated(false);
+  }
+
+  function discardSolidifyPreview() {
+    setSolidifyPreview(undefined);
+    setError('');
+  }
+
   function perform(input: MeshData, operation: Operation) {
     cancelOperation();
+    setSolidifyPreview(undefined);
     setError('');
     setPending(operation.kind);
     const running = runMeshOperation(input, operation);
@@ -230,15 +251,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         if (result.issue) setError(result.issue);
       }
       if (result.kind === 'mesh') {
-        setMeshHistory(history => [...history.slice(-3), working]);
-        const { report, ...workingMesh } = result;
-        setWorking(workingMesh);
-        setIssueInspection(report && result.diagnostics.solids === null ? { mesh: result.mesh, report } : undefined);
-        setSelectedIssue(-1);
-        setCompare(false);
-        setSolidInspection(undefined);
-        setCut(undefined);
-        setCutOutdated(false);
+        if (operation.kind === 'solidify') setSolidifyPreview(result);
+        else commitMesh(result);
       }
       if (result.kind === 'cut') {
         setCut(result);
@@ -256,6 +270,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
 
   function go(next: Stage) {
     if (!pose || stage === next) return;
+    if (pending === 'solidify') cancelOperation();
+    setSolidifyPreview(undefined);
     if (next !== 'pose' && !baked) {
       try {
         const mesh = bakePose(pose);
@@ -278,6 +294,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setMeshHistory(reset ? [] : meshHistory.slice(0, -1));
     setSolidInspection(undefined);
     setIssueInspection(undefined);
+    setSolidifyPreview(undefined);
     setCut(undefined);
     setCutOutdated(false);
     if (!diagnostics && baked) perform(baked, { kind: 'inspect' });
@@ -381,11 +398,11 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
               </p>}
               {shownStats.solids === null && shownMesh && <>
                 <button type="button" className="suite-button" aria-expanded={!!visibleIssues}
-                  aria-controls={visibleIssues ? 'meshtinker-issue-list' : undefined} disabled={!visibleIssues && !!pending}
+                  aria-controls={visibleIssues ? 'meshtinker-issue-list' : undefined} disabled={!!pending}
                   onClick={() => {
                     if (visibleIssues) {
                       setIssueInspection(undefined);
-                      setError('');
+                      discardSolidifyPreview();
                     } else perform(shownMesh, { kind: 'issues' });
                   }}>
                   {t(visibleIssues ? 'Close problem inspector' : 'Inspect problems')}
@@ -393,9 +410,16 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                 {visibleIssues && <IssueInspector report={visibleIssues} selected={selectedIssue} disabled={!!pending}
                   canRepair={!compare} error={error} select={index => {
                     setSelectedIssue(index);
-                    setError('');
+                    discardSolidifyPreview();
                   }} orient={() => perform(shownMesh, { kind: 'orient' })}
-                  fill={() => perform(shownMesh, { kind: 'fill-opening', issue: selectedIssue })}/>}
+                  fill={() => perform(shownMesh, { kind: 'fill-opening', issue: selectedIssue })}
+                  solidify={{
+                    initialThickness: Math.max(.001, Math.round(size * 2.5) / 1000),
+                    previewing: !!solidifyPreview,
+                    preview: (thickness, join) => perform(shownMesh, { kind: 'solidify', issue: selectedIssue, thickness, join }),
+                    apply: () => { if (solidifyPreview) commitMesh(solidifyPreview); },
+                    cancel: discardSolidifyPreview,
+                  }}/>}
               </>}
               {shownClosed && shownStats.solids! > 1 && shownMesh && <>
                 <button type="button" className="suite-button" aria-expanded={!!visibleSolids}
@@ -417,7 +441,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                 </div>}
               </>}
             </> : pending === 'inspect' && <p>{t('Checking geometry…')}</p>}
-            {!!working && <label className="mesh-check"><input type="checkbox" checked={compare} onChange={event => setCompare(event.target.checked)}/>{t('Show source mesh')}</label>}
+            {!!working && <label className="mesh-check"><input type="checkbox" checked={compare} disabled={pending === 'solidify'} onChange={event => {
+              setCompare(event.target.checked);
+              discardSolidifyPreview();
+            }}/>{t('Show source mesh')}</label>}
             {!!meshHistory.length && <Action label="Undo mesh operation" disabled={disabled} onClick={() => undoMesh()}/>}
             {working && <Action label="Reset mesh" disabled={disabled} onClick={() => undoMesh(true)}/>}
           </Section>
@@ -507,7 +534,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : shownMesh}
+        <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : solidifyPreview?.mesh ?? shownMesh}
           solids={visibleSolids} selectedSolid={selectedSolid} onSolid={setSelectedSolid}
           issues={visibleIssues?.issues} selectedIssue={selectedIssue}
           cut={displayCut} settings={stage === 'cut' && !cut ? cutSettings : undefined}

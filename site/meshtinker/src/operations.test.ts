@@ -142,6 +142,65 @@ describe('MeshTinker geometry', () => {
     await expect(operate(input, { kind: 'fill-opening', issue: 0 })).rejects.toThrow('intersect');
   });
 
+  it('solidifies a curved sheet and preserves the original surface and its texture on both sides', async () => {
+    const source = {
+      positions: Float32Array.of(0, 0, 0, 4, 0, 0, 4, 3, 0, 0, 3, 1),
+      indices: Uint32Array.of(0, 1, 2, 0, 2, 3),
+      appearance: {
+        materials: Int32Array.of(1, 2),
+        attributes: { uv: { itemSize: 2, array: Float32Array.of(0, 0, 1, 0, 1, 1, .2, .2, .8, .8, 0, 1) } },
+      },
+    };
+    expect(await operate(source, { kind: 'issues' })).toMatchObject({ report: { issues: [{ sheet: true }] } });
+    const result = await operate(source, { kind: 'solidify', issue: 0, thickness: .25, join: false });
+    if (result.kind !== 'mesh') throw Error('Expected the solidified mesh');
+    expect(result.diagnostics).toEqual({ triangles: 12, open: 0, branching: 0, solids: 1 });
+    expect(result.mesh.positions.slice(0, source.positions.length)).toEqual(source.positions);
+    expect(result.mesh.positions[14]).toBeLessThan(0);
+    expect(result.mesh.appearance?.materials).toEqual(Int32Array.of(1, 2, 1, 2, -1, -1, -1, -1, -1, -1, -1, -1));
+    expect(result.mesh.appearance?.attributes.uv.array.slice(0, 18))
+      .toEqual(Float32Array.of(...source.appearance.attributes.uv.array, 0, 0, 1, 1, 1, 0));
+  });
+
+  it('joins a thickened sheet to an overlapping solid while preserving their material and texture coordinates', async () => {
+    const block = fromGeometry(new BoxGeometry(4, 6, 4).translate(-1, 2, 0));
+    const nearby = fromGeometry(new BoxGeometry(2, 2, 2).translate(10, 0, 0));
+    const attributes = { uv: { itemSize: 2, array: new Float32Array((6 + block.indices.length + nearby.indices.length) * 2) } };
+    attributes.uv.array.fill(.25, 0, 12);
+    attributes.uv.array.fill(.75, 12, 12 + block.indices.length * 2);
+    attributes.uv.array.fill(.9, 12 + block.indices.length * 2);
+    const input = {
+      positions: Float32Array.of(0, 0, 1, 8, 0, 1, 8, 4, 1, 0, 4, 1, ...block.positions, ...nearby.positions),
+      indices: Uint32Array.of(0, 1, 2, 0, 2, 3, ...block.indices.map(v => v + 4),
+        ...nearby.indices.map(v => v + 4 + block.positions.length / 3)),
+      appearance: {
+        materials: Int32Array.of(1, 1, ...new Int32Array(12).fill(2), ...new Int32Array(12).fill(3)),
+        attributes,
+      },
+    };
+    const separate = await operate(input, { kind: 'solidify', issue: 0, thickness: .25, join: false });
+    expect(separate).toMatchObject({ diagnostics: { solids: 3 } });
+    const joined = await operate(input, { kind: 'solidify', issue: 0, thickness: .25, join: true });
+    if (joined.kind !== 'mesh') throw Error('Expected the joined mesh');
+    expect(joined.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 2 });
+    const { materials, attributes: joinedAttributes } = joined.mesh.appearance!;
+    expect(new Set(materials)).toEqual(new Set([1, 2, 3, -1]));
+    expect(materials.filter(material => material === 3)).toHaveLength(12);
+    materials.forEach((material, face) => {
+      if (material === -1) return;
+      const expected = material === 1 ? .25 : material === 2 ? .75 : .9;
+      for (const uv of joinedAttributes.uv.array.subarray(face * 6, face * 6 + 6)) expect(uv).toBeCloseTo(expected);
+    });
+  });
+
+  it('keeps a hole in a volumetric shell eligible for filling and rejects thickening the shell', async () => {
+    const source = { ...cube, indices: cube.indices.slice(0, -6) };
+    const inspection = await operate(source, { kind: 'issues' });
+    if (inspection.kind !== 'issues') throw Error('Expected mesh problems');
+    expect(inspection.report.issues[0].sheet).toBeUndefined();
+    await expect(operate(source, { kind: 'solidify', issue: 0, thickness: .25, join: true })).rejects.toThrow('open sheet');
+  });
+
   it('localizes and repairs a face direction conflict without changing the underlying surface', async () => {
     const geometry = new BoxGeometry(50, 40, 30);
     const indices = cube.indices.slice();

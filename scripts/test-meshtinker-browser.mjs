@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { decode } from 'fast-png';
 import { chromium, devices, expect } from '@playwright/test';
-import { BoxGeometry, Mesh } from 'three';
+import { BoxGeometry, Mesh, PlaneGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 
@@ -249,6 +249,35 @@ try {
   await repairControls.button('Undo mesh operation').click();
   await expect(repairControls.button('Inspect problems')).toBeVisible();
   await repair.close();
+
+  console.log('Previewing, applying and undoing sheet solidification');
+  const sheet = await browser.newPage({ viewport: { width: 1300, height: 900 }, locale: 'en-US' });
+  trackErrors(sheet);
+  await sheet.goto(new URL('/meshtinker/', origin).href);
+  const plane = new PlaneGeometry(30, 20, 2, 1);
+  const planeStl = new STLExporter().parse(new Mesh(plane), { binary: true });
+  plane.dispose();
+  await selectModel(sheet, dialog => chooseFile(dialog, { name: 'sheet.stl', mimeType: 'model/stl', buffer: Buffer.from(planeStl.buffer) }));
+  const sheetControls = getControls(sheet);
+  await sheetControls.tab('Prepare').click();
+  await sheetControls.button('Inspect problems').click();
+  await sheet.getByRole('button', { name: 'Open sheet 1 6 edges', exact: true }).click();
+  await expect(sheetControls.button('Fill this opening')).toHaveCount(0);
+  await sheetControls.field('Sheet thickness (mm)').fill('0.5');
+  await sheetControls.button('Preview solidify').click();
+  await expect(sheetControls.button('Apply solidify')).toBeVisible();
+  await sheetControls.button('Cancel preview').click();
+  await expect(sheetControls.button('Undo mesh operation')).toHaveCount(0);
+  await sheetControls.button('Preview solidify').click();
+  await expect(sheetControls.button('Apply solidify')).toBeVisible();
+  await sheetControls.field('Sheet thickness (mm)').fill('0.8');
+  await expect(sheetControls.button('Apply solidify')).toHaveCount(0);
+  await sheetControls.button('Preview solidify').click();
+  await sheetControls.button('Apply solidify').click();
+  await expect(sheet.getByText('One closed solid', { exact: true })).toBeVisible();
+  await sheetControls.button('Undo mesh operation').click();
+  await expect(sheetControls.button('Inspect problems')).toBeVisible();
+  await sheet.close();
 
   console.log('Posing the animated Toy Robot and rebuilding the result');
   const rig = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });

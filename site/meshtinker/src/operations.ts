@@ -2,10 +2,11 @@ import initManifold, { type Manifold, type Mat4, type Vec3 } from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { Matrix4, Vector3 } from 'three';
-import { compact, cutFrame, edgeIssues, weld, type CutSettings, type MeshData } from './mesh';
+import { bounds, compact, cutFrame, edgeIssues, weld, type CutSettings, type MeshData } from './mesh';
 import { transferAppearance } from './transfer-appearance';
 import { recalculateNormals } from './recalculate-normals';
-import { fillMeshOpening, inspectMeshIssues, orientMeshFaces, type MeshIssue } from './mesh-inspection';
+import { combineMeshParts, faceSubset, fillMeshOpening, inspectMeshIssues, keepMeshFaces,
+  orientMeshFaces, solidifyMeshSheet, type MeshIssue } from './mesh-inspection';
 import { defaultSubdivision, subdivide, subdivideAppearance, type SubdivisionSettings } from './subdivision';
 import { voxelField } from './voxel';
 
@@ -14,6 +15,7 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'issues' } |
   { kind: 'orient' } |
   { kind: 'fill-opening'; issue: number } |
+  { kind: 'solidify'; issue: number; thickness: number; join: boolean } |
   { kind: 'repair'; detail: number; shell: boolean } |
   { kind: 'simplify'; percent: number; error: number } |
   { kind: 'subdivide'; settings?: SubdivisionSettings } |
@@ -143,12 +145,52 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
       if (!usable(model)) throw Error('A closed mesh is required to inspect its solids.');
       return { kind: 'solids', solids: solidParts(model.decompose().map(own), input, sourceId) };
     }
-    if (operation.kind === 'issues' || operation.kind === 'orient' || operation.kind === 'fill-opening') {
+    if (operation.kind === 'issues' || operation.kind === 'orient' || operation.kind === 'fill-opening' || operation.kind === 'solidify') {
       function report(topology: MeshData): IssueReport {
         const issues = inspectMeshIssues(topology);
         const shell = issues.length ? undefined : make(topology);
         const inward = !!shell && shell.status() === 'NoError' && shell.volume() < 0 && shell.decompose().map(own).length === 1;
         return { issues, inward };
+      }
+      if (operation.kind === 'solidify') {
+        const { shell, otherFaces } = solidifyMeshSheet(input, mesh, operation.issue, operation.thickness, sourceFaces);
+        const tested = make(shell);
+        if (!usable(tested) || edgeIssues(shell).open) throw Error('Solidifying did not produce a closed shell. Try a smaller thickness.');
+        const shellBounds = bounds(shell);
+        const joining: ReturnType<typeof keepMeshFaces>[] = [shell];
+        const untouched: number[] = [];
+        for (const faces of otherFaces) {
+          if (operation.join) {
+            const candidate = faceSubset(mesh, faces);
+            const other = shellBounds.intersectsBox(bounds(candidate)) ? make(candidate) : undefined;
+            if (usable(other) && own(tested.intersect(other)).volume() > 1e-8) {
+              joining.push(keepMeshFaces(input, mesh, faces, sourceFaces));
+              continue;
+            }
+          }
+          for (const face of faces) untouched.push(face);
+        }
+        let modified: ReturnType<typeof keepMeshFaces> = shell;
+        if (joining.length > 1) {
+          const joinId = module.Manifold.reserveIDs(1);
+          let faceOffset = 0;
+          const parts = [];
+          for (const part of joining) {
+            const count = part.indices.length / 3;
+            const solid = make(part, joinId, Array.from({ length: count }, (_, face) => faceOffset + face));
+            if (!usable(solid)) throw Error('The sheet could not be joined to the overlapping solid.');
+            parts.push(solid);
+            faceOffset += count;
+          }
+          const joined = own(module.Manifold.union(parts));
+          if (!usable(joined)) throw Error('The sheet could not be joined to the overlapping solid.');
+          const geometry = readMesh(joined, joining.reduce(combineMeshParts), joinId);
+          if (!geometry.appearance) throw Error('The sheet could not be joined to the overlapping solid.');
+          modified = { ...geometry, appearance: geometry.appearance };
+        }
+        const repaired = untouched.length ?
+          combineMeshParts(keepMeshFaces(input, mesh, untouched, sourceFaces), modified) : modified;
+        return { kind: 'mesh', mesh: repaired, diagnostics: inspect(repaired), report: report(repaired) };
       }
       const initial = report(mesh);
       if (operation.kind === 'issues') return { kind: 'issues', report: initial };
