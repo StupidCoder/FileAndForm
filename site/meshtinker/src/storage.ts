@@ -2,6 +2,7 @@ import type { ModelSelection } from '../../shared/model-selection';
 import type { CutSettings, MeshData } from './mesh';
 import type { Result } from './operations';
 import type { PoseEdits } from './pose';
+import type { BrickLayout } from './brickify';
 
 export type WorkingMesh = Extract<Result, { kind: 'mesh' }>;
 export type CutMesh = Extract<Result, { kind: 'cut' }>;
@@ -14,6 +15,7 @@ export interface Project {
   cut?: CutMesh;
   cutSettings?: CutSettings;
   cutOutdated?: boolean;
+  bricks?: BrickLayout;
 }
 
 let database: Promise<IDBDatabase> | undefined;

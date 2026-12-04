@@ -13,6 +13,8 @@ import { issueColors } from './IssueInspector';
 import type { SolidPart } from './operations';
 import type { CutMesh } from './storage';
 import { animatedSurfaceGeometry, fabricationMaterial, materialGeometry } from './surface-geometry';
+import { brickObjects } from './brick-geometry';
+import type { BrickLayout } from './brickify';
 
 type SceneState = ReturnType<typeof makeScene>;
 
@@ -39,6 +41,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   let activeIssues: MeshIssue[] | undefined;
   let focusedIssue = -1;
   let liveSurface: ReturnType<typeof animatedSurfaceGeometry> | undefined;
+  let brickModel: ReturnType<typeof brickObjects> | undefined;
   let selectedSolid = -1;
   const jointMaterials = [0xf6d16c, 0xee8054].map(color => new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false }));
   const jointGeometry = new THREE.SphereGeometry(1, 12, 8);
@@ -186,10 +189,18 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
 
   function updatePieceMaterials() {
     fadedMaterial.wireframe = wireframe;
+    brickModel?.setWireframe(wireframe, wireMaterial);
     pieceMaterials.forEach(({ material, solid }, piece) => {
       const faded = inspecting && selectedSolid >= 0 && solid !== selectedSolid;
       piece.material = faded ? fadedMaterial : wireframe ? wireMaterial : material;
     });
+  }
+
+  function clearBricks() {
+    if (!brickModel) return;
+    scene.remove(brickModel.group);
+    brickModel.dispose();
+    brickModel = undefined;
   }
 
   function clearMeshes(group: THREE.Group, disposeMaterial = false) {
@@ -231,7 +242,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       markers.children.forEach((marker, i) => { (marker as THREE.Mesh).material = jointMaterials[i === selected ? 1 : 0]; });
     },
     setObjects(pose: ModelPose | undefined, source: THREE.Material[], mesh: MeshData | undefined,
-        cut: CutMesh | undefined, solids: SolidPart[] | undefined, refit: boolean, animated: boolean) {
+        cut: CutMesh | undefined, solids: SolidPart[] | undefined, bricks: BrickLayout | undefined, refit: boolean, animated: boolean) {
       transform.detach();
       if (reference) scene.remove(reference);
       reference = pose?.frame;
@@ -246,10 +257,14 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       liveSurface?.dispose();
       liveSurface = undefined;
       clearMeshes(pieces);
+      clearBricks();
       pieceMaterials.clear();
       cutNormal = cut && new THREE.Vector3().fromArray(cut.normal);
       inspecting = !!solids;
-      if (solids) {
+      if (bricks) {
+        brickModel = brickObjects(bricks, true);
+        scene.add(brickModel.group);
+      } else if (solids) {
         solids.forEach(({ surfaces }, index) => surfaces.forEach(surface => addPiece(surface, source, 0, index)));
       } else if (cut) {
         cut.parts.forEach((part, index) => addPiece(part, source, index));
@@ -261,7 +276,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
         pieces.add(piece);
       } else if (mesh) addPiece(mesh, source, 0);
       updatePieceMaterials();
-      const box = new THREE.Box3().setFromObject(reference ?? pieces, true);
+      const box = new THREE.Box3().setFromObject(reference ?? brickModel?.group ?? pieces, true);
       if (!box.isEmpty()) {
         const size = box.getSize(new THREE.Vector3());
         span = Math.max(size.x, size.y, size.z, .1);
@@ -350,6 +365,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       grid.material.dispose();
       liveSurface?.dispose();
       clearMeshes(pieces);
+      clearBricks();
       clearMeshes(planeGroup, true);
       clearIssueLines();
       renderer.dispose();
@@ -358,9 +374,10 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   };
 }
 
-export default function Viewport({ pose, source, mesh, previewPositions, cut, solids, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
+export default function Viewport({ pose, source, mesh, previewPositions, cut, solids, bricks, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
   resetLabel, wireLabel, failedLabel, onJoint, onPose, onSolid }: {
   pose?: ModelPose; source?: boolean; mesh?: MeshData; previewPositions?: Float32Array; cut?: CutMesh; solids?: SolidPart[]; settings?: CutSettings;
+  bricks?: BrickLayout;
   issues?: MeshIssue[]; selectedIssue: number;
   separation: number; size: number; selected: number; selectedSolid: number;
   title: string; resetLabel: string; wireLabel: string; failedLabel: string;
@@ -370,7 +387,7 @@ export default function Viewport({ pose, source, mesh, previewPositions, cut, so
   const state = useRef<SceneState>(undefined);
   const callbacks = useRef({ onJoint, onPose, onSolid });
   callbacks.current = { onJoint, onPose, onSolid };
-  const last = useRef<{ pose?: ModelPose; size: number }>(undefined);
+  const last = useRef<{ pose?: ModelPose; size: number; bricks?: BrickLayout }>(undefined);
   const [failed, setFailed] = useState(false);
   const [wireframe, setWireframe] = useState(false);
   useEffect(() => {
@@ -383,10 +400,10 @@ export default function Viewport({ pose, source, mesh, previewPositions, cut, so
   }, []);
   const animated = previewPositions !== undefined;
   useEffect(() => {
-    state.current?.setObjects(source ? pose : undefined, pose?.materials ?? [], mesh, cut, solids,
-      last.current?.pose !== pose || last.current?.size !== size, animated);
-    last.current = { pose, size };
-  }, [source, pose, mesh, cut, solids, size, animated]);
+    state.current?.setObjects(source ? pose : undefined, pose?.materials ?? [], mesh, cut, solids, bricks,
+      last.current?.pose !== pose || last.current?.size !== size || last.current?.bricks !== bricks, animated);
+    last.current = { pose, size, bricks };
+  }, [source, pose, mesh, cut, solids, bricks, size, animated]);
   useEffect(() => {
     if (previewPositions) state.current?.updatePositions(previewPositions);
   }, [previewPositions]);

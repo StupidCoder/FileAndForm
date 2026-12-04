@@ -4,6 +4,8 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { toGeometry } from './mesh';
 import { fabricationMaterial, materialGeometry } from './surface-geometry';
 import type { ExportPart } from './storage';
+import { brickObjects } from './brick-geometry';
+import type { BrickLayout } from './brickify';
 
 function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -20,6 +22,20 @@ async function downloadGlb(group: Group, filename: string) {
   download(new Blob([data], { type: 'model/gltf-binary' }), `${filename}.glb`);
 }
 
+function downloadStl(group: Group, filename: string) {
+  group.updateMatrixWorld(true);
+  const data = new STLExporter().parse(group, { binary: true });
+  download(new Blob([data.buffer as ArrayBuffer], { type: 'model/stl' }), `${filename}.stl`);
+}
+
+export async function downloadBricks(layout: BrickLayout, filename: string, format: 'stl' | 'glb') {
+  const model = brickObjects(layout, false);
+  try {
+    if (format === 'stl') downloadStl(model.group, filename);
+    else await downloadGlb(model.group, filename);
+  } finally { model.dispose(); }
+}
+
 export async function downloadMesh(parts: ExportPart[], filename: string, format: 'stl' | 'glb', source: Material[]) {
   const material = fabricationMaterial();
   const group = new Group();
@@ -31,8 +47,7 @@ export async function downloadMesh(parts: ExportPart[], filename: string, format
       group.add(object);
     }
     if (format === 'stl') {
-      const data = new STLExporter().parse(group, { binary: true });
-      download(new Blob([data.buffer as ArrayBuffer], { type: 'model/stl' }), `${filename}.stl`);
+      downloadStl(group, filename);
     } else {
       await downloadGlb(group, filename);
     }

@@ -17,6 +17,8 @@ import Viewport from './Viewport';
 import IssueInspector from './IssueInspector';
 import { defaultSubdivision } from './subdivision';
 import { defaultInflation, inflationVolumeRange, type InflationSettings } from './inflation';
+import { brickDetailRange, defaultBrickSettings, type BrickLayout } from './brickify';
+import { sampleBrickMaterials } from './brick-materials';
 
 const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
 const stages = [['pose', 'Load & Pose'], ['prepare', 'Prepare'], ['tinker', 'Tinker'], ['cut', 'Cut & Connect'], ['export', 'Export']] as const;
@@ -70,6 +72,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [inflation, setInflation] = useState(defaultInflation);
   const [inflationPreview, setInflationPreview] = useState<{ settings: InflationSettings; result: WorkingMesh }>();
   const [inflationProgress, setInflationProgress] = useState<{ mesh: MeshData; positions: Float32Array; volume: number }>();
+  const [brickSettings, setBrickSettings] = useState(defaultBrickSettings);
+  const [bricks, setBricks] = useState<BrickLayout>();
+  const [showBricks, setShowBricks] = useState(true);
+  const [exportBricks, setExportBricks] = useState(true);
   const [detail, setDetail] = useState(96);
   const [shell, setShell] = useState(false);
   const [percent, setPercent] = useState(45);
@@ -88,6 +94,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [mergeError, setMergeError] = useState('');
   const [saveError, setSaveError] = useState('');
   const data = working?.mesh ?? baked;
+  const exportingBricks = !!bricks && exportBricks;
   const exportSourceMaterials = cut ? cut.parts.some(part => part.appearance) : !!data?.appearance;
   const stats = working?.diagnostics ?? diagnostics;
   const shownMesh = stage === 'prepare' && compare ? baked : data;
@@ -108,6 +115,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     cancelOperation();
     setInflation(defaultInflation);
     setInflationPreview(undefined);
+    setBricks(undefined);
+    setBrickSettings(defaultBrickSettings);
     setBaked(undefined);
     setWorking(undefined);
     setMeshHistory([]);
@@ -135,6 +144,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     invalidateGeometry();
     setCutSettings(saved?.cutSettings ?? defaultCut);
     setWorking(saved?.working);
+    setBricks(saved?.bricks);
+    setBrickSettings(saved?.bricks?.settings ?? defaultBrickSettings);
+    setShowBricks(true);
+    setExportBricks(true);
     setCut(saved?.cut);
     setCutOutdated(saved?.cutOutdated ?? false);
     setStage('pose');
@@ -174,12 +187,12 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     if (!pose) return;
     const { recipe, files } = pose.prepared;
     // Save edits together with their source and dependent geometry in one transaction.
-    void saveProject({ selection: { recipe, files }, edits, size, working, cut, cutSettings, cutOutdated })
+    void saveProject({ selection: { recipe, files }, edits, size, working, cut, cutSettings, cutOutdated, bricks })
       .then(() => setSaveError(''), () => setSaveError('The browser could not save this working copy.'));
-  }, [pose, edits, size, working, cut, cutSettings, cutOutdated]);
+  }, [pose, edits, size, working, cut, cutSettings, cutOutdated, bricks]);
 
   function confirmDiscard() {
-    return (!working && !cut) || window.confirm(t('Changing the pose, size, or source resets the prepared mesh and cut. Continue?'));
+    return (!working && !cut && !bricks) || window.confirm(t('Changing the pose, size, or source resets the derived models. Continue?'));
   }
 
   function applySelected(prepared: PreparedModel) {
@@ -219,6 +232,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
 
   function commitMesh(result: WorkingMesh) {
+    setBricks(undefined);
     setMeshHistory(history => [...history.slice(-3), working]);
     const { report, mesh, diagnostics, patchOverlapsSolid, smoothingLimited } = result;
     setWorking({ kind: 'mesh', mesh, diagnostics, patchOverlapsSolid, smoothingLimited });
@@ -276,6 +290,11 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         setCut(result);
         setCutOutdated(false);
       }
+      if (result.kind === 'brickify') {
+        setBricks(result.layout);
+        setShowBricks(true);
+        setExportBricks(true);
+      }
     }, (issue: unknown) => {
       if (request.current !== running) return;
       const message = issue instanceof Error ? issue.message : String(issue);
@@ -306,11 +325,18 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setError('');
     setInflationPreview(undefined);
     setInflation(settings);
+    setShowBricks(false);
+  }
+
+  function generateBricks() {
+    if (!data || !pose) return;
+    changeInflation({ ...inflation, volume: 100 });
+    perform(data, { kind: 'brickify', settings: brickSettings, materials: sampleBrickMaterials(pose.materials) });
   }
 
   function go(next: Stage) {
     if (!pose || stage === next) return;
-    if (pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate') cancelOperation();
+    if (pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate' || pending === 'brickify') cancelOperation();
     if (stage === 'tinker') {
       setInflation(previous => ({ ...previous, volume: 100 }));
       setInflationPreview(undefined);
@@ -337,6 +363,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     cancelOperation();
     setInflation(previous => ({ ...previous, volume: 100 }));
     setInflationPreview(undefined);
+    setBricks(undefined);
     setWorking(reset ? undefined : meshHistory.at(-1));
     setMeshHistory(reset ? [] : meshHistory.slice(0, -1));
     setError('');
@@ -360,12 +387,16 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
 
   async function download(format: 'stl' | 'glb', index?: number) {
-    if (!data || cutOutdated) return;
+    if (!data || (!exportingBricks && cutOutdated)) return;
     setExporting(true);
     setError('');
     try {
-      const { downloadMesh } = await import('./export');
+      const { downloadMesh, downloadBricks } = await import('./export');
       const base = name.replace(/\.(glb|obj|stl)$/i, '') || 'mesh';
+      if (exportingBricks) {
+        await downloadBricks(bricks, `${base}-bricks`, format);
+        return;
+      }
       const parts = cut ? cut.parts.map((mesh, i) => ({ mesh, name: i === 0 ? 'Part A' : 'Part B' })) : [{ mesh: data, name: base }];
       await downloadMesh(index === undefined ? parts : [parts[index]], index === undefined ? base : `${base}-${index === 0 ? 'A' : 'B'}`, format, pose?.materials ?? []);
     } catch (issue) {
@@ -380,7 +411,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const limit = useMemo(() => data ? Math.max(...bounds(data).getSize(new Vector3()).toArray()) : size, [data, size]);
   const meshOperation = (operation: Operation) => { if (data) perform(data, operation); };
   const currentInflation = inflationPreview?.settings === inflation ? inflationPreview.result.inflation : undefined;
-  const displayCut = (stage === 'cut' || stage === 'export') ? cut : undefined;
+  const displayBricks = (stage === 'tinker' && showBricks) || (stage === 'export' && exportBricks) ? bricks : undefined;
+  const displayCut = (stage === 'cut' || stage === 'export') && !displayBricks ? cut : undefined;
   const renderSource = stage === 'pose' || !data;
   const disabled = !!pending || !data;
   const number = new Intl.NumberFormat(language);
@@ -552,7 +584,30 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             <Action label="Recalculate normals" disabled={disabled} onClick={() => meshOperation({ kind: 'normals', crease })}/>
           </Section>
         </>}
-        {stage === 'tinker' && <Section title="Inflate / Deflate" defaultOpen>
+        {stage === 'tinker' && <Section title="Brickify" defaultOpen={!!bricks}>
+          <Range label="Detail (studs across model)" {...brickDetailRange} value={brickSettings.studs}
+            disabled={!!pending} onChange={studs => setBrickSettings(previous => ({ ...previous, studs }))}/>
+          <label className="mesh-field">
+            {t('Brick palette')}
+            <select value={brickSettings.palette} disabled={!!pending} onChange={event => {
+              const palette = event.target.value === 'lego' ? 'lego' : 'model';
+              setBrickSettings(previous => ({ ...previous, palette }));
+            }}>
+              <option value="lego">{t('Common LEGO colors')}</option>
+              <option value="model">{t('Model colors (up to 16)')}</option>
+            </select>
+          </label>
+          <Action label="Generate bricks" primary disabled={disabled} onClick={generateBricks}/>
+          {bricks && <>
+            <p role="status">{t('{count} bricks', { count: number.format(bricks.bricks.length) })}</p>
+            <Action label={showBricks ? 'Show source model' : 'Show brick model'} disabled={!!pending} onClick={() => {
+              changeInflation({ ...inflation, volume: 100 });
+              setShowBricks(!showBricks);
+            }}/>
+            <Action label="Remove brick model" disabled={!!pending} onClick={() => setBricks(undefined)}/>
+          </>}
+        </Section>}
+        {stage === 'tinker' && <Section title="Inflate / Deflate" defaultOpen={!bricks}>
           {closed ? <>
             <Range label="Target volume (%)" {...inflationVolumeRange} value={inflation.volume}
               disabled={!!pending && pending !== 'inflate'} onChange={volume => changeInflation({ ...inflation, volume })}/>
@@ -620,16 +675,23 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           </div>
         </>}
         {stage === 'export' && <Section title="Export mesh" defaultOpen>
-          <p>{t(exportSourceMaterials ? 'GLB includes model materials and textures. STL dimensions are in millimetres.' :
-            'GLB uses a neutral material for this mesh. STL dimensions are in millimetres.')}</p>
-          {stats && !closed && <p className="mesh-warning">{t('Rebuild the mesh in Prepare to get a closed solid for printing.')}</p>}
-          {closed && stats.solids! > 1 && !cut && <p className="mesh-warning">{t('The mesh has separate solids. Check their fit or spacing in your slicer.')}</p>}
-          {cutOutdated && <p className="mesh-warning">{t('The cut settings changed. Preview the cut again to export updated parts.')}</p>}
-          <Action label="Download GLB" primary disabled={disabled || exporting || cutOutdated} onClick={() => void download('glb')}/>
-          {cut ? <>
+          {bricks && <label className="mesh-check">
+            <input type="checkbox" checked={exportBricks} disabled={exporting}
+              onChange={event => { setError(''); setExportBricks(event.target.checked); }}/>
+            {t('Export brick model')}
+          </label>}
+          {exportingBricks ? <p>{t('GLB preserves the brick colors. STL dimensions are in millimetres.')}</p> : <>
+            <p>{t(exportSourceMaterials ? 'GLB includes model materials and textures. STL dimensions are in millimetres.' :
+              'GLB uses a neutral material for this mesh. STL dimensions are in millimetres.')}</p>
+            {stats && !closed && <p className="mesh-warning">{t('Rebuild the mesh in Prepare to get a closed solid for printing.')}</p>}
+            {closed && stats.solids! > 1 && !cut && <p className="mesh-warning">{t('The mesh has separate solids. Check their fit or spacing in your slicer.')}</p>}
+            {cutOutdated && <p className="mesh-warning">{t('The cut settings changed. Preview the cut again to export updated parts.')}</p>}
+          </>}
+          <Action label="Download GLB" primary disabled={disabled || exporting || (!exportingBricks && cutOutdated)} onClick={() => void download('glb')}/>
+          {cut && !exportingBricks ? <>
             <Action label="Download part A (STL)" disabled={disabled || exporting} onClick={() => void download('stl', 0)}/>
             <Action label="Download part B (STL)" disabled={disabled || exporting} onClick={() => void download('stl', 1)}/>
-          </> : <Action label="Download STL" disabled={disabled || exporting || cutOutdated} onClick={() => void download('stl')}/>}
+          </> : <Action label="Download STL" disabled={disabled || exporting || (!exportingBricks && cutOutdated)} onClick={() => void download('stl')}/>}
           {exporting && <p role="status">{t('Exporting…')}</p>}
         </Section>}
         {((error && !visibleIssues) || saveError) && <div className="mesh-errors" role="alert">
@@ -638,8 +700,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource}
-          mesh={renderSource || displayCut ? undefined : repairPreview?.result.mesh ??
+        <Viewport pose={pose} source={renderSource} bricks={displayBricks}
+          mesh={renderSource || displayCut || displayBricks ? undefined : repairPreview?.result.mesh ??
             (stage === 'tinker' ? inflationProgress?.mesh ?? inflationPreview?.result.mesh : undefined) ?? shownMesh}
           previewPositions={stage === 'tinker' ? inflationProgress?.positions : undefined}
           solids={visibleSolids} selectedSolid={selectedSolid} onSolid={setSelectedSolid}

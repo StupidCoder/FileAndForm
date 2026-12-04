@@ -11,6 +11,7 @@ import { combineMeshParts, faceSubset, fillMeshOpening, inspectMeshIssues, keepM
 import { defaultSubdivision, subdivide, subdivideAppearance, type SubdivisionSettings } from './subdivision';
 import { voxelField } from './voxel';
 import { inflateSurface, type InflationSettings, type InflationStep } from './inflation';
+import { brickify, type BrickLayout, type BrickMaterialSample, type BrickSettings } from './brickify';
 
 export type Operation = { kind: 'inspect' } |
   { kind: 'solids' } |
@@ -25,6 +26,7 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'subdivide'; settings?: SubdivisionSettings } |
   { kind: 'normals'; crease: number } |
   { kind: 'inflate'; settings: InflationSettings } |
+  { kind: 'brickify'; settings: BrickSettings; materials: BrickMaterialSample[] } |
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
 
@@ -39,6 +41,7 @@ export type Result =
   { kind: 'inspect'; diagnostics: Diagnostics } |
   { kind: 'solids'; solids: SolidPart[] } |
   { kind: 'issues'; report: IssueReport } |
+  { kind: 'brickify'; layout: BrickLayout } |
   { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport; patchOverlapsSolid?: boolean; smoothingLimited?: boolean; intersectionRepair?: IntersectionRepair; inflation?: { volume: number; limited: boolean } } |
   CutResult |
   { kind: 'restore'; prepared?: MeshData; diagnostics?: Diagnostics; cut?: CutResult; issue?: string };
@@ -151,6 +154,7 @@ async function restoreMaterials(source: MeshData, operation: Extract<Operation, 
 
 export async function operate(input: MeshData, operation: Operation, onProgress?: (progress: InflationProgress) => void): Promise<Result> {
   if (operation.kind === 'restore') return restoreMaterials(input, operation);
+  if (operation.kind === 'brickify') return { kind: 'brickify', layout: brickify(input, operation.settings, operation.materials) };
   const module = await loadKernel();
   const owned: Manifold[] = [];
   const own = (model: Manifold) => { owned.push(model); return model; };
