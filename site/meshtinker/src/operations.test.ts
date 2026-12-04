@@ -242,6 +242,49 @@ describe('MeshTinker geometry', () => {
     expect(result).toMatchObject({ kind: 'mesh', diagnostics: { solids: 1 }, report: { inward: false, issues: [] } });
   });
 
+  it('merges a chain of overlapping solids and keeps a face-touching part and its texture separate', async () => {
+    const boxes = [0, 6, 12].map(x => new BoxGeometry(8, 8, 8).translate(x, 0, 0));
+    boxes.push(new BoxGeometry(8, 8, 8).translate(20, 1, 1));
+    const geometry = mergeGeometries(boxes, true);
+    const input = fromGeometry(geometry);
+    const appearance = surfaceAppearance(geometry, input.indices);
+    appearance.materials.forEach((material, face) => appearance.attributes.uv.array.fill((material + 1) / 5, face * 6, face * 6 + 6));
+    geometry.dispose();
+    boxes.forEach(box => box.dispose());
+
+    const result = await operate({ ...input, appearance }, { kind: 'merge' });
+    if (result.kind !== 'mesh') throw Error('Expected the merged mesh');
+    expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 2 });
+    expect(bounds(result.mesh)).toEqual(bounds(input));
+    const { materials, attributes } = result.mesh.appearance!;
+    expect(new Set(materials)).toEqual(new Set([0, 1, 2, 3]));
+    expect(materials.filter(material => material === 3)).toHaveLength(12);
+    materials.forEach((material, face) => {
+      for (const uv of attributes.uv.array.subarray(face * 6, face * 6 + 6)) expect(uv).toBeCloseTo((material + 1) / 5);
+    });
+  });
+
+  it('retains the cavity of a fused solid and leaves a part inside the void separate', async () => {
+    const pieces = [
+      new BoxGeometry(20, 20, 20),
+      new BoxGeometry(10, 10, 10).scale(-1, 1, 1),
+      new BoxGeometry(6, 6, 6).translate(11, 0, 0),
+      new BoxGeometry(2, 2, 2),
+    ];
+    const geometry = mergeGeometries(pieces);
+    const input = fromGeometry(geometry);
+    geometry.dispose();
+    pieces.forEach(piece => piece.dispose());
+    const result = await operate(input, { kind: 'merge' });
+    if (result.kind !== 'mesh') throw Error('Expected the merged mesh');
+    const parts = await operate(result.mesh, { kind: 'solids' });
+    if (parts.kind !== 'solids') throw Error('Expected the remaining solids');
+    expect(parts.solids).toHaveLength(2);
+    expect(parts.solids[0].surfaces).toHaveLength(2);
+    expect(parts.solids[0].volume).toBeCloseTo(7144);
+    expect(parts.solids[1].volume).toBeCloseTo(8);
+  });
+
   it('joins overlapping shells without changing their overall bounds', async () => {
     const boxGeometry = mergeGeometries([
       new BoxGeometry(20, 20, 20),

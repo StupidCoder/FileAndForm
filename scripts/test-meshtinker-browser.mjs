@@ -192,6 +192,9 @@ try {
   await expect(solid2).toHaveAttribute('aria-pressed', 'false');
   await inspection.button('Close solid inspector').click();
   await expect(solid1).toHaveCount(0);
+  await inspection.button('Merge overlapping solids').click();
+  await expect(inspector.getByRole('alert')).toHaveText('No solids share volume.');
+  await expect(inspection.button('Undo mesh operation')).toHaveCount(0);
   await inspector.close();
 
   console.log('Locating and patching an opening that overlaps a separate closed solid');
@@ -245,6 +248,10 @@ try {
   assert.equal(await repair.evaluate(() => window.scrollY), 0);
   await repairControls.button('Fill this opening').click();
   await expect(repair.getByRole('status')).toContainText('The patch overlaps a separate closed shell.');
+  await expect(repair.getByText('2 separate closed solids', { exact: true })).toBeVisible();
+  await repairControls.button('Merge overlapping solids').click();
+  await expect(repair.getByText('One closed solid', { exact: true })).toBeVisible();
+  await repairControls.button('Undo mesh operation').click();
   await expect(repair.getByText('2 separate closed solids', { exact: true })).toBeVisible();
   await repairControls.button('Undo mesh operation').click();
   await expect(repairControls.button('Inspect problems')).toBeVisible();

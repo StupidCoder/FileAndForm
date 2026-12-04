@@ -80,6 +80,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const request = useRef<ReturnType<typeof runMeshOperation>>(undefined);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
+  const [mergeError, setMergeError] = useState('');
   const [saveError, setSaveError] = useState('');
   const data = working?.mesh ?? baked;
   const exportSourceMaterials = cut ? cut.parts.some(part => part.appearance) : !!data?.appearance;
@@ -110,6 +111,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setCut(undefined);
     setCutOutdated(false);
     setError('');
+    setMergeError('');
   }
   function replaceModel(prepared: PreparedModel, saved?: Project) {
     const next = createPose(prepared, saved?.size);
@@ -230,6 +232,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     cancelOperation();
     setSolidifyPreview(undefined);
     setError('');
+    setMergeError('');
     setPending(operation.kind);
     const running = runMeshOperation(input, operation);
     request.current = running;
@@ -259,7 +262,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         setCutOutdated(false);
       }
     }, (issue: unknown) => {
-      if (request.current === running) setError(issue instanceof Error ? issue.message : String(issue));
+      if (request.current !== running) return;
+      const message = issue instanceof Error ? issue.message : String(issue);
+      if (operation.kind === 'merge') setMergeError(message);
+      else setError(message);
     }).finally(() => {
       if (request.current === running) {
         setPending(undefined);
@@ -292,6 +298,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     cancelOperation();
     setWorking(reset ? undefined : meshHistory.at(-1));
     setMeshHistory(reset ? [] : meshHistory.slice(0, -1));
+    setMergeError('');
     setSolidInspection(undefined);
     setIssueInspection(undefined);
     setSolidifyPreview(undefined);
@@ -427,6 +434,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                   onClick={() => visibleSolids ? setSolidInspection(undefined) : perform(shownMesh, { kind: 'solids' })}>
                   {t(visibleSolids ? 'Close solid inspector' : 'Inspect solids')}
                 </button>
+                {!compare && <>
+                  <Action label="Merge overlapping solids" onClick={() => perform(shownMesh, { kind: 'merge' })} disabled={disabled}/>
+                  {mergeError && <p className="mesh-warning" role="alert">{t(mergeError)}</p>}
+                </>}
                 {visibleSolids && <div id="meshtinker-solid-list" className="mesh-solid-list" role="group" aria-label={t('Closed solids')}>
                   <p>{t('Select a solid in the list or click it in the preview.')}</p>
                   <button type="button" className="suite-button" aria-pressed={selectedSolid < 0}

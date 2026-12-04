@@ -12,6 +12,7 @@ import { voxelField } from './voxel';
 
 export type Operation = { kind: 'inspect' } |
   { kind: 'solids' } |
+  { kind: 'merge' } |
   { kind: 'issues' } |
   { kind: 'orient' } |
   { kind: 'fill-opening'; issue: number } |
@@ -57,19 +58,17 @@ function readMesh(model: Manifold, source?: MeshData, sourceId?: number): MeshDa
   return transferAppearance(source, mesh, parents);
 }
 
-function solidParts(shells: Manifold[], source: MeshData, sourceId?: number): SolidPart[] {
+function solidRegions(shells: Manifold[]) {
   const regions = shells.map(shell => ({ shell, volume: shell.volume() }));
   const solids = regions.filter(({ volume }) => volume > 0).sort((a, b) => a.volume - b.volume)
-    .map(({ shell, volume }) => ({
-      shell, box: shell.boundingBox(), volume, surfaces: [readMesh(shell, source, sourceId)],
-    }));
+    .map(({ shell, volume }) => ({ shell, box: shell.boundingBox(), volume, boundaries: [shell] }));
+  let unassigned = regions.some(({ volume }) => volume === 0);
   for (const { shell, volume } of regions) {
     if (volume >= 0) continue;
-    const mesh = readMesh(shell, source, sourceId);
-    const point: Vec3 = [mesh.positions[0], mesh.positions[1], mesh.positions[2]];
+    const { vertProperties } = shell.getMesh();
+    const point: Vec3 = [vertProperties[0], vertProperties[1], vertProperties[2]];
     const cavity = shell.boundingBox();
-    // A disconnected inward-facing surface bounds a cavity. Attribute it to
-    // the smallest exterior that encloses it, including for nested solids.
+    // An inward-facing shell bounds a cavity of the smallest enclosing solid.
     const host = solids.find(({ shell: exterior, box }) => {
       if (cavity.min.some((value, axis) => value < box.min[axis] || cavity.max[axis] > box.max[axis])) return false;
       const span = Math.max(...box.max.map((value, axis) => value - box.min[axis]));
@@ -79,11 +78,56 @@ function solidParts(shells: Manifold[], source: MeshData, sourceId?: number): So
       return hit && direction.dot(new Vector3(...hit.normal)) > 0;
     });
     if (host) {
-      host.surfaces.push(mesh);
+      host.boundaries.push(shell);
       host.volume += volume;
+    } else unassigned = true;
+  }
+  return { solids, unassigned };
+}
+
+function solidParts(shells: Manifold[], source: MeshData, sourceId?: number): SolidPart[] {
+  return solidRegions(shells).solids.sort((a, b) => b.volume - a.volume)
+    .map(({ volume, boundaries }) => ({ volume, surfaces: boundaries.map(shell => readMesh(shell, source, sourceId)) }));
+}
+
+function overlappingGroups(solids: Manifold[]) {
+  const sorted = solids.map(solid => ({ solid, box: solid.boundingBox(), volume: solid.volume() }))
+    .sort((a, b) => a.box.min[0] - b.box.min[0]);
+  const parent = sorted.map((_, i) => i);
+  function root(i: number) {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  }
+
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i];
+    for (let j = i + 1; j < sorted.length && sorted[j].box.min[0] < a.box.max[0]; j++) {
+      const first = root(i), second = root(j);
+      if (first === second) continue;
+      const b = sorted[j];
+      if ([1, 2].some(axis => Math.min(a.box.max[axis], b.box.max[axis]) <= Math.max(a.box.min[axis], b.box.min[axis]))) continue;
+      const intersection = a.solid.intersect(b.solid);
+      try {
+        if (intersection.status() !== 'NoError') throw Error('MeshTinker could not check the overlap between these solids.');
+        // Ignore numerical slivers from surfaces that only touch.
+        if (intersection.volume() > Math.min(a.volume, b.volume) * 1e-9) parent[second] = first;
+      } finally {
+        intersection.delete();
+      }
     }
   }
-  return solids.sort((a, b) => b.volume - a.volume).map(({ volume, surfaces }) => ({ volume, surfaces }));
+
+  const groups = new Map<number, Manifold[]>();
+  sorted.forEach(({ solid }, i) => {
+    const id = root(i);
+    const group = groups.get(id);
+    if (group) group.push(solid);
+    else groups.set(id, [solid]);
+  });
+  return [...groups.values()];
 }
 
 async function restoreMaterials(source: MeshData, operation: Extract<Operation, { kind: 'restore' }>): Promise<Result> {
@@ -103,7 +147,7 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
   const module = await loadKernel();
   const owned: Manifold[] = [];
   const own = (model: Manifold) => { owned.push(model); return model; };
-  function make({ positions, indices }: MeshData, sourceId?: number, sourceFaces?: number[]) {
+  function make({ positions, indices }: MeshData, sourceId?: number, sourceFaces?: ArrayLike<number>) {
     const provenance = sourceId === undefined ? {} : {
       runIndex: Uint32Array.of(0, indices.length),
       runOriginalID: Uint32Array.of(sourceId),
@@ -129,7 +173,7 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
   }
   try {
     const tracksFaces = !!input.appearance && operation.kind !== 'inspect' && operation.kind !== 'normals' && operation.kind !== 'issues';
-    const sourceId = tracksFaces && (operation.kind === 'cut' || operation.kind === 'repair' || operation.kind === 'solids') ? module.Manifold.reserveIDs(1) : undefined;
+    const sourceId = tracksFaces && (operation.kind === 'cut' || operation.kind === 'repair' || operation.kind === 'solids' || operation.kind === 'merge') ? module.Manifold.reserveIDs(1) : undefined;
     // A rebuilt solid can have separate topological vertices at the same
     // coordinates. Keep its indices when Manifold already accepts them.
     const indexed = input.indices.length > input.positions.length / 3 ? make(input, sourceId) : undefined;
@@ -144,6 +188,45 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
       const model = solid ?? make(mesh, sourceId, sourceFaces);
       if (!usable(model)) throw Error('A closed mesh is required to inspect its solids.');
       return { kind: 'solids', solids: solidParts(model.decompose().map(own), input, sourceId) };
+    }
+    if (operation.kind === 'merge') {
+      const model = solid ?? make(mesh, sourceId, sourceFaces);
+      if (!usable(model)) throw Error('Close the mesh before merging its solids.');
+      const shells = model.decompose().map(own);
+      const { solids: regions, unassigned } = solidRegions(shells);
+      if (unassigned) throw Error('Every shell needs to belong to a closed solid before merging.');
+      // Reassemble the supplied boundaries by index, preserving cavities
+      // and coincident surfaces between groups that have no volume overlap.
+      function assemble(parts: Manifold[]) {
+        if (parts.length === 1) return parts[0];
+        const meshes = parts.map(part => part.getMesh());
+        const positions = new Float32Array(meshes.reduce((count, part) => count + part.vertProperties.length, 0));
+        const indices = new Uint32Array(meshes.reduce((count, part) => count + part.triVerts.length, 0));
+        const faces = sourceId === undefined ? undefined : new Uint32Array(indices.length / 3);
+        let pointOffset = 0, indexOffset = 0;
+        for (const part of meshes) {
+          positions.set(part.vertProperties, pointOffset);
+          for (let i = 0; i < part.triVerts.length; i++) indices[indexOffset + i] = part.triVerts[i] + pointOffset / 3;
+          faces?.set(part.faceID, indexOffset / 3);
+          pointOffset += part.vertProperties.length;
+          indexOffset += part.triVerts.length;
+        }
+        return make({ positions, indices }, sourceId, faces);
+      }
+      const solids = regions.map(({ boundaries }) => assemble(boundaries));
+      const valid = solids.filter(usable);
+      if (valid.length !== solids.length) throw Error('MeshTinker could not merge these solids.');
+      const groups = overlappingGroups(valid);
+      if (groups.length === valid.length) throw Error('No solids share volume.');
+      const joined = groups.map(group => group.length === 1 ? group[0] : own(module.Manifold.union(group)));
+      if (joined.some(part => !usable(part))) throw Error('MeshTinker could not merge these solids.');
+      // Keep the remaining groups independent, including zero-volume contacts.
+      const result = assemble(joined);
+      if (!usable(result)) throw Error('MeshTinker could not merge these solids.');
+      const output = readMesh(result, input, sourceId);
+      const diagnostics = inspect(output, result);
+      if (diagnostics.solids !== groups.length) throw Error('MeshTinker could not merge these solids.');
+      return { kind: 'mesh', mesh: output, diagnostics };
     }
     if (operation.kind === 'issues' || operation.kind === 'orient' || operation.kind === 'fill-opening' || operation.kind === 'solidify') {
       function report(topology: MeshData): IssueReport {

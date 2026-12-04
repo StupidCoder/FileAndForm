@@ -97,8 +97,10 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    the interior hollow. Widely separated solids can remain separate and are
    counted in the review. Use **Inspect solids** to select a separate solid
    in the preview or from the volume list. Other solids fade while a
-   selection is active. **Recalculate normals** smooths shading across edges
-   within the crease angle. **Subdivide ×4** rounds the shape with Loop
+   selection is active. **Merge overlapping solids** uses a Boolean union to
+   fuse parts that share volume, preserving materials and UVs on the remaining
+   surfaces. Parts with no volume overlap stay separate. **Recalculate normals**
+   smooths shading across edges within the crease angle. **Subdivide ×4** rounds the shape with Loop
    subdivision. Adjust the smoothing strength, crease angle, and open
    boundary behavior in Prepare. Each pass preserves the texture layout.
 3. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
