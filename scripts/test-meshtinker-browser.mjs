@@ -230,6 +230,16 @@ try {
     if (!highlighted) return 1;
     return Math.max(Math.abs(sumX / highlighted / width - .5), Math.abs(sumY / highlighted / height - .5));
   }).toBeLessThan(.12);
+  await repair.setViewportSize({ width: 1200, height: 560 });
+  await expect(repairCanvas).toBeInViewport({ ratio: .99 });
+  const canvasBeforeScroll = await repairCanvas.boundingBox();
+  const sidebar = repair.locator('.mesh-sidebar');
+  const sidebarStart = await sidebar.evaluate(element => element.scrollTop);
+  await sidebar.hover();
+  await repair.mouse.wheel(0, 360);
+  await expect.poll(() => sidebar.evaluate(element => element.scrollTop)).toBeGreaterThan(sidebarStart);
+  assert.deepEqual(await repairCanvas.boundingBox(), canvasBeforeScroll);
+  assert.equal(await repair.evaluate(() => window.scrollY), 0);
   await repairControls.button('Fill this opening').click();
   await expect(repair.getByText('One closed solid', { exact: true })).toBeVisible();
   await repairControls.button('Undo mesh operation').click();

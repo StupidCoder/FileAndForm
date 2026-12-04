@@ -3,6 +3,7 @@
   --workspace-hover: color-mix(in srgb, var(--workspace-accent) 15%, var(--label));
   --mesh-teal: #31695d;
   --mesh-warn: #9c442a;
+  height: 100dvh;
 }
 
 :root[data-theme="dark"] .meshtinker {
@@ -11,17 +12,18 @@
   --mesh-warn: #ffb59b;
 }
 
-.meshtinker #root { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.meshtinker #root { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .mesh-workbench {
   display: grid;
   grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr);
-  flex: 0 0 auto;
-  height: max(34rem, calc(100dvh - 9rem));
+  flex: 1;
+  min-height: 0;
 }
 
 .mesh-sidebar {
   min-width: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
   border-inline-end: 1px solid var(--frame);
   background: var(--label);
   scrollbar-gutter: stable;
@@ -78,7 +80,8 @@
 .mesh-empty p { max-width: 25rem; color: var(--muted); }
 
 @media (max-width: 720px) {
-  .mesh-workbench { grid-template-columns: 1fr; height: auto; }
+  .meshtinker { height: auto; }
+  .mesh-workbench { grid-template-columns: 1fr; }
   .mesh-preview { grid-row: 1; min-height: 18rem; height: clamp(18rem, 45dvh, 30rem); }
   .mesh-sidebar { border-inline-end: 0; border-top: 1px solid var(--frame); overflow-y: visible; scrollbar-gutter: auto; }
   .mesh-section { padding-inline: .85rem; }
