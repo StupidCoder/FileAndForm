@@ -66,7 +66,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [selectedSolid, setSelectedSolid] = useState(-1);
   const [issueInspection, setIssueInspection] = useState<{ mesh: MeshData; report: IssueReport }>();
   const [selectedIssue, setSelectedIssue] = useState(-1);
-  const [solidifyPreview, setSolidifyPreview] = useState<WorkingMesh>();
+  const [repairPreview, setRepairPreview] = useState<{ kind: 'solidify' | 'repair-intersections'; result: WorkingMesh }>();
   const [inflation, setInflation] = useState(defaultInflation);
   const [inflationPreview, setInflationPreview] = useState<{ settings: InflationSettings; result: WorkingMesh }>();
   const [detail, setDetail] = useState(96);
@@ -113,7 +113,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setCompare(false);
     setSolidInspection(undefined);
     setIssueInspection(undefined);
-    setSolidifyPreview(undefined);
+    setRepairPreview(undefined);
     setCut(undefined);
     setCutOutdated(false);
     setError('');
@@ -220,23 +220,23 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setMeshHistory(history => [...history.slice(-3), working]);
     const { report, mesh, diagnostics, patchOverlapsSolid, smoothingLimited } = result;
     setWorking({ kind: 'mesh', mesh, diagnostics, patchOverlapsSolid, smoothingLimited });
-    setIssueInspection(report && result.diagnostics.solids === null ? { mesh: result.mesh, report } : undefined);
+    setIssueInspection(report && (result.diagnostics.solids === null || report.intersectionsChecked) ? { mesh: result.mesh, report } : undefined);
     setSelectedIssue(-1);
     setCompare(false);
     setSolidInspection(undefined);
-    setSolidifyPreview(undefined);
+    setRepairPreview(undefined);
     setCut(undefined);
     setCutOutdated(false);
   }
 
-  function discardSolidifyPreview() {
-    setSolidifyPreview(undefined);
+  function discardRepairPreview() {
+    setRepairPreview(undefined);
     setError('');
   }
 
   function perform(input: MeshData, operation: Operation) {
     cancelOperation();
-    setSolidifyPreview(undefined);
+    setRepairPreview(undefined);
     setError('');
     setMergeError('');
     setPending(operation.kind);
@@ -260,7 +260,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         if (result.issue) setError(result.issue);
       }
       if (result.kind === 'mesh') {
-        if (operation.kind === 'solidify') setSolidifyPreview(result);
+        if (operation.kind === 'solidify' || operation.kind === 'repair-intersections') setRepairPreview({ kind: operation.kind, result });
         else if (operation.kind === 'inflate') setInflationPreview({ settings: operation.settings, result });
         else commitMesh(result);
       }
@@ -301,13 +301,13 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
 
   function go(next: Stage) {
     if (!pose || stage === next) return;
-    if (pending === 'solidify' || pending === 'inflate') cancelOperation();
+    if (pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate') cancelOperation();
     if (stage === 'tinker') {
       setInflation(previous => ({ ...previous, volume: 100 }));
       setInflationPreview(undefined);
       setError('');
     }
-    setSolidifyPreview(undefined);
+    setRepairPreview(undefined);
     if (next !== 'pose' && !baked) {
       try {
         const mesh = bakePose(pose);
@@ -334,7 +334,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setMergeError('');
     setSolidInspection(undefined);
     setIssueInspection(undefined);
-    setSolidifyPreview(undefined);
+    setRepairPreview(undefined);
     setCut(undefined);
     setCutOutdated(false);
     if (!diagnostics && baked) perform(baked, { kind: 'inspect' });
@@ -439,13 +439,13 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
               {!compare && working?.patchOverlapsSolid && <p className="mesh-warning" role="status">
                 {t('The patch overlaps a separate closed shell.')}
               </p>}
-              {shownStats.solids === null && shownMesh && <>
+              {shownMesh && <>
                 <button type="button" className="suite-button" aria-expanded={!!visibleIssues}
                   aria-controls={visibleIssues ? 'meshtinker-issue-list' : undefined} disabled={!!pending}
                   onClick={() => {
                     if (visibleIssues) {
                       setIssueInspection(undefined);
-                      discardSolidifyPreview();
+                      discardRepairPreview();
                     } else perform(shownMesh, { kind: 'issues' });
                   }}>
                   {t(visibleIssues ? 'Close problem inspector' : 'Inspect problems')}
@@ -453,15 +453,22 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                 {visibleIssues && <IssueInspector report={visibleIssues} selected={selectedIssue} disabled={!!pending}
                   canRepair={!compare} error={error} select={index => {
                     setSelectedIssue(index);
-                    discardSolidifyPreview();
+                    discardRepairPreview();
                   }} orient={() => perform(shownMesh, { kind: 'orient' })}
                   fill={() => perform(shownMesh, { kind: 'fill-opening', issue: selectedIssue })}
                   solidify={{
                     initialThickness: Math.max(.001, Math.round(size * 2.5) / 1000),
-                    previewing: !!solidifyPreview,
+                    previewing: repairPreview?.kind === 'solidify',
                     preview: (thickness, join) => perform(shownMesh, { kind: 'solidify', issue: selectedIssue, thickness, join }),
-                    apply: () => { if (solidifyPreview) commitMesh(solidifyPreview); },
-                    cancel: discardSolidifyPreview,
+                    apply: () => { if (repairPreview?.kind === 'solidify') commitMesh(repairPreview.result); },
+                    cancel: discardRepairPreview,
+                  }} intersections={{
+                    method: repairPreview?.result.intersectionRepair,
+                    detail,
+                    changeDetail: value => { setDetail(value); discardRepairPreview(); },
+                    preview: () => perform(shownMesh, { kind: 'repair-intersections', detail }),
+                    apply: () => { if (repairPreview?.kind === 'repair-intersections') commitMesh(repairPreview.result); },
+                    cancel: discardRepairPreview,
                   }}/>}
               </>}
               {shownClosed && shownStats.solids! > 1 && shownMesh && <>
@@ -488,9 +495,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                 </div>}
               </>}
             </>}
-            {!!working && <label className="mesh-check"><input type="checkbox" checked={compare} disabled={pending === 'solidify'} onChange={event => {
+            {!!working && <label className="mesh-check"><input type="checkbox" checked={compare} disabled={pending === 'solidify' || pending === 'repair-intersections'} onChange={event => {
               setCompare(event.target.checked);
-              discardSolidifyPreview();
+              discardRepairPreview();
             }}/>{t('Show source mesh')}</label>}
             {!!meshHistory.length && <Action label="Undo mesh operation" disabled={disabled} onClick={() => undoMesh()}/>}
             {working && <Action label="Reset mesh" disabled={disabled} onClick={() => undoMesh(true)}/>}
@@ -614,9 +621,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : solidifyPreview?.mesh ?? (stage === 'tinker' ? inflationPreview?.result.mesh : undefined) ?? shownMesh}
+        <Viewport pose={pose} source={renderSource} mesh={renderSource || displayCut ? undefined : repairPreview?.result.mesh ?? (stage === 'tinker' ? inflationPreview?.result.mesh : undefined) ?? shownMesh}
           solids={visibleSolids} selectedSolid={selectedSolid} onSolid={setSelectedSolid}
-          issues={visibleIssues?.issues} selectedIssue={selectedIssue}
+          issues={repairPreview?.kind === 'repair-intersections' ? undefined : visibleIssues?.issues} selectedIssue={selectedIssue}
           cut={displayCut} settings={stage === 'cut' && !cut ? cutSettings : undefined}
           size={size} separation={separation} selected={stage === 'pose' ? selected : -1} onJoint={setSelected} onPose={commitGizmo}
           title={t('3D preview')} resetLabel={t('Reset view')} wireLabel={t('Wireframe')}

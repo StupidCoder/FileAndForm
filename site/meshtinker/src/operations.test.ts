@@ -135,6 +135,28 @@ describe('MeshTinker geometry', () => {
     expect(result.mesh.indices).toEqual(second.mesh.indices);
   });
 
+  it('highlights intersections between closed solids and repairs them with an exact union', async () => {
+    const source = fromGeometry(mergeGeometries([
+      new BoxGeometry(10, 10, 10),
+      new BoxGeometry(8, 8, 8).translate(5, 1, 2),
+    ]));
+    expect(await operate(source, { kind: 'inspect' })).toMatchObject({ diagnostics: { solids: 2, open: 0 } });
+    const checked = await operate(source, { kind: 'issues' });
+    if (checked.kind !== 'issues') throw Error('Expected the intersection report');
+    expect(checked.report.intersectionsChecked).toBe(true);
+    expect(checked.report.issues).toHaveLength(1);
+    expect(checked.report.issues[0]).toMatchObject({ kind: 'intersection', loop: false });
+    expect(checked.report.issues[0].pairs).toBeGreaterThan(0);
+    expect(checked.report.issues[0].segments.length).toBeGreaterThan(0);
+
+    const repair = await operate(source, { kind: 'repair-intersections', detail: 96 });
+    expect(repair).toMatchObject({ kind: 'mesh', intersectionRepair: 'merge', diagnostics: { solids: 1, open: 0 },
+      report: { intersectionsChecked: true, issues: [] } });
+    if (repair.kind !== 'mesh') throw Error('Expected the repaired mesh');
+    await expect(operate(repair.mesh, { kind: 'issues' })).resolves.toMatchObject({ report: { issues: [] } });
+    await expect(operate(repair.mesh, { kind: 'repair-intersections', detail: 96 })).rejects.toThrow('No self-intersections found.');
+  });
+
   it('can rebuild the simulation mesh while retaining projected materials', async () => {
     const geometry = new BoxGeometry(50, 40, 30);
     const source = fromGeometry(geometry);

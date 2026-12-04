@@ -3,7 +3,8 @@ import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { Matrix4, Vector3 } from 'three';
 import { bounds, compact, cutFrame, edgeIssues, weld, type CutSettings, type MeshData } from './mesh';
-import { transferAppearance } from './transfer-appearance';
+import { transferAppearance, transferLocalRepair } from './transfer-appearance';
+import { hasSelfIntersections, intersectionIssues, selfIntersectionRegions, simplifyCrossingRegions } from './mesh-intersections';
 import { recalculateNormals } from './recalculate-normals';
 import { combineMeshParts, faceSubset, fillMeshOpening, inspectMeshIssues, keepMeshFaces,
   orientMeshFaces, solidifyMeshSheet, type MeshIssue } from './mesh-inspection';
@@ -19,6 +20,7 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'fill-opening'; issue: number } |
   { kind: 'solidify'; issue: number; thickness: number; join: boolean } |
   { kind: 'repair'; detail: number; shell: boolean } |
+  { kind: 'repair-intersections'; detail: number } |
   { kind: 'simplify'; percent: number; error: number } |
   { kind: 'subdivide'; settings?: SubdivisionSettings } |
   { kind: 'normals'; crease: number } |
@@ -26,7 +28,8 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
 
-export type IssueReport = { issues: MeshIssue[]; inward: boolean };
+export type IssueReport = { issues: MeshIssue[]; inward: boolean; intersectionsChecked?: boolean };
+export type IntersectionRepair = 'local' | 'merge' | 'rebuild';
 export type SolidPart = { surfaces: MeshData[]; volume: number };
 export type Diagnostics = { triangles: number; open: number; branching: number; solids: number | null };
 type CutResult = { kind: 'cut'; parts: [MeshData, MeshData]; normal: [number, number, number] };
@@ -34,7 +37,7 @@ export type Result =
   { kind: 'inspect'; diagnostics: Diagnostics } |
   { kind: 'solids'; solids: SolidPart[] } |
   { kind: 'issues'; report: IssueReport } |
-  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport; patchOverlapsSolid?: boolean; smoothingLimited?: boolean; inflation?: { volume: number; limited: boolean } } |
+  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport; patchOverlapsSolid?: boolean; smoothingLimited?: boolean; intersectionRepair?: IntersectionRepair; inflation?: { volume: number; limited: boolean } } |
   CutResult |
   { kind: 'restore'; prepared?: MeshData; diagnostics?: Diagnostics; cut?: CutResult; issue?: string };
 
@@ -298,7 +301,9 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
         return { kind: 'mesh', mesh: repaired, diagnostics: inspect(repaired), report: report(repaired) };
       }
       const initial = report(mesh);
-      if (operation.kind === 'issues') return { kind: 'issues', report: initial };
+      if (operation.kind === 'issues') return { kind: 'issues', report: {
+        ...initial, issues: [...initial.issues, ...intersectionIssues(mesh)], intersectionsChecked: true,
+      } };
       if (operation.kind === 'fill-opening') {
         const { mesh: repaired, patchOverlapsSolid } = fillMeshOpening(input, mesh, operation.issue,
           part => usable(make(part)), sourceFaces);
@@ -312,9 +317,41 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
       const repaired = orientMeshFaces(input, mesh, sourceFaces, initial.inward);
       return { kind: 'mesh', mesh: repaired, diagnostics: inspect(repaired), report: report(repaired) };
     }
-    if (operation.kind === 'repair') {
+    if (operation.kind === 'repair' || operation.kind === 'repair-intersections') {
+      const checkCrossings = operation.kind === 'repair-intersections';
+      const shell = operation.kind === 'repair' && operation.shell;
       const model = solid ?? make(mesh, sourceId, sourceFaces);
-      if (!operation.shell && usable(model)) {
+      const finish = (mesh: MeshData, diagnostics: Diagnostics, method: IntersectionRepair): Result => ({
+        kind: 'mesh', mesh, diagnostics,
+        ...(checkCrossings ? { report: { issues: [], inward: false, intersectionsChecked: true }, intersectionRepair: method } : {}),
+      });
+      if (checkCrossings) {
+        const regions = selfIntersectionRegions(mesh);
+        if (!regions.length) throw Error('No self-intersections found.');
+        if (usable(model)) {
+          const parts = model.decompose().map(own);
+          if (parts.filter(part => part.volume() > 0).length > 1) {
+            // Reuse the attribute-preserving Boolean for separate closed shells.
+            let merged: Result | undefined;
+            try { merged = await operate(input, { kind: 'merge' }); }
+            catch (issue) { if (!(issue instanceof Error)) throw issue; }
+            if (merged?.kind === 'mesh' && !hasSelfIntersections(merged.mesh))
+              return finish(merged.mesh, merged.diagnostics, 'merge');
+          } else {
+            const local = await simplifyCrossingRegions(mesh, regions, candidate => {
+              const diagnostics = inspect(candidate);
+              return diagnostics.solids === 1 && !diagnostics.open && !diagnostics.branching;
+            });
+            if (local) {
+              const source = mesh === input ? input : keepMeshFaces(input, mesh,
+                Array.from({ length: mesh.indices.length / 3 }, (_, face) => face), sourceFaces);
+              const painted = transferLocalRepair(source, local.indices);
+              return finish({ ...local.candidate, appearance: painted.appearance }, inspect(local.candidate), 'local');
+            }
+          }
+        }
+      }
+      if (!shell && usable(model)) {
         const parts = model.decompose().map(own);
         // Joining intersecting closed shells can preserve their exact surfaces.
         if (parts.length > 1 && parts.every(part => part.volume() > 0)) {
@@ -322,12 +359,12 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
           if (usable(union)) {
             const joined = readMesh(union);
             const diagnostics = inspect(joined, union);
-            if (diagnostics.solids === 1)
-              return { kind: 'mesh', mesh: readMesh(union, input, sourceId), diagnostics };
+            if (diagnostics.solids === 1 && (!checkCrossings || !hasSelfIntersections(joined)))
+              return finish(readMesh(union, input, sourceId), diagnostics, 'merge');
           }
         }
       }
-      if (!operation.shell) {
+      if (!shell) {
         await MeshoptSimplifier.ready;
         if (!MeshoptSimplifier.supported) throw Error('Mesh rebuilding is unavailable in this browser.');
         for (const flags of [['Solve'] as const, [] as const]) {
@@ -338,19 +375,21 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
           if (usable(solid)) {
             const result = readMesh(solid);
             const diagnostics = inspect(result, solid);
-            if (diagnostics.solids === 1)
-              return { kind: 'mesh', mesh: transferAppearance(input, result), diagnostics };
+            if (diagnostics.solids === 1 && (!checkCrossings || !hasSelfIntersections(result)))
+              return finish(transferAppearance(input, result), diagnostics, 'rebuild');
           }
         }
       }
-      const field = voxelField(mesh, operation.detail, operation.shell);
+      const field = voxelField(mesh, operation.detail, shell);
       if (field) {
         const solid = own(module.Manifold.levelSet(field.sdf, field.bounds, field.unit * .85));
         if (usable(solid)) {
           mesh = readMesh(solid);
-          return { kind: 'mesh', mesh: transferAppearance(input, mesh), diagnostics: inspect(mesh, solid) };
+          if (!checkCrossings || !hasSelfIntersections(mesh))
+            return finish(transferAppearance(input, mesh), inspect(mesh, solid), 'rebuild');
         }
       }
+      if (checkCrossings) throw Error('Could not repair all self-intersections. Try a different repair detail.');
       throw Error('Rebuilding did not produce a closed solid. Try a different detail setting or wrap open surfaces.');
     }
     if (operation.kind === 'simplify') {

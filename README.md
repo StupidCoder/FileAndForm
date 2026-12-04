@@ -82,8 +82,11 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    there, then rotate individual joints on the model or with the sliders.
    Reset or undo individual edits and mirror named left and right joints.
 2. **Prepare** checks the placed mesh for topology problems. **Inspect
-   problems** highlights open edges, face direction conflicts, and branching
-   edges. Select a group to zoom in. Correct face directions or fill individual
+   problems** highlights open edges, face direction conflicts, branching
+   edges, and self-intersections. Select a group to zoom in. Preview an
+   intersection repair before applying it. Small crossing regions can be
+   repaired locally. Overlapping closed solids can be joined, and a checked
+   surface rebuild is available for more extensive intersections. Correct face directions or fill individual
    closed openings to keep the original surfaces and textures. Each patch triangle
    samples a single material and texture island from the opening's rim.
    **Solidify** previews thickness on an open sheet and carries each boundary

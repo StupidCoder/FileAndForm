@@ -70,7 +70,26 @@ export const t = createTranslator({ de: {
   'Close problem inspector': 'Problemprüfung schließen',
   'Mesh problems': 'Netzprobleme',
   'The closed shell faces inward.': 'Die geschlossene Hülle zeigt nach innen.',
-  'Select a problem to zoom to the highlighted edges.': 'Wähle ein Problem aus, um die markierten Kanten zu vergrößern.',
+  'Select a problem to zoom to the highlighted geometry.': 'Wähle ein Problem aus, um zur markierten Stelle zu zoomen.',
+  'Self-intersection {number}': 'Selbstüberschneidung {number}',
+  '{count} crossing pairs': '{count} sich schneidende Paare',
+  'The highlighted faces cross through each other.': 'Die markierten Flächen schneiden sich.',
+  'Preview intersection repair': 'Reparatur der Überschneidungen anzeigen',
+  'Apply intersection repair': 'Reparatur der Überschneidungen anwenden',
+  'Repair detail': 'Reparaturdetails',
+  'Repair starts with the crossing regions. If a surface rebuild is needed, it uses the repair detail below.':
+    'Die Reparatur beginnt an den sich schneidenden Stellen. Falls die Oberfläche neu aufgebaut werden muss, gilt die unten eingestellte Detailstufe.',
+  'No self-intersections found in the preview.': 'In der Vorschau wurden keine Selbstüberschneidungen gefunden.',
+  'The preview repairs the crossed region and preserves the surrounding surface.':
+    'Die Vorschau repariert die sich schneidenden Stellen und erhält die umgebende Oberfläche.',
+  'The preview joins overlapping solids and preserves their surface materials.':
+    'Die Vorschau vereint überlappende Körper und erhält ihre Oberflächenmaterialien.',
+  'The preview rebuilds the surface and reprojects the original textures.':
+    'Die Vorschau baut die Oberfläche neu auf und projiziert die ursprünglichen Texturen darauf.',
+  'No self-intersections found.': 'Keine Selbstüberschneidungen gefunden.',
+  'No mesh problems or self-intersections found.': 'Keine Netzfehler oder Selbstüberschneidungen gefunden.',
+  'Could not repair all self-intersections. Try a different repair detail.':
+    'Einige Selbstüberschneidungen konnten nicht repariert werden. Versuche eine andere Detailstufe.',
   'All problems': 'Alle Probleme',
   'Opening {number}': 'Öffnung {number}',
   'Open sheet {number}': 'Offene Fläche {number}',

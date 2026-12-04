@@ -4,14 +4,16 @@ import { compact, edgeKey, indexedGeometry, toGeometry, type Appearance, type Me
 import { textureCharts } from './transfer-appearance';
 
 export type MeshIssue = {
-  kind: 'open' | 'winding' | 'branching';
+  kind: 'open' | 'winding' | 'branching' | 'intersection';
+  pairs?: number;
   segments: Float32Array;
   loop: boolean;
   sheet?: true;
 };
 
 type Edge = { a: number; b: number; corners: number[] };
-type IssueGroup = { kind: MeshIssue['kind']; edges: Edge[]; boundary?: number[] };
+type EdgeIssue = Exclude<MeshIssue['kind'], 'intersection'>;
+type IssueGroup = { kind: EdgeIssue; edges: Edge[]; boundary?: number[] };
 
 function nextCorner(corner: number) {
   return corner % 3 === 2 ? corner - 2 : corner + 1;
@@ -45,7 +47,7 @@ function boundaryLoop(edges: Edge[]) {
 }
 
 function issueGroups(mesh: MeshData): IssueGroup[] {
-  const categories: Record<MeshIssue['kind'], Edge[]> = { open: [], winding: [], branching: [] };
+  const categories: Record<EdgeIssue, Edge[]> = { open: [], winding: [], branching: [] };
   for (const edge of meshEdges(mesh)) {
     const { a, corners } = edge;
     if (corners.length === 1) categories.open.push(edge);

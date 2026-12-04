@@ -211,7 +211,8 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
     const box = new THREE.Box3().setFromArray(issue.segments);
     if (box.isEmpty()) return;
     const target = box.getCenter(new THREE.Vector3());
-    const extent = Math.max(box.getSize(new THREE.Vector3()).length(), span * .035);
+    const margin = issue.kind === 'intersection' ? .12 : .035;
+    const extent = Math.max(box.getSize(new THREE.Vector3()).length(), span * margin);
     const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect));
     const direction = camera.position.clone().sub(orbit.target).normalize();
     camera.position.copy(target).addScaledVector(direction, extent * .85 / Math.sin(halfFov));
@@ -294,7 +295,9 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
         material.linewidth = index === selected ? 4 : 2.5;
         material.opacity = selected < 0 || selected === index ? 1 : .22;
       });
-      if (issues?.[selected]) focusIssue(issues[selected]);
+      const issue = issues?.[selected];
+      grid.visible = issue?.kind !== 'intersection';
+      if (issue) focusIssue(issue);
       else if ((issues && !activeIssues) || focusedIssue >= 0) fit();
       focusedIssue = selected;
       activeIssues = issues;

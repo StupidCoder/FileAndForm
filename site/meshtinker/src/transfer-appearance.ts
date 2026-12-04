@@ -141,3 +141,40 @@ export function transferAppearance(source: MeshData, result: MeshData, parents?:
     lookup?.dispose();
   }
 }
+
+
+// Copy identical triangles verbatim. Only faces changed by a local repair
+// need projected attributes.
+export function transferLocalRepair(source: MeshData, indices: Uint32Array): MeshData {
+  const mesh = { positions: source.positions, indices };
+  const { appearance } = source;
+  if (!appearance) return mesh;
+  const key = (triangles: Uint32Array, i: number) => `${triangles[i]},${triangles[i + 1]},${triangles[i + 2]}`;
+  const sourceFaces = new Map<string, number>();
+  for (let i = 0; i < source.indices.length; i += 3) sourceFaces.set(key(source.indices, i), i / 3);
+  const parents = new Int32Array(indices.length / 3);
+  const changed: number[] = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const parent = sourceFaces.get(key(indices, i));
+    if (parent !== undefined) parents[i / 3] = parent;
+    else {
+      parents[i / 3] = -1 - changed.length / 3;
+      changed.push(indices[i], indices[i + 1], indices[i + 2]);
+    }
+  }
+  const projected = changed.length && transferAppearance(source,
+    { positions: source.positions, indices: Uint32Array.from(changed) }).appearance;
+  const materials = new Int32Array(parents.length);
+  const attributes = Object.fromEntries(Object.entries(appearance.attributes).map(([name, { itemSize }]) =>
+    [name, { itemSize, array: new Float32Array(indices.length * itemSize) }]));
+  parents.forEach((parent, face) => {
+    const incoming = parent < 0 && projected ? projected : appearance;
+    const from = parent < 0 ? -1 - parent : parent;
+    materials[face] = incoming.materials[from];
+    for (const [name, { array, itemSize }] of Object.entries(attributes)) {
+      const offset = from * 3 * itemSize;
+      array.set(incoming.attributes[name].array.subarray(offset, offset + 3 * itemSize), face * 3 * itemSize);
+    }
+  });
+  return { ...mesh, appearance: { materials, attributes } };
+}
