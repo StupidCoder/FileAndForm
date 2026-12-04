@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BoxGeometry, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { bounds, edgeIssues, fromGeometry } from './mesh';
+import { bounds, edgeIssues, fromGeometry, weld } from './mesh';
 import { operate } from './operations';
 import { surfaceAppearance } from './surface-geometry';
 import { transferAppearance } from './transfer-appearance';
@@ -120,6 +120,22 @@ describe('MeshTinker geometry', () => {
     const projected = transferAppearance(source, output);
     expect(projected.appearance?.materials).toEqual(Int32Array.of(0));
     expect(Math.max(...projected.appearance!.attributes.uv.array)).toBeLessThan(.41);
+  });
+
+  it('preserves distinct indexed edges that share coordinates when inspecting and cutting', async () => {
+    const box = weld(fromGeometry(new BoxGeometry(10, 10, 10)));
+    const copy = box.positions.map((value, i) => value + (i % 3 < 2 ? 10 : 0));
+    const input = {
+      positions: Float32Array.of(...box.positions, ...copy),
+      indices: Uint32Array.of(...box.indices, ...box.indices.map(index => index + box.positions.length / 3)),
+    };
+    expect(edgeIssues(weld(input)).branching).toBeGreaterThan(0);
+    expect(await operate(input, { kind: 'inspect' })).toMatchObject({
+      diagnostics: { solids: 2, open: 0, branching: 0 },
+    });
+    const result = await operate(input, { kind: 'cut', settings: { ...settings, yaw: 0, tilt: 90, offset: 0, pin: false } });
+    if (result.kind !== 'cut') throw Error('Expected cut parts');
+    for (const part of result.parts) expect(edgeIssues(part)).toEqual({ open: 0, branching: 0 });
   });
 
   it('rejects a socket with an insufficient wall and a plane outside the stock', async () => {

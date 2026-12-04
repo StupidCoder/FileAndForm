@@ -64,7 +64,7 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
     const provenance = sourceId === undefined ? {} : {
       runIndex: Uint32Array.of(0, indices.length),
       runOriginalID: Uint32Array.of(sourceId),
-      faceID: Uint32Array.from(sourceFaces!),
+      faceID: sourceFaces ? Uint32Array.from(sourceFaces) : Uint32Array.from({ length: indices.length / 3 }, (_, face) => face),
     };
     try {
       return own(new module.Manifold(new module.Mesh({ numProp: 3, vertProperties: positions, triVerts: indices, ...provenance })));
@@ -85,13 +85,18 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
     };
   }
   try {
-    const sourceFaces: number[] | undefined = input.appearance && operation.kind !== 'inspect' ? [] : undefined;
-    let mesh = weld(input, sourceFaces);
-    const sourceId = sourceFaces && (operation.kind === 'cut' || operation.kind === 'repair') ? module.Manifold.reserveIDs(1) : undefined;
+    const tracksFaces = !!input.appearance && operation.kind !== 'inspect';
+    const sourceId = tracksFaces && (operation.kind === 'cut' || operation.kind === 'repair') ? module.Manifold.reserveIDs(1) : undefined;
+    // A rebuilt solid can have separate topological vertices at the same
+    // coordinates. Keep its indices when Manifold already accepts them.
+    const indexed = input.indices.length > input.positions.length / 3 ? make(input, sourceId) : undefined;
+    const solid = usable(indexed) ? indexed : undefined;
+    const sourceFaces: number[] | undefined = tracksFaces && !solid ? [] : undefined;
+    let mesh = solid ? input : weld(input, sourceFaces);
     if (!mesh.indices.length) throw Error('This model has no usable triangles.');
-    if (operation.kind === 'inspect') return { kind: 'inspect', diagnostics: inspect(mesh) };
+    if (operation.kind === 'inspect') return { kind: 'inspect', diagnostics: inspect(mesh, solid) };
     if (operation.kind === 'repair') {
-      const model = make(mesh, sourceId, sourceFaces);
+      const model = solid ?? make(mesh, sourceId, sourceFaces);
       if (!operation.shell && usable(model)) {
         const parts = model.decompose().map(own);
         // Joining intersecting closed shells can preserve their exact surfaces.
@@ -135,7 +140,7 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
       await MeshoptSimplifier.ready;
       const count = Math.max(12, Math.floor(mesh.indices.length * operation.percent / 300) * 3);
       if (count < mesh.indices.length) {
-        const wasClosed = usable(make(mesh));
+        const wasClosed = !!solid || usable(make(mesh));
         const [indices] = MeshoptSimplifier.simplify(mesh.indices, mesh.positions, 3, count, operation.error, ['LockBorder', 'ErrorAbsolute']);
         const reduced = compact({ positions: mesh.positions, indices });
         if (wasClosed && !usable(make(reduced))) throw Error('Simplification would open the solid. Increase the target triangle percentage.');
@@ -144,15 +149,18 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
     }
     if (operation.kind === 'subdivide') {
       mesh = subdivide(mesh);
-      const parents = sourceFaces && Int32Array.from({ length: mesh.indices.length / 3 }, (_, face) => sourceFaces[Math.floor(face / 4)]);
+      const parents = tracksFaces ? Int32Array.from({ length: mesh.indices.length / 3 }, (_, face) => {
+        const parent = Math.floor(face / 4);
+        return sourceFaces?.[parent] ?? parent;
+      }) : undefined;
       return { kind: 'mesh', mesh: transferAppearance(input, mesh, parents), diagnostics: inspect(mesh) };
     }
     if (operation.kind !== 'cut')
-      return { kind: 'mesh', mesh: transferAppearance(input, mesh, sourceFaces), diagnostics: inspect(mesh) };
+      return { kind: 'mesh', mesh: solid ? mesh : transferAppearance(input, mesh, sourceFaces), diagnostics: inspect(mesh, solid) };
 
     const { settings } = operation;
     const { normal, across, up } = cutFrame(settings);
-    const source = make(mesh, sourceId, sourceFaces);
+    const source = solid ?? make(mesh, sourceId, sourceFaces);
     if (!usable(source)) throw Error('Rebuild a closed solid in Prepare before cutting.');
     const [upper, lower] = source.splitByPlane(normal.toArray(), settings.offset).map(own);
     if (!usable(upper) || !usable(lower)) throw Error('Move the plane so it cuts through the model.');

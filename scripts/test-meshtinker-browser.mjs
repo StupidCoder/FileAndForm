@@ -235,6 +235,36 @@ try {
     assert.ok(mesh.primitives.some(part => texturedParts.materials[part.material].name === 'Fabricated surfaces'));
   }
 
+  console.log('Cutting Toy Robot after wrapping open surfaces');
+  const wrapped = await browser.newPage({ viewport: { width: 1250, height: 850 }, locale: 'en-US' });
+  trackErrors(wrapped);
+  await wrapped.goto(new URL('/meshtinker/', origin).href);
+  await selectModel(wrapped, async dialog => {
+    await dialog.getByRole('tab', { name: 'Samples', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Toy Robot', exact: true }).click();
+    await dialog.getByRole('combobox', { name: 'Animation', exact: true }).selectOption({ label: 'Walking' });
+    const slider = dialog.getByRole('slider', { name: 'Pose time', exact: true });
+    const track = await slider.boundingBox();
+    assert.ok(track);
+    await slider.click({ position: { x: track.width * .35, y: track.height / 2 } });
+  });
+  const wrapControls = getControls(wrapped);
+  await wrapControls.tab('Prepare').click();
+  await wrapped.getByRole('checkbox', { name: 'Wrap open surfaces', exact: true }).check();
+  await wrapControls.button('Rebuild solid').click();
+  await expect(wrapControls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
+  await expect(wrapped.getByText('One closed solid', { exact: true })).toBeVisible();
+  await wrapControls.tab('Cut & Connect').click();
+  const pin = wrapped.getByRole('checkbox', { name: 'Add pin and socket', exact: true });
+  await pin.check();
+  await wrapControls.button('Preview cut').click();
+  await expect(wrapped.getByRole('alert')).toContainText('The connector would break through a wall.', { timeout: 90000 });
+  await pin.uncheck();
+  await wrapControls.button('Preview cut').click();
+  await expect(wrapped.getByRole('heading', { name: 'Cut parts' })).toBeVisible({ timeout: 90000 });
+  await expectRobotColors(wrapped);
+  await wrapped.close();
+
   console.log('Repairing an open STL on mobile in German dark mode');
   const mobile = await browser.newPage({ ...devices['iPhone 13'], locale: 'de-DE' });
   trackErrors(mobile);
