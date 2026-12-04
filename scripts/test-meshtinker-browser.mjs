@@ -154,13 +154,33 @@ try {
   await page.getByRole('checkbox', { name: 'Show source mesh' }).uncheck();
   await button('Undo mesh operation').click();
 
-  console.log('Previewing, applying and undoing inflation');
+  console.log('Previewing, applying, exporting and undoing a melt');
   await tab('Tinker').click();
-  await expect(page.locator('.mesh-sidebar details')).toHaveCount(2);
+  await expect(page.locator('.mesh-sidebar details')).toHaveCount(3);
   await expect(page.locator('.mesh-sidebar details[open]')).toHaveCount(0);
+  await openPanels(page, 'Melt');
+  const meltAmount = page.getByRole('slider', { name: 'Melt amount (%)' });
+  await setRange(meltAmount, 75);
+  await expect(button('Apply melt')).toBeEnabled({ timeout: 30000 });
+  await button('Reset preview').click();
+  await expect(meltAmount).toHaveValue('0');
+  await setRange(meltAmount, 90);
+  await button('Apply melt').click({ timeout: 30000 });
+  await expect(meltAmount).toHaveValue('0');
+  await tab('Export').click();
+  const meltedFile = await download(page, 'Download STL');
+  const meltedGeometry = new STLLoader().parse(meltedFile.data.buffer.slice(
+    meltedFile.data.byteOffset, meltedFile.data.byteOffset + meltedFile.data.byteLength));
+  meltedGeometry.computeBoundingBox();
+  const meltedSize = meltedGeometry.boundingBox.getSize(new Vector3());
+  assert.ok(meltedSize.y < 45 && meltedSize.x > 150);
+  meltedGeometry.dispose();
+  await tab('Tinker').click();
+  await button('Undo mesh operation').click();
   await openPanels(page, 'Brickify');
   await expect(page.getByRole('checkbox', { name: 'Detailed undersides' })).toBeChecked();
   await panelHeader(page, 'Brickify').click();
+  console.log('Previewing, applying and undoing inflation');
   await openPanels(page, 'Inflate / Deflate');
   const volume = page.getByRole('slider', { name: 'Target volume (%)' });
   const stiffening = page.getByRole('slider', { name: 'Strain stiffening' });

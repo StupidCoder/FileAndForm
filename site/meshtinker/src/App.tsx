@@ -16,6 +16,7 @@ import { restoreProject, saveProject, type CutMesh, type Project, type WorkingMe
 import Viewport from './Viewport';
 import IssueInspector from './IssueInspector';
 import { defaultSubdivision } from './subdivision';
+import { defaultMelt, type MeltSettings } from './melt';
 import { defaultInflation, inflationVolumeRange, type InflationSettings } from './inflation';
 import { brickDetailRange, defaultBrickSettings, type BrickLayout } from './brickify';
 import { sampleBrickMaterials } from './brick-materials';
@@ -71,6 +72,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [issueInspection, setIssueInspection] = useState<{ mesh: MeshData; report: IssueReport }>();
   const [selectedIssue, setSelectedIssue] = useState(-1);
   const [repairPreview, setRepairPreview] = useState<{ kind: 'solidify' | 'repair-intersections'; result: WorkingMesh }>();
+  const [melt, setMelt] = useState(defaultMelt);
+  const [meltPreview, setMeltPreview] = useState<{ settings: MeltSettings; result: WorkingMesh }>();
   const [inflation, setInflation] = useState(defaultInflation);
   const [inflationPreview, setInflationPreview] = useState<{ settings: InflationSettings; result: WorkingMesh }>();
   const [inflationProgress, setInflationProgress] = useState<{ mesh: MeshData; positions: Float32Array; volume: number }>();
@@ -120,6 +123,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
   function invalidateGeometry() {
     cancelOperation();
+    setMelt(defaultMelt);
+    setMeltPreview(undefined);
     setInflation(defaultInflation);
     setInflationPreview(undefined);
     setBricks(undefined);
@@ -294,6 +299,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       }
       if (result.kind === 'mesh') {
         if (operation.kind === 'solidify' || operation.kind === 'repair-intersections') setRepairPreview({ kind: operation.kind, result });
+        else if (operation.kind === 'melt') setMeltPreview({ settings: operation.settings, result });
         else if (operation.kind === 'inflate') setInflationPreview({ settings: operation.settings, result });
         else commitMesh(result);
       }
@@ -313,6 +319,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       if (operation.kind === 'merge') setMergeError(message);
       else {
         if (operation.kind === 'inflate') setInflationPreview(undefined);
+        if (operation.kind === 'melt') setMeltPreview(undefined);
         setError(message);
       }
     }).finally(() => {
@@ -327,12 +334,29 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   // The committed mesh stays as the reference for each preview, so moving
   // a slider back and forth gives the same deformation at the same settings.
   useEffect(() => {
-    if (stage !== 'tinker' || !closed || !data || inflation.volume === 100) return;
-    const timer = window.setTimeout(() => perform(data, { kind: 'inflate', settings: inflation }), 180);
+    if (stage !== 'tinker' || !data) return;
+    const operation = melt.amount > 0 ? { kind: 'melt' as const, settings: melt } :
+      closed && inflation.volume !== 100 ? { kind: 'inflate' as const, settings: inflation } : undefined;
+    if (!operation) return;
+    const timer = window.setTimeout(() => perform(data, operation), 180);
     return () => window.clearTimeout(timer);
-  }, [stage, closed, data, inflation]);
+  }, [stage, closed, data, inflation, melt]);
 
+  function resetMelt() {
+    setMelt(previous => previous.amount ? { ...previous, amount: 0 } : previous);
+    setMeltPreview(undefined);
+  }
+  function changeMelt(settings: MeltSettings) {
+    if (pending === 'melt') cancelOperation();
+    setInflation(previous => previous.volume === 100 ? previous : { ...previous, volume: 100 });
+    setInflationPreview(undefined);
+    if (!settings.amount) setMeltPreview(undefined);
+    setMelt(settings);
+    setShowBricks(false);
+    setError('');
+  }
   function changeInflation(settings: InflationSettings) {
+    resetMelt();
     if (pending === 'inflate') cancelOperation();
     setError('');
     setInflationPreview(undefined);
@@ -348,8 +372,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
 
   function go(next: Stage) {
     if (!pose || stage === next) return;
-    if (pending === 'auto-repair' || pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate' || pending === 'brickify') cancelOperation();
+    if (pending === 'auto-repair' || pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate' || pending === 'melt' || pending === 'brickify') cancelOperation();
     if (stage === 'tinker') {
+      resetMelt();
       setInflation(previous => ({ ...previous, volume: 100 }));
       setInflationPreview(undefined);
       setError('');
@@ -372,6 +397,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
 
   function undoMesh(reset = false) {
+    resetMelt();
     cancelOperation();
     setInflation(previous => ({ ...previous, volume: 100 }));
     setInflationPreview(undefined);
@@ -422,6 +448,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const paired = pose ? pairedJoint(pose, selected) : -1;
   const limit = useMemo(() => data ? Math.max(...bounds(data).getSize(new Vector3()).toArray()) : size, [data, size]);
   const meshOperation = (operation: Operation) => { if (data) perform(data, operation); };
+  const currentMelt = meltPreview?.settings === melt ? meltPreview.result : undefined;
   const currentInflation = inflationPreview?.settings === inflation ? inflationPreview.result.inflation : undefined;
   const displayBricks = (stage === 'tinker' && showBricks) || (stage === 'export' && exportBricks) ? bricks : undefined;
   const brickAssembly = useMemo(() => bricks && (bricks.assembly ?? planBrickAssembly(bricks)), [bricks]);
@@ -688,8 +715,21 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
               }}/>
             {inflation.volume !== 100 && <Action label="Reset preview" onClick={() => changeInflation({ ...inflation, volume: 100 })}/>}
           </> : stats && <p className="mesh-warning">{t('Prepare a closed mesh before inflating it.')}</p>}
-          {!!meshHistory.length && <Action label="Undo mesh operation" disabled={disabled} onClick={() => undoMesh()}/>}
         </Section>}
+        {stage === 'tinker' && <Section title="Melt">
+          <Range label="Melt amount (%)" min={0} max={100} value={melt.amount} disabled={!data || (!!pending && pending !== 'melt')}
+            onChange={amount => changeMelt({ ...melt, amount })}/>
+          <Range label="Puddle spread (%)" min={0} max={100} value={melt.spread} disabled={!data || (!!pending && pending !== 'melt')}
+            onChange={spread => changeMelt({ ...melt, spread })}/>
+          <Action label="Apply melt" primary disabled={!!pending || !currentMelt}
+            onClick={() => {
+              if (!currentMelt) return;
+              commitMesh(currentMelt);
+              resetMelt();
+            }}/>
+          {melt.amount > 0 && <Action label="Reset preview" onClick={() => changeMelt({ ...melt, amount: 0 })}/>}
+        </Section>}
+        {stage === 'tinker' && !!meshHistory.length && <Action label="Undo mesh operation" disabled={disabled} onClick={() => undoMesh()}/>}
         {stage === 'cut' && <>
           <Section title="Cut plane">
             <Range label="Offset (mm)" value={cutSettings.offset} min={-limit} max={limit} step={.1} onChange={value => changeCut('offset', value)}/>
@@ -754,7 +794,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         <Viewport pose={pose} source={renderSource} materials={compare && stage === 'prepare' ? pose?.materials : meshMaterials}
           bricks={displayBricks} assemblyStep={stage === 'tinker' ? assemblyStep : undefined}
           mesh={renderSource || displayCut || displayBricks ? undefined : repairPreview?.result.mesh ??
-            (stage === 'tinker' ? inflationProgress?.mesh ?? inflationPreview?.result.mesh : undefined) ?? shownMesh}
+            (stage === 'tinker' ? meltPreview?.result.mesh ?? inflationProgress?.mesh ?? inflationPreview?.result.mesh : undefined) ?? shownMesh}
           previewPositions={stage === 'tinker' ? inflationProgress?.positions : undefined}
           solids={visibleSolids} selectedSolid={selectedSolid} onSolid={setSelectedSolid}
           issues={repairPreview?.kind === 'repair-intersections' ? undefined : visibleIssues?.issues} selectedIssue={selectedIssue}
@@ -774,6 +814,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           <progress value={volumeProgress} aria-label={t(pending === 'inflate' ? 'Volume preview progress' : 'Processing mesh…')}/>
           <Action label="Cancel operation" onClick={() => {
             if (pending === 'inflate') changeInflation({ ...inflation, volume: 100 });
+            else if (pending === 'melt') changeMelt({ ...melt, amount: 0 });
             else cancelOperation();
           }}/>
         </div>}

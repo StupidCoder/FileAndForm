@@ -15,6 +15,13 @@ export const t = createTranslator({ de: {
     'Beim Umhüllen entstand kein geschlossenes Netz ohne Überschneidungen. Versuche einen niedrigeren Detailgrad.',
   'Lower detail can close larger gaps.': 'Ein niedrigerer Detailgrad kann größere Lücken schließen.',
   Tinker: 'Experimentieren',
+  Melt: 'Schmelzen',
+  'Melt amount (%)': 'Schmelzgrad (%)',
+  'Puddle spread (%)': 'Ausbreitung der Pfütze (%)',
+  'Apply melt': 'Schmelzform übernehmen',
+  'Melt needs a model with some height.': 'Zum Schmelzen braucht das Modell eine Höhe größer als null.',
+  'This melt folds the surface through itself. Reduce the melt amount or puddle spread.':
+    'Die Oberfläche überschneidet sich beim Schmelzen. Verringere den Schmelzgrad oder die Ausbreitung der Pfütze.',
   Brickify: 'Klemmbausteine',
   'Detail (studs across model)': 'Detailgrad (Noppen über die Modellgröße)',
   'Brick palette': 'Bausteinfarben',

@@ -49,6 +49,34 @@ describe('MeshTinker geometry', () => {
     expect(smooth.mesh.appearance!.attributes.uv).toBe(uv);
   });
 
+  it('melts a textured low-poly box into a closed, grounded pool and retains its UV seams', async () => {
+    const geometry = new BoxGeometry(50, 40, 30);
+    const input = fromGeometry(geometry);
+    input.appearance = surfaceAppearance(geometry, input.indices);
+    const original = bounds(input);
+    for (const spread of [0, 100]) {
+      const result = await operate(input, { kind: 'melt', settings: { amount: 100, spread } });
+      if (result.kind !== 'mesh') throw Error('Expected melted geometry');
+      expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 1 });
+      const box = bounds(result.mesh);
+      expect(box.min.y).toBe(original.min.y);
+      expect(box.max.y - box.min.y).toBeLessThan(12);
+      if (spread) expect(box.max.x - box.min.x).toBeGreaterThan(90);
+      else expect(box.max.x - box.min.x).toBeCloseTo(50);
+      expect(result.diagnostics.triangles).toBeGreaterThan(12);
+      const appearance = result.mesh.appearance!;
+      expect(new Set(appearance.materials)).toEqual(new Set(input.appearance.materials));
+      expect(appearance.attributes.uv.array.length).toBe(result.mesh.indices.length * 2);
+      for (let face = 0; face < 6; face++) {
+        const coords = appearance.attributes.uv.array.slice(face * appearance.attributes.uv.array.length / 6,
+          (face + 1) * appearance.attributes.uv.array.length / 6);
+        expect(Math.min(...coords)).toBe(0);
+        expect(Math.max(...coords)).toBe(1);
+      }
+    }
+    expect(bounds(input)).toEqual(original);
+  });
+
   it('inflates and deflates a closed mesh while retaining its topology and UVs', async () => {
     const geometry = new SphereGeometry(20, 20, 12);
     const source = fromGeometry(geometry);

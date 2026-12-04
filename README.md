@@ -119,6 +119,9 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    the simulation mesh can help when narrow seams or uneven triangles block
    movement. It can soften small details and reprojects the original textures.
    The target volume is relative to the rebuilt mesh when this option is enabled.
+   **Melt** softens the model from the bottom up. Raise the melt amount to let
+   the upper features settle, then adjust puddle spread to control how far the
+   base flows outward. Apply the preview to use the textured result in Cut & Connect or Export.
 4. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
    and socket have adjustable diameter, depth, position, and radial clearance.
    MeshTinker checks for material on both sides and enough wall thickness

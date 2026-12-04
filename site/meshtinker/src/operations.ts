@@ -16,6 +16,7 @@ import { printRepairGroups, relaxReconstruction, repairPart, simplifyRebuild, ve
 import { bakeRepairTextures, type RepairMaterialSample, type RepairTexture } from './repair-textures';
 import { bakeRepairAtlas } from './repair-atlas';
 import { followsVisibleSurface } from './repair-fidelity';
+import { meltSurface, type MeltSettings } from './melt';
 import { alphaWrap } from './alpha-wrap';
 
 export type Operation = { kind: 'inspect' } |
@@ -32,6 +33,7 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'subdivide'; settings?: SubdivisionSettings } |
   { kind: 'normals'; crease: number } |
   { kind: 'inflate'; settings: InflationSettings } |
+  { kind: 'melt'; settings: MeltSettings } |
   { kind: 'brickify'; settings: BrickSettings; materials: BrickMaterialSample[] } |
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
@@ -354,6 +356,15 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         if (joined) return result(joined, method);
       }
       throw Error('Could not repair this mesh while preserving its shape. Try a local repair or adjust Rebuild solid.');
+    }
+    if (operation.kind === 'melt') {
+      const painted = sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces) : mesh;
+      const melted = meltSurface(painted, operation.settings);
+      const diagnostics = inspect(melted);
+      if ((diagnostics.solids === null && usable(solid ?? make(mesh))) ||
+          (hasSelfIntersections(melted) && !hasSelfIntersections(mesh)))
+        throw Error('This melt folds the surface through itself. Reduce the melt amount or puddle spread.');
+      return { kind: 'mesh', mesh: melted, diagnostics };
     }
     if (operation.kind === 'inflate') {
       if (!usable(solid ?? make(mesh))) throw Error('Prepare a closed mesh before inflating it.');
