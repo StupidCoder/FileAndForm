@@ -16,7 +16,7 @@ import { restoreProject, saveProject, type CutMesh, type Project, type WorkingMe
 import Viewport from './Viewport';
 import IssueInspector from './IssueInspector';
 import { defaultSubdivision } from './subdivision';
-import { defaultInflation, type InflationSettings } from './inflation';
+import { defaultInflation, inflationVolumeRange, type InflationSettings } from './inflation';
 
 const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
 const stages = [['pose', 'Load & Pose'], ['prepare', 'Prepare'], ['tinker', 'Tinker'], ['cut', 'Cut & Connect'], ['export', 'Export']] as const;
@@ -531,7 +531,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         </>}
         {stage === 'tinker' && <Section title="Inflate / Deflate" defaultOpen>
           {closed ? <>
-            <Range label="Target volume (%)" min={50} max={300} value={inflation.volume}
+            <Range label="Target volume (%)" {...inflationVolumeRange} value={inflation.volume}
               disabled={!!pending && pending !== 'inflate'} onChange={volume => changeInflation({ ...inflation, volume })}/>
             <Range label="Stretch resistance" min={0} max={100} value={inflation.stretch}
               disabled={!!pending && pending !== 'inflate'} onChange={stretch => changeInflation({ ...inflation, stretch })}/>

@@ -3,6 +3,7 @@ import { bounds, type MeshData } from './mesh';
 import { inflationCollisions } from './inflation-collisions';
 
 export type InflationSettings = { volume: number; stretch: number; bend: number; rebuild: boolean };
+export const inflationVolumeRange = { min: 25, max: 500 };
 export const defaultInflation: InflationSettings = { volume: 100, stretch: 45, bend: 30, rebuild: false };
 
 type Edge = { a: number; b: number; c: number; d: number; restLength: number; restAngle: number; tension: number; bend: number };
@@ -171,8 +172,8 @@ function volumeSolver(positions: Float64Array, indices: Uint32Array, mass: Float
 }
 
 export function inflateSurface(mesh: MeshData, settings: InflationSettings) {
-  if (!Number.isFinite(settings.volume) || settings.volume < 50 || settings.volume > 300)
-    throw Error('Set the target volume between 50% and 300%.');
+  if (!Number.isFinite(settings.volume) || settings.volume < inflationVolumeRange.min || settings.volume > inflationVolumeRange.max)
+    throw Error('Set the target volume between 25% and 500%.');
   if (settings.volume === 100) return { mesh, volume: 100, limited: false };
   const box = bounds(mesh), center = box.getCenter(new Vector3()).toArray();
   const span = box.getSize(new Vector3()).length();

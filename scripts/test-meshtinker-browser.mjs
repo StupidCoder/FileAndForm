@@ -130,14 +130,16 @@ try {
   console.log('Previewing, applying and undoing inflation');
   await tab('Tinker').click();
   const volume = page.getByRole('slider', { name: 'Target volume (%)' });
+  await expect(volume).toHaveAttribute('min', '25');
+  await expect(volume).toHaveAttribute('max', '500');
   await expect(volume).toHaveValue('100');
   await expect(button('Apply deformation')).toBeDisabled();
-  await setRange(volume, 160);
+  await setRange(volume, 25);
   await expect(button('Apply deformation')).toBeEnabled({ timeout: 30000 });
   await button('Reset preview').click();
   await expect(volume).toHaveValue('100');
   await expect(button('Apply deformation')).toBeDisabled();
-  await setRange(volume, 160);
+  await setRange(volume, 500);
   await button('Apply deformation').click({ timeout: 30000 });
   await expect(volume).toHaveValue('100');
   await button('Undo mesh operation').click();

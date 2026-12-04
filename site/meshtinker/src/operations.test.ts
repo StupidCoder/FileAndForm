@@ -47,7 +47,7 @@ describe('MeshTinker geometry', () => {
     const appearance = surfaceAppearance(geometry, source.indices);
     const input = { ...source, appearance };
     const original = bounds(input);
-    for (const volume of [175, 70]) {
+    for (const volume of [500, 25]) {
       const result = await operate(input, { kind: 'inflate', settings: { ...defaultInflation, volume } });
       if (result.kind !== 'mesh') throw Error('Expected the deformed mesh');
       expect(result.inflation?.limited).toBe(false);

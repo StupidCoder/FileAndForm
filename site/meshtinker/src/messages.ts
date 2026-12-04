@@ -18,7 +18,7 @@ export const t = createTranslator({ de: {
   'Apply deformation': 'Verformung anwenden',
   'Reset preview': 'Vorschau zurücksetzen',
   'Prepare a closed mesh before inflating it.': 'Bereite vor dem Aufblasen ein geschlossenes Netz vor.',
-  'Set the target volume between 50% and 300%.': 'Stelle das Zielvolumen auf 50 % bis 300 % ein.',
+  'Set the target volume between 25% and 500%.': 'Stelle das Zielvolumen auf 25 % bis 500 % ein.',
   'Inflate needs a mesh with nonzero volume.': 'Zum Aufblasen braucht das Netz ein Volumen größer als null.',
   'The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.':
     'Das Ausgangsnetz schneidet sich selbst. Baue das Simulationsnetz neu auf oder repariere das Modell unter Vorbereiten.',
