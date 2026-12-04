@@ -578,6 +578,60 @@ try {
     await expect(controls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
     console.log('Local GLB:', await local.locator('.mesh-condition').textContent());
   }
+  if (process.env.MESHTINKER_KINOPIO_GLB) {
+    console.log('Checking one-click repair, opaque color export and inflation for a local Kinopio idle pose');
+    const local = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
+    trackErrors(local);
+    await local.goto(new URL('/meshtinker/', origin).href);
+    await selectModel(local, async dialog => {
+      await chooseFile(dialog, process.env.MESHTINKER_KINOPIO_GLB);
+      await dialog.getByRole('combobox', { name: 'Animation', exact: true }).selectOption({ label: 'Wait' });
+    });
+    const controls = getControls(local);
+    await controls.field('Largest dimension (mm)').fill('100');
+    await controls.field('Largest dimension (mm)').press('Enter');
+    await controls.tab('Prepare').click();
+    await controls.button('Repair for printing').click();
+    await expect(local.getByText('Reconstructed damaged surfaces and checked for openings and crossings.')).toBeVisible({ timeout: 60000 });
+    await openPanels(local, 'Mesh condition');
+    await expect(local.getByText('One closed solid', { exact: true })).toBeVisible();
+    await controls.button('Inspect problems').click();
+    await expect(local.getByText('No mesh problems or self-intersections found.')).toBeVisible();
+    await local.screenshot({ path: `${artifacts}/meshtinker-kinopio-repaired.png` });
+    await controls.tab('Export').click();
+    const { data: stl } = await download(local, 'Download STL');
+    const count = stl.readUInt32LE(80);
+    assert.ok(count > 2000 && count < 8000, `Unexpected repaired triangle count ${count}`);
+    assert.equal(stl.length, 84 + 50 * count);
+    const edgeCounts = new Map();
+    for (let triangle = 0; triangle < count; triangle++) {
+      const vertices = [0, 1, 2].map(corner => {
+        const offset = 84 + 50 * triangle + 12 * (corner + 1);
+        return [0, 4, 8].map(axis => stl.readFloatLE(offset + axis)).join(',');
+      });
+      for (let corner = 0; corner < 3; corner++) {
+        const a = vertices[corner], b = vertices[(corner + 1) % 3];
+        assert.notEqual(a, b);
+        const edge = a < b ? a + '|' + b : b + '|' + a;
+        const record = edgeCounts.get(edge) ?? { count: 0, winding: 0 };
+        record.count++;
+        record.winding += a < b ? 1 : -1;
+        edgeCounts.set(edge, record);
+      }
+    }
+    assert.ok([...edgeCounts.values()].every(edge => edge.count === 2 && edge.winding === 0));
+    const { json } = glbContents((await download(local, 'Download GLB')).data);
+    assert.equal(json.images.length, 1);
+    assert.ok(json.materials.every(material => !material.alphaMode || material.alphaMode === 'OPAQUE'));
+    await local.reload();
+    await controls.tab('Tinker').click();
+    await openPanels(local, 'Inflate / Deflate');
+    await setRange(local.getByRole('slider', { name: 'Target volume (%)' }), 500);
+    await expect(controls.button('Apply deformation')).toBeEnabled({ timeout: 60000 });
+    await expect(local.getByText('Preview volume 500%', { exact: true })).toBeVisible();
+    await local.screenshot({ path: `${artifacts}/meshtinker-kinopio-inflated.png` });
+    await local.close();
+  }
   assert.deepEqual(errors, []);
   console.log('MeshTinker browser checks passed.');
 } finally {

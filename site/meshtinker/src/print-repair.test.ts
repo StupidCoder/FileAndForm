@@ -1,0 +1,85 @@
+import { BoxGeometry, PlaneGeometry, Vector3 } from 'three';
+import { describe, expect, it } from 'vitest';
+import { bounds, fromGeometry, weld, type MeshData } from './mesh';
+import { combineMeshParts } from './mesh-inspection';
+import { operate } from './operations';
+import { bakeRepairAtlas } from './repair-atlas';
+import { bakeRepairTextures, type RepairMaterialSample } from './repair-textures';
+import { surfaceAppearance } from './surface-geometry';
+
+describe('Repair for printing', () => {
+  it('fills a local opening and leaves a separate closed part at its original size', async () => {
+    const box = new BoxGeometry(20, 20, 20);
+    const source = fromGeometry(box);
+    const open = { ...source, indices: source.indices.slice(0, -6) };
+    const separate = new BoxGeometry(4, 4, 4).translate(30, 0, 0);
+    const combined = combineMeshParts(open, fromGeometry(separate));
+    const output = await operate(combined, { kind: 'auto-repair', detail: 96 });
+    expect(output).toMatchObject({ kind: 'mesh', printRepair: 'local', diagnostics: { triangles: 24, open: 0, branching: 0, solids: 2 } });
+    if (output.kind !== 'mesh') throw Error('Expected the repaired solids');
+    expect(bounds(output.mesh)).toEqual(bounds(combined));
+    expect(await operate(output.mesh, { kind: 'issues' })).toMatchObject({ report: { issues: [], intersectionsChecked: true } });
+    box.dispose();
+    separate.dispose();
+  });
+
+  it('wraps a non-manifold component without rebuilding a detached solid', async () => {
+    const box = new BoxGeometry(20, 20, 20);
+    const source = weld(fromGeometry(box));
+    const [a, b] = source.indices;
+    const opposite = Array.from({ length: source.positions.length / 3 }, (_, i) => i)
+      .find(i => source.positions[i * 3] !== source.positions[a * 3])!;
+    const damaged = { ...source, indices: Uint32Array.of(...source.indices, a, b, opposite) };
+    const separate = new BoxGeometry(4, 4, 4).translate(30, 0, 0);
+    const output = await operate(combineMeshParts(damaged, fromGeometry(separate)), { kind: 'auto-repair', detail: 48 });
+    expect(output).toMatchObject({ kind: 'mesh', printRepair: 'wrap', diagnostics: { open: 0, branching: 0, solids: 2 } });
+    if (output.kind !== 'mesh') throw Error('Expected the wrapped solids');
+    expect(await operate(output.mesh, { kind: 'issues' })).toMatchObject({ report: { issues: [], intersectionsChecked: true } });
+    const isolated = await operate(output.mesh, { kind: 'solids' });
+    if (isolated.kind !== 'solids') throw Error('Expected separate solids');
+    expect(bounds(isolated.solids[1].surfaces[0]).getSize(new Vector3()).toArray()).toEqual([4, 4, 4]);
+    box.dispose();
+    separate.dispose();
+  });
+
+  it('bakes a nearby alpha-textured sheet onto its host and keeps a detached sheet', () => {
+    const plane = (width: number, z: number, material: number) => {
+      const geometry = new PlaneGeometry(width, width).translate(0, 0, z);
+      const mesh = fromGeometry(geometry), appearance = surfaceAppearance(geometry, mesh.indices);
+      appearance.materials.fill(material);
+      geometry.dispose();
+      return { ...mesh, appearance };
+    };
+    const host = plane(10, 0, 0), decal = plane(4, .1, 1);
+    const map = { pixels: Uint8ClampedArray.of(255, 255, 255, 255), width: 1, height: 1, channel: 0,
+      matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], wrapS: 0, wrapT: 0, flipY: false, srgb: true };
+    const samples: RepairMaterialSample[] = [
+      { color: [1, 1, 1], vertexColors: false, transparent: false, opacity: 1, map },
+      { color: [1, 1, 1], vertexColors: false, transparent: true, opacity: 1,
+        map: { ...map, width: 2, pixels: Uint8ClampedArray.of(255, 0, 0, 255, 0, 0, 0, 0) } },
+    ];
+    const result = bakeRepairTextures(combineMeshParts(host, decal), samples);
+    expect(result.mesh.indices).toHaveLength(host.indices.length);
+    expect(result.patches).toHaveLength(1);
+    expect(result.patches[0].pixels.some((value, i) => i % 4 === 1 && value === 0)).toBe(true);
+    expect(result.patches[0].pixels.every((value, i) => i % 4 !== 3 || value === 255)).toBe(true);
+    const unsupported = bakeRepairTextures(combineMeshParts(host, plane(4, 3, 1)), samples);
+    expect(unsupported.patches).toHaveLength(0);
+    expect(unsupported.mesh.indices).toHaveLength(host.indices.length + decal.indices.length);
+  });
+
+  it('keeps both colors inside a reconstructed triangle crossing a material seam', () => {
+    const source: MeshData = {
+      positions: Float32Array.of(-1, -1, 0, 0, -1, 0, 0, 1, 0, -1, 1, 0, 1, -1, 0, 1, 1, 0),
+      indices: Uint32Array.of(0, 1, 2, 0, 2, 3, 1, 4, 5, 1, 5, 2),
+      appearance: { attributes: {}, materials: Int32Array.of(0, 0, 1, 1) },
+    };
+    const output = { positions: Float32Array.of(-.8, -.8, .01, .8, -.8, .01, 0, .8, .01), indices: Uint32Array.of(0, 1, 2) };
+    const atlas = bakeRepairAtlas(source, output, ([ [1, 0, 0], [0, 1, 0] ] as [number, number, number][]).map(color => ({
+      color, vertexColors: false, transparent: false, opacity: 1, unlit: true,
+    })), [], 2)!;
+    expect(atlas.mesh.appearance.materials).toEqual(Int32Array.of(2));
+    expect(atlas.texture.pixels.some((value, i) => i % 4 === 0 && value === 255)).toBe(true);
+    expect(atlas.texture.pixels.some((value, i) => i % 4 === 1 && value === 255)).toBe(true);
+  });
+});

@@ -20,6 +20,7 @@ self.onmessage = async ({ data }: MessageEvent<{ mesh: MeshData; operation: Oper
     ] as ArrayBuffer[]);
     const report = result.kind === 'issues' || result.kind === 'mesh' ? result.report : undefined;
     if (report) for (const issue of report.issues) transfer.push(issue.segments.buffer as ArrayBuffer);
+    if (result.kind === 'mesh') for (const patch of result.repairTextures ?? []) transfer.push(patch.pixels.buffer as ArrayBuffer);
     self.postMessage({ result }, { transfer });
   } catch (issue) {
     self.postMessage({ error: issue instanceof Error ? issue.message : String(issue) });

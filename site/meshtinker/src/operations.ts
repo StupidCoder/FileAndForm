@@ -12,6 +12,10 @@ import { defaultSubdivision, subdivide, subdivideAppearance, type SubdivisionSet
 import { voxelField } from './voxel';
 import { inflateSurface, type InflationSettings, type InflationStep } from './inflation';
 import { brickify, type BrickLayout, type BrickMaterialSample, type BrickSettings } from './brickify';
+import { printRepairGroups, repairPart, simplifyRebuild, verifiedSolid, type PrintRepairMethod } from './print-repair';
+import { bakeRepairTextures, type RepairMaterialSample, type RepairTexture } from './repair-textures';
+import { bakeRepairAtlas } from './repair-atlas';
+import { alphaWrap } from './alpha-wrap';
 
 export type Operation = { kind: 'inspect' } |
   { kind: 'solids' } |
@@ -20,7 +24,8 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'orient' } |
   { kind: 'fill-opening'; issue: number } |
   { kind: 'solidify'; issue: number; thickness: number; join: boolean } |
-  { kind: 'repair'; detail: number; shell: boolean } |
+  { kind: 'auto-repair'; detail: number; materials?: RepairMaterialSample[] } |
+  { kind: 'repair'; detail: number; shell: boolean; materials?: RepairMaterialSample[] } |
   { kind: 'repair-intersections'; detail: number } |
   { kind: 'simplify'; percent: number; error: number } |
   { kind: 'subdivide'; settings?: SubdivisionSettings } |
@@ -42,7 +47,9 @@ export type Result =
   { kind: 'solids'; solids: SolidPart[] } |
   { kind: 'issues'; report: IssueReport } |
   { kind: 'brickify'; layout: BrickLayout } |
-  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport; patchOverlapsSolid?: boolean; smoothingLimited?: boolean; intersectionRepair?: IntersectionRepair; inflation?: { volume: number; limited: boolean } } |
+  { kind: 'mesh'; mesh: MeshData; diagnostics: Diagnostics; report?: IssueReport; patchOverlapsSolid?: boolean; smoothingLimited?: boolean;
+    intersectionRepair?: IntersectionRepair; printRepair?: PrintRepairMethod; repairTextures?: RepairTexture[];
+    inflation?: { volume: number; limited: boolean } } |
   CutResult |
   { kind: 'restore'; prepared?: MeshData; diagnostics?: Diagnostics; cut?: CutResult; issue?: string };
 
@@ -182,6 +189,56 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       solids: isSolid ? model.decompose().map(part => { own(part); return part.volume(); }).filter(volume => volume > 0).length : null,
     };
   }
+  const isSolid = (mesh: MeshData) => usable(make(mesh));
+  const valid = (mesh: MeshData) => verifiedSolid(mesh, isSolid);
+
+  function paintReconstruction(source: MeshData, mesh: MeshData, materials: RepairMaterialSample[] | undefined, patches: RepairTexture[]) {
+    const id = Math.max(materials?.length ?? 0, ...patches.map(patch => patch.material + 1));
+    const baked = bakeRepairAtlas(source, mesh, materials, patches, id);
+    if (baked) patches.push(baked.texture);
+    return recalculateNormals(baked?.mesh ?? transferAppearance(source, mesh), 65);
+  }
+
+  async function reconstruct(source: MeshData, detail: number, shell: boolean) {
+    const size = bounds(source).getSize(new Vector3());
+    const span = Math.max(size.x, size.y, size.z);
+    if (!span) return;
+    if (!shell) {
+      try {
+        const alpha = size.length() / Math.max(12, Math.round(detail / 2.8));
+        for (const radius of [alpha, alpha * 1.35]) {
+          const wrapped = await alphaWrap(source, radius, radius / 30);
+          if (wrapped && valid(wrapped)) return { mesh: wrapped, method: 'wrap' as const };
+        }
+      } catch (error) {
+        // The worker can still rebuild a surface if the optional wrapping
+        // kernel failed to load or ran out of WebAssembly memory.
+        if (!(error instanceof Error)) throw error;
+      }
+    }
+    if (!shell) {
+      await MeshoptSimplifier.ready;
+      if (MeshoptSimplifier.supported) for (const flags of [['Solve'] as const, [] as const]) {
+        const positions = MeshoptSimplifier.remesh(source.indices, source.positions, 3, detail, [...flags]);
+        if (!positions.length) continue;
+        const rebuilt = weld({ positions, indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i) });
+        const model = make(rebuilt);
+        if (!usable(model)) continue;
+        const candidate = await simplifyRebuild(readMesh(model), span, valid);
+        if (valid(candidate)) return { mesh: candidate, method: 'rebuild' as const };
+      }
+    }
+    // At some resolutions opposing grid cells meet at a point or an edge.
+    // Try a slightly coarser fit before returning a failed reconstruction.
+    for (const resolution of new Set([detail, Math.max(24, Math.round(detail * 5 / 6))])) {
+      const field = voxelField(source, resolution, shell, true);
+      if (!field) continue;
+      const model = own(module.Manifold.levelSet(field.sdf, field.bounds, field.unit));
+      if (!usable(model)) continue;
+      const candidate = await simplifyRebuild(readMesh(model), span, valid);
+      if (valid(candidate)) return { mesh: candidate, method: 'rebuild' as const };
+    }
+  }
   try {
     const tracksFaces = !!input.appearance && operation.kind !== 'inspect' && operation.kind !== 'normals' && operation.kind !== 'issues';
     const sourceId = tracksFaces && (operation.kind === 'cut' || operation.kind === 'repair' || operation.kind === 'solids' || operation.kind === 'merge') ? module.Manifold.reserveIDs(1) : undefined;
@@ -195,6 +252,75 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
     if (operation.kind === 'inspect') return { kind: 'inspect', diagnostics: inspect(mesh, solid) };
     if (operation.kind === 'normals')
       return { kind: 'mesh', mesh: recalculateNormals(input, operation.crease), diagnostics: inspect(mesh, solid) };
+    if (operation.kind === 'auto-repair') {
+      const { detail, materials } = operation;
+      const painted = sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces) : mesh;
+      const { mesh: original, patches } = bakeRepairTextures(painted, materials);
+      const size = bounds(mesh).getSize(new Vector3());
+      const span = Math.max(size.x, size.y, size.z);
+      const checks = { isSolid, isInward: (mesh: MeshData) => {
+        const model = make(mesh);
+        return !!model && model.status() === 'NoError' && model.volume() < 0;
+      } };
+      const result = (mesh: MeshData, printRepair: PrintRepairMethod): Result =>
+        ({ kind: 'mesh', mesh, diagnostics: inspect(mesh), printRepair, repairTextures: patches.length ? patches : undefined });
+      async function mergeClosed(source: MeshData) {
+        const model = make(source);
+        if (!usable(model)) return;
+        const { solids, unassigned } = solidRegions(model.decompose().map(own));
+        if (unassigned) return;
+        if (solids.length > 1) {
+          try {
+            const merged = await operate(source, { kind: 'merge' });
+            if (merged.kind === 'mesh' && valid(merged.mesh)) return merged.mesh;
+          } catch (error) {
+            if (!(error instanceof Error)) throw error;
+            if (error.message !== 'No solids share volume.') return;
+          }
+        }
+        if (verifiedSolid(source, () => true)) return source;
+      }
+      const closed = await mergeClosed(original);
+      if (closed) return result(closed, 'local');
+
+      let method: PrintRepairMethod = 'local';
+      async function repairGroup(group: ReturnType<typeof printRepairGroups>[number]) {
+        const exact = await mergeClosed(group.mesh);
+        if (exact) return exact;
+        const repaired: MeshData[] = [];
+        for (const part of group.parts) {
+          const fixed = await repairPart(part, checks, span);
+          if (!fixed) break;
+          repaired.push(fixed);
+        }
+        if (repaired.length === group.parts.length) {
+          const joined = await mergeClosed(repaired.reduce(combineMeshParts));
+          if (joined) return joined;
+        }
+        const rebuilt = await reconstruct(group.mesh, detail, false);
+        if (!rebuilt) return;
+        if (method === 'local' || rebuilt.method === 'rebuild') method = rebuilt.method;
+        return paintReconstruction(group.mesh, rebuilt.mesh, materials, patches);
+      }
+      const groups = printRepairGroups(original);
+      const parts: MeshData[] = [];
+      for (const group of groups) {
+        const repaired = await repairGroup(group);
+        if (!repaired) break;
+        parts.push(repaired);
+      }
+      if (parts.length === groups.length) {
+        const joined = await mergeClosed(parts.reduce(combineMeshParts));
+        if (joined) return result(joined, method);
+      }
+      // Separate reconstruction is only accepted if the combined model
+      // still passes the same checks as a single piece.
+      if (groups.length > 1) {
+        const rebuilt = await reconstruct(original, detail, false);
+        if (rebuilt) return result(paintReconstruction(original, rebuilt.mesh, materials, patches), rebuilt.method);
+      }
+      throw Error('Automatic repair could not make a closed, intersection-free mesh.');
+    }
     if (operation.kind === 'inflate') {
       if (!usable(solid ?? make(mesh))) throw Error('Prepare a closed mesh before inflating it.');
       const { settings } = operation;
@@ -331,7 +457,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       const checkCrossings = operation.kind === 'repair-intersections';
       const shell = operation.kind === 'repair' && operation.shell;
       const model = solid ?? make(mesh, sourceId, sourceFaces);
-      const finish = (mesh: MeshData, diagnostics: Diagnostics, method: IntersectionRepair): Result => ({
+      const finish = (mesh: MeshData, diagnostics: Diagnostics, method: IntersectionRepair): Extract<Result, { kind: 'mesh' }> => ({
         kind: 'mesh', mesh, diagnostics,
         ...(checkCrossings ? { report: { issues: [], inward: false, intersectionsChecked: true }, intersectionRepair: method } : {}),
       });
@@ -369,37 +495,22 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
           if (usable(union)) {
             const joined = readMesh(union);
             const diagnostics = inspect(joined, union);
-            if (diagnostics.solids === 1 && (!checkCrossings || !hasSelfIntersections(joined)))
+            if (diagnostics.solids === 1 && !hasSelfIntersections(joined))
               return finish(readMesh(union, input, sourceId), diagnostics, 'merge');
           }
         }
       }
-      if (!shell) {
-        await MeshoptSimplifier.ready;
-        if (!MeshoptSimplifier.supported) throw Error('Mesh rebuilding is unavailable in this browser.');
-        for (const flags of [['Solve'] as const, [] as const]) {
-          const positions = MeshoptSimplifier.remesh(mesh.indices, mesh.positions, 3, operation.detail, [...flags]);
-          if (!positions.length) continue;
-          const rebuilt = weld({ positions, indices: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i) });
-          const solid = make(rebuilt);
-          if (usable(solid)) {
-            const result = readMesh(solid);
-            const diagnostics = inspect(result, solid);
-            if (diagnostics.solids === 1 && (!checkCrossings || !hasSelfIntersections(result)))
-              return finish(transferAppearance(input, result), diagnostics, 'rebuild');
-          }
-        }
-      }
-      const field = voxelField(mesh, operation.detail, shell);
-      if (field) {
-        const solid = own(module.Manifold.levelSet(field.sdf, field.bounds, field.unit * .85));
-        if (usable(solid)) {
-          mesh = readMesh(solid);
-          if (!checkCrossings || !hasSelfIntersections(mesh))
-            return finish(transferAppearance(input, mesh), inspect(mesh, solid), 'rebuild');
-        }
+      const painted = operation.kind === 'repair' && operation.materials && sourceFaces ?
+        keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces) : mesh;
+      const { mesh: rebuildSource, patches } = bakeRepairTextures(painted, operation.kind === 'repair' ? operation.materials : undefined);
+      const rebuilt = await reconstruct(rebuildSource, operation.detail, shell);
+      if (rebuilt) {
+        const mesh = paintReconstruction(patches.length ? rebuildSource : input, rebuilt.mesh,
+          operation.kind === 'repair' ? operation.materials : undefined, patches);
+        return { ...finish(mesh, inspect(mesh), 'rebuild'), repairTextures: patches.length ? patches : undefined };
       }
       if (checkCrossings) throw Error('Could not repair all self-intersections. Try a different repair detail.');
+      if (shell) throw Error('Surface wrapping did not produce a closed, intersection-free mesh. Try a lower detail.');
       throw Error('Rebuilding did not produce a closed solid. Try a different detail setting or wrap open surfaces.');
     }
     if (operation.kind === 'simplify') {

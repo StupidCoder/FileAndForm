@@ -1,13 +1,13 @@
 import { Color, SRGBColorSpace, type Material, type Texture } from 'three';
 import type { BrickMaterialSample } from './brickify';
 
-export function sampleBrickMaterials(materials: Material[]): BrickMaterialSample[] {
+export function sampleBrickMaterials(materials: Material[], limit = 256): BrickMaterialSample[] {
   const images = new Map<Texture, BrickMaterialSample['map']>();
   function readTexture(texture: Texture): BrickMaterialSample['map'] {
     if (images.has(texture)) return images.get(texture);
     const image = texture.image;
     if (!image?.width || !image.height) return undefined;
-    const scale = Math.min(1, 256 / Math.max(image.width, image.height));
+    const scale = Math.min(1, limit / Math.max(image.width, image.height));
     const canvas = document.createElement('canvas');
     const width = canvas.width = Math.max(1, Math.round(image.width * scale));
     const height = canvas.height = Math.max(1, Math.round(image.height * scale));

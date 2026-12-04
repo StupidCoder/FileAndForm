@@ -377,9 +377,9 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   };
 }
 
-export default function Viewport({ pose, source, mesh, previewPositions, cut, solids, bricks, assemblyStep, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
+export default function Viewport({ pose, source, materials, mesh, previewPositions, cut, solids, bricks, assemblyStep, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
   resetLabel, wireLabel, failedLabel, onJoint, onPose, onSolid }: {
-  pose?: ModelPose; source?: boolean; mesh?: MeshData; previewPositions?: Float32Array; cut?: CutMesh; solids?: SolidPart[]; settings?: CutSettings;
+  pose?: ModelPose; source?: boolean; materials?: THREE.Material[]; mesh?: MeshData; previewPositions?: Float32Array; cut?: CutMesh; solids?: SolidPart[]; settings?: CutSettings;
   bricks?: BrickLayout; assemblyStep?: number;
   issues?: MeshIssue[]; selectedIssue: number;
   separation: number; size: number; selected: number; selectedSolid: number;
@@ -403,10 +403,10 @@ export default function Viewport({ pose, source, mesh, previewPositions, cut, so
   }, []);
   const animated = previewPositions !== undefined;
   useEffect(() => {
-    state.current?.setObjects(source ? pose : undefined, pose?.materials ?? [], mesh, cut, solids, bricks,
+    state.current?.setObjects(source ? pose : undefined, materials ?? [], mesh, cut, solids, bricks,
       last.current?.pose !== pose || last.current?.size !== size || last.current?.bricks?.bricks !== bricks?.bricks, animated);
     last.current = { pose, size, bricks };
-  }, [source, pose, mesh, cut, solids, bricks, size, animated]);
+  }, [source, pose, materials, mesh, cut, solids, bricks, size, animated]);
   useEffect(() => state.current?.setAssemblyStep(assemblyStep), [bricks, assemblyStep]);
   useEffect(() => {
     if (previewPositions) state.current?.updatePositions(previewPositions);

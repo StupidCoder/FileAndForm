@@ -20,6 +20,7 @@ import { defaultInflation, inflationVolumeRange, type InflationSettings } from '
 import { brickDetailRange, defaultBrickSettings, type BrickLayout } from './brickify';
 import { sampleBrickMaterials } from './brick-materials';
 import { planBrickAssembly } from './brick-connections';
+import { materialsWithRepairTextures, sampleRepairMaterials } from './repair-materials';
 
 const ModelSelector = lazy(() => import('../../shared/ModelSelector'));
 const stages = [['pose', 'Load & Pose'], ['prepare', 'Prepare'], ['tinker', 'Tinker'], ['cut', 'Cut & Connect'], ['export', 'Export']] as const;
@@ -106,6 +107,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const shownClosed = shownStats && shownStats.solids !== null && shownStats.solids > 0;
   const closed = stats && stats.solids !== null && stats.solids > 0;
   const name = pose ? modelSourceName(pose.prepared.recipe.source, t) : '';
+  const textures = working?.repairTextures;
+  const repaired = useMemo(() => pose && textures?.length ? materialsWithRepairTextures(pose.materials, textures) : undefined, [pose, textures]);
+  const meshMaterials = repaired?.materials ?? pose?.materials;
+  useEffect(() => () => repaired?.dispose(), [repaired]);
 
   function cancelOperation() {
     request.current?.cancel();
@@ -237,8 +242,11 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   function commitMesh(result: WorkingMesh) {
     setBricks(undefined);
     setMeshHistory(history => [...history.slice(-3), working]);
-    const { report, mesh, diagnostics, patchOverlapsSolid, smoothingLimited } = result;
-    setWorking({ kind: 'mesh', mesh, diagnostics, patchOverlapsSolid, smoothingLimited });
+    const { report, mesh, diagnostics, patchOverlapsSolid, smoothingLimited, printRepair } = result;
+    const repairTextures = new Map(working?.repairTextures?.map(texture => [texture.material, texture]));
+    for (const texture of result.repairTextures ?? []) repairTextures.set(texture.material, texture);
+    setWorking({ kind: 'mesh', mesh, diagnostics, patchOverlapsSolid, smoothingLimited, printRepair,
+      repairTextures: repairTextures.size ? [...repairTextures.values()] : undefined });
     setIssueInspection(report && (result.diagnostics.solids === null || report.intersectionsChecked) ? { mesh: result.mesh, report } : undefined);
     setSelectedIssue(-1);
     setCompare(false);
@@ -335,12 +343,12 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   function generateBricks() {
     if (!data || !pose) return;
     changeInflation({ ...inflation, volume: 100 });
-    perform(data, { kind: 'brickify', settings: brickSettings, materials: sampleBrickMaterials(pose.materials) });
+    perform(data, { kind: 'brickify', settings: brickSettings, materials: sampleBrickMaterials(meshMaterials ?? pose.materials) });
   }
 
   function go(next: Stage) {
     if (!pose || stage === next) return;
-    if (pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate' || pending === 'brickify') cancelOperation();
+    if (pending === 'auto-repair' || pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate' || pending === 'brickify') cancelOperation();
     if (stage === 'tinker') {
       setInflation(previous => ({ ...previous, volume: 100 }));
       setInflationPreview(undefined);
@@ -402,7 +410,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         return;
       }
       const parts = cut ? cut.parts.map((mesh, i) => ({ mesh, name: i === 0 ? 'Part A' : 'Part B' })) : [{ mesh: data, name: base }];
-      await downloadMesh(index === undefined ? parts : [parts[index]], index === undefined ? base : `${base}-${index === 0 ? 'A' : 'B'}`, format, pose?.materials ?? []);
+      await downloadMesh(index === undefined ? parts : [parts[index]], index === undefined ? base : `${base}-${index === 0 ? 'A' : 'B'}`, format, meshMaterials ?? []);
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : String(issue));
     } finally { setExporting(false); }
@@ -480,6 +488,13 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           </Section>}
         </>}
         {stage === 'prepare' && <>
+          <div className="mesh-quick-repair">
+            <Action label="Repair for printing" disabled={disabled || compare} primary onClick={() => meshOperation({
+              kind: 'auto-repair', detail, materials: meshMaterials && sampleRepairMaterials(meshMaterials),
+            })}/>
+            {working?.printRepair && <p role="status">{t(working.printRepair === 'local' ? 'Checked the original surfaces for openings and crossings.' :
+              'Reconstructed damaged surfaces and checked for openings and crossings.')}</p>}
+          </div>
           <Section title="Mesh condition" summary={meshCondition && <span className={!shownStats || shownClosed ? 'mesh-condition' : 'mesh-warning'}
             aria-live="polite">{meshCondition}</span>}>
             {shownStats && <>
@@ -555,10 +570,12 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             {working && <Action label="Reset mesh" disabled={disabled} onClick={() => undoMesh(true)}/>}
           </Section>
           <Section title="Rebuild solid">
-            <Range label="Detail (cells across model)" value={detail} min={24} max={192} onChange={setDetail}/>
+            <Range label={shell ? 'Detail (cells across model)' : 'Surface detail'} value={detail} min={24} max={192} onChange={setDetail}/>
             <label className="mesh-check"><input type="checkbox" checked={shell} onChange={event => setShell(event.target.checked)}/>{t('Wrap open surfaces')}</label>
-            <p>{t('Lower detail can close larger gaps. Wrapping thickens the surface and can leave the interior hollow.')}</p>
-            <Action label="Rebuild solid" disabled={disabled} primary onClick={() => meshOperation({ kind: 'repair', detail, shell })}/>
+            <p>{t(shell ? 'Wrapping thickens the surface and can leave the interior hollow.' : 'Lower detail can close larger gaps.')}</p>
+            <Action label="Rebuild solid" disabled={disabled} primary onClick={() => meshOperation({
+              kind: 'repair', detail, shell, materials: meshMaterials && sampleRepairMaterials(meshMaterials),
+            })}/>
           </Section>
           <Section title="Simplify">
             <Range label="Target triangles (%)" value={percent} min={5} max={95} onChange={setPercent}/>
@@ -734,7 +751,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource} bricks={displayBricks} assemblyStep={stage === 'tinker' ? assemblyStep : undefined}
+        <Viewport pose={pose} source={renderSource} materials={compare && stage === 'prepare' ? pose?.materials : meshMaterials}
+          bricks={displayBricks} assemblyStep={stage === 'tinker' ? assemblyStep : undefined}
           mesh={renderSource || displayCut || displayBricks ? undefined : repairPreview?.result.mesh ??
             (stage === 'tinker' ? inflationProgress?.mesh ?? inflationPreview?.result.mesh : undefined) ?? shownMesh}
           previewPositions={stage === 'tinker' ? inflationProgress?.positions : undefined}

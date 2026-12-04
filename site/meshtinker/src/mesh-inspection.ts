@@ -81,7 +81,7 @@ function issueGroups(mesh: MeshData): IssueGroup[] {
 }
 
 // Use shared vertices so that a pinched surface is kept together for validation.
-function meshComponents({ positions, indices }: MeshData) {
+export function meshComponents({ positions, indices }: MeshData) {
   const firstCorner = new Int32Array(positions.length / 3).fill(-1);
   const nextAtVertex = new Int32Array(indices.length);
   for (let corner = 0; corner < indices.length; corner++) {
@@ -522,21 +522,25 @@ export function keepMeshFaces(input: MeshData, mesh: MeshData, faces: number[], 
   return { ...part, appearance: editedAppearance(input, part, faces.map(face => parents?.[face] ?? face)) };
 }
 
-export function combineMeshParts(first: MeshData & { appearance: Appearance }, second: MeshData & { appearance: Appearance }): MeshData & { appearance: Appearance } {
+export function combineMeshParts(first: MeshData & { appearance: Appearance }, second: MeshData & { appearance: Appearance }): MeshData & { appearance: Appearance };
+export function combineMeshParts(first: MeshData, second: MeshData): MeshData;
+export function combineMeshParts(first: MeshData, second: MeshData): MeshData {
   const positions = new Float32Array(first.positions.length + second.positions.length);
   positions.set(first.positions);
   positions.set(second.positions, first.positions.length);
   const indices = new Uint32Array(first.indices.length + second.indices.length);
   indices.set(first.indices);
   for (let i = 0; i < second.indices.length; i++) indices[first.indices.length + i] = second.indices[i] + first.positions.length / 3;
-  const materials = new Int32Array(first.appearance.materials.length + second.appearance.materials.length);
-  materials.set(first.appearance.materials);
-  materials.set(second.appearance.materials, first.appearance.materials.length);
+  if (!first.appearance && !second.appearance) return { positions, indices };
+  const materials = new Int32Array(indices.length / 3).fill(-1);
+  if (first.appearance) materials.set(first.appearance.materials);
+  if (second.appearance) materials.set(second.appearance.materials, first.indices.length / 3);
   const attributes: Appearance['attributes'] = {};
-  for (const [name, { itemSize, array: old }] of Object.entries(first.appearance.attributes)) {
-    const array = new Float32Array(indices.length * itemSize);
-    array.set(old);
-    array.set(second.appearance.attributes[name].array, old.length);
+  for (const [name, { itemSize }] of Object.entries({ ...second.appearance?.attributes, ...first.appearance?.attributes })) {
+    const array = new Float32Array(indices.length * itemSize).fill(name === 'color' ? 1 : 0);
+    const before = first.appearance?.attributes[name], after = second.appearance?.attributes[name];
+    if (before) array.set(before.array);
+    if (after) array.set(after.array, first.indices.length * itemSize);
     attributes[name] = { itemSize, array };
   }
   return { positions, indices, appearance: { attributes, materials } };
