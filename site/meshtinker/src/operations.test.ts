@@ -10,6 +10,35 @@ const cube = fromGeometry(new BoxGeometry(50, 40, 30));
 const settings = { yaw: 25, tilt: 32, offset: 2, pin: true, diameter: 5, depth: 4, clearance: .2, across: 1, up: -1 };
 
 describe('MeshTinker geometry', () => {
+  it('recalculates shading across shallow enough edges without changing the mesh or its UVs', async () => {
+    const uv = { itemSize: 2, array: new Float32Array(18) };
+    const source = {
+      positions: Float32Array.of(
+        0, 0, 0, 1, 0, 0, 0, 1, 0,
+        1, 0, 0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 0, -1, 0, 0, 0, -1,
+      ),
+      indices: Uint32Array.of(0, 1, 2, 3, 4, 5, 6, 7, 8),
+      appearance: { materials: Int32Array.of(0, 0, 0), attributes: { uv } },
+    };
+    const hard = await operate(source, { kind: 'normals', crease: 60 });
+    const smooth = await operate(source, { kind: 'normals', crease: 120 });
+    if (hard.kind !== 'mesh' || smooth.kind !== 'mesh') throw Error('Expected recalculated normals');
+    const hardNormals = hard.mesh.appearance!.attributes.normal.array;
+    expect(Array.from(hardNormals.slice(0, 3))).toEqual([0, 0, 1]);
+    expect(Array.from(hardNormals.slice(12, 15))).toEqual([0, 1, 0]);
+
+    const normals = smooth.mesh.appearance!.attributes.normal.array;
+    expect(normals[1]).toBeCloseTo(Math.SQRT1_2);
+    expect(normals[2]).toBeCloseTo(Math.SQRT1_2);
+    expect(normals.slice(0, 3)).toEqual(normals.slice(12, 15));
+    // The third triangle only touches at a point and retains its own normal.
+    expect(Array.from(normals.slice(18, 21))).toEqual([1, 0, 0]);
+    expect(smooth.mesh.positions).toBe(source.positions);
+    expect(smooth.mesh.indices).toBe(source.indices);
+    expect(smooth.mesh.appearance!.attributes.uv).toBe(uv);
+  });
+
   it('welds the seams of a box and preserves its dimensions when subdividing', async () => {
     const result = await operate(cube, { kind: 'subdivide' });
     expect(result.kind).toBe('mesh');

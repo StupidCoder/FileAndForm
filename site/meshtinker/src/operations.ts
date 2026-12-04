@@ -4,6 +4,7 @@ import { MeshoptSimplifier } from 'meshoptimizer';
 import { Matrix4, Vector3 } from 'three';
 import { compact, cutFrame, edgeIssues, subdivide, weld, type CutSettings, type MeshData } from './mesh';
 import { transferAppearance } from './transfer-appearance';
+import { recalculateNormals } from './recalculate-normals';
 import { voxelField } from './voxel';
 
 export type Operation = { kind: 'inspect' } |
@@ -11,6 +12,7 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'repair'; detail: number; shell: boolean } |
   { kind: 'simplify'; percent: number; error: number } |
   { kind: 'subdivide' } |
+  { kind: 'normals'; crease: number } |
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
 
@@ -117,7 +119,7 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
     };
   }
   try {
-    const tracksFaces = !!input.appearance && operation.kind !== 'inspect';
+    const tracksFaces = !!input.appearance && operation.kind !== 'inspect' && operation.kind !== 'normals';
     const sourceId = tracksFaces && (operation.kind === 'cut' || operation.kind === 'repair' || operation.kind === 'solids') ? module.Manifold.reserveIDs(1) : undefined;
     // A rebuilt solid can have separate topological vertices at the same
     // coordinates. Keep its indices when Manifold already accepts them.
@@ -127,6 +129,8 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
     let mesh = solid ? input : weld(input, sourceFaces);
     if (!mesh.indices.length) throw Error('This model has no usable triangles.');
     if (operation.kind === 'inspect') return { kind: 'inspect', diagnostics: inspect(mesh, solid) };
+    if (operation.kind === 'normals')
+      return { kind: 'mesh', mesh: recalculateNormals(input, operation.crease), diagnostics: inspect(mesh, solid) };
     if (operation.kind === 'solids') {
       const model = solid ?? make(mesh, sourceId, sourceFaces);
       if (!usable(model)) throw Error('A closed mesh is required to inspect its solids.');

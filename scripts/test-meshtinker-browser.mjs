@@ -48,8 +48,8 @@ function glbContents(data) {
   return { json: JSON.parse(data.toString('utf8', 20, end)), binary: data.subarray(end + 8) };
 }
 
-function positionBytes({ json, binary }) {
-  const accessor = json.accessors[json.meshes[0].primitives[0].attributes.POSITION];
+function vectorBytes({ json, binary }, attribute = 'POSITION') {
+  const accessor = json.accessors[json.meshes[0].primitives[0].attributes[attribute]];
   const view = json.bufferViews[accessor.bufferView];
   const offset = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
   assert.equal(accessor.componentType, 5126);
@@ -238,7 +238,7 @@ try {
     const image = posed.json.images[posed.json.textures[texture.index].source];
     assert.ok(posed.json.bufferViews[image.bufferView].byteLength > 0);
   }
-  assert.notDeepEqual(positionBytes(posed), positionBytes(basePose));
+  assert.notDeepEqual(vectorBytes(posed), vectorBytes(basePose));
   assert.equal(posed.json.skins, undefined);
 
   await rigControls.tab('Prepare').click();
@@ -346,8 +346,17 @@ try {
     await joint.selectOption({ index: 4 });
     await setRange(local.getByRole('slider', { name: 'Local Z (°)' }), 12);
     const controls = getControls(local);
+    await controls.tab('Export').click();
+    const original = glbContents((await download(local, 'Download GLB')).data);
     await controls.tab('Prepare').click();
-    await expect(controls.button('Rebuild solid')).toBeEnabled({ timeout: 30000 });
+    await setRange(local.getByRole('slider', { name: 'Crease angle (°)' }), 85);
+    await controls.button('Recalculate normals').click();
+    await expect(controls.button('Undo mesh operation')).toBeEnabled({ timeout: 30000 });
+    await controls.tab('Export').click();
+    const recalculated = glbContents((await download(local, 'Download GLB')).data);
+    assert.deepEqual(vectorBytes(recalculated), vectorBytes(original));
+    assert.notDeepEqual(vectorBytes(recalculated, 'NORMAL'), vectorBytes(original, 'NORMAL'));
+    await controls.tab('Prepare').click();
     await controls.button('Rebuild solid').click();
     await expect(controls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
     console.log('Local GLB:', await local.locator('.mesh-condition').textContent());

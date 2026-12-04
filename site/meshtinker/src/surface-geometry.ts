@@ -23,7 +23,7 @@ export function surfaceAppearance(geometry: BufferGeometry, indices: Uint32Array
 /** Arrange one render group per material, with separate corners at UV or normal seams. */
 export function materialGeometry(mesh: MeshData, source: Material[], fallback: Material) {
   const { appearance, indices, positions } = mesh;
-  if (!appearance || !source.length) return { geometry: toGeometry(mesh), materials: fallback };
+  if (!appearance) return { geometry: toGeometry(mesh), materials: fallback };
   const geometry = new BufferGeometry();
   const materials = [...source, fallback];
   const fallbackIndex = source.length;

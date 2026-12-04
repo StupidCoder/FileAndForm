@@ -64,6 +64,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [shell, setShell] = useState(false);
   const [percent, setPercent] = useState(45);
   const [deviation, setDeviation] = useState(.25);
+  const [crease, setCrease] = useState(60);
 
   const [cutSettings, setCutSettings] = useState(defaultCut);
   const [cut, setCut] = useState<CutMesh>();
@@ -397,8 +398,13 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             <Action label="Simplify" disabled={disabled} onClick={() => meshOperation({ kind: 'simplify', percent, error: deviation })}/>
           </Section>
           <Section title="Subdivide">
-            <p>{t('Each triangle is split into four.')}</p>
+            <p>{t('Splits each triangle into four on the same surface.')}</p>
             <Action label="Subdivide ×4" disabled={disabled} onClick={() => meshOperation({ kind: 'subdivide' })}/>
+          </Section>
+          <Section title="Surface shading">
+            <Range label="Crease angle (°)" value={crease} min={0} max={180} onChange={setCrease}/>
+            <p>{t('Smooth shading across edges up to this angle.')}</p>
+            <Action label="Recalculate normals" disabled={disabled} onClick={() => meshOperation({ kind: 'normals', crease })}/>
           </Section>
         </>}
         {stage === 'cut' && <>

@@ -138,7 +138,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
 
   function addPiece(mesh: MeshData, source: THREE.Material[], index: number, solid?: number) {
     let surface;
-    if (mesh.appearance && source.length) surface = materialGeometry(mesh, source, fabricated);
+    if (mesh.appearance) surface = materialGeometry(mesh, source, fabricated);
     else {
       const indexed = toGeometry(mesh);
       // Keep fabricated faces sharp without splitting very large remesh buffers.
