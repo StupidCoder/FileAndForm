@@ -95,5 +95,5 @@ export function surfaceCrossings(positions: Float64Array, indices: Uint32Array, 
     });
   }
 
-  return { tree, sync, findCrossings, dispose: () => geometry.dispose() };
+  return { tree, sync, findCrossings, trianglesCross, dispose: () => geometry.dispose() };
 }

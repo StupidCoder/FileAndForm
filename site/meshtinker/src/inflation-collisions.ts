@@ -1,30 +1,99 @@
-import { Box3, Triangle, Vector3 } from 'three';
+import { Box3, MathUtils, Triangle, Vector3 } from 'three';
 import { surfaceCrossings } from './surface-crossings';
 
 export function inflationCollisions(positions: Float64Array, indices: Uint32Array, neighbours: Set<number>[]) {
   const epsilon = 1e-5;
-  const { tree, sync, findCrossings, dispose } = surfaceCrossings(positions, indices, epsilon);
+  const { tree, sync, findCrossings, trianglesCross, dispose } = surfaceCrossings(positions, indices, epsilon);
   const probe = new Vector3(), closest = new Vector3(), weights = new Vector3(), normal = new Vector3();
   const contactNormal = new Vector3(), contactWeights = new Vector3();
   const low = new Vector3(), high = new Vector3();
   const box = new Box3();
   const resolveCrossing = crossingSolver(positions, indices, epsilon);
+  const firstSample = new Triangle(), secondSample = new Triangle();
+  const backtrack = new Map<number, number>();
+  let usedBacktracking = false;
+  let proposed: Float64Array | undefined;
+  const pairs: [number, number][] = [];
+
+  function collectCrossings() {
+    pairs.length = 0;
+    findCrossings((first, second) => {
+      pairs.push([first, second]);
+      return pairs.length >= 256;
+    });
+  }
+
+  function limitMotion(previous: Float64Array) {
+    // When projections stall, shorten the original motion just for the
+    // faces failing the crossing check. Other vertices keep their movement.
+    for (let sweep = 0; sweep < 20; sweep++) {
+      collectCrossings();
+      if (!pairs.length) return true;
+      backtrack.clear();
+      for (const [first, second] of pairs) {
+        let safe = 0;
+        // Start from a clean pair and a crossed pair. Use the clean end
+        // of the bracket, and on later sweeps revert stubborn vertices.
+        if (sweep < 12) {
+          let crossed = 1;
+          for (let i = 0; i < 10; i++) {
+            const time = (safe + crossed) / 2;
+            sampleTriangle(firstSample, first, previous, time);
+            sampleTriangle(secondSample, second, previous, time);
+            if (trianglesCross(firstSample, secondSample, first, second)) crossed = time;
+            else safe = time;
+          }
+        }
+        // Keep a little distance from the detected crossing. Each vertex
+        // follows the most restrictive contact found during this sweep.
+        const fraction = safe * .8;
+        for (let corner = 0; corner < 3; corner++) {
+          const firstIndex = indices[first * 3 + corner], secondIndex = indices[second * 3 + corner];
+          backtrack.set(firstIndex, Math.min(fraction, backtrack.get(firstIndex) ?? 1));
+          backtrack.set(secondIndex, Math.min(fraction, backtrack.get(secondIndex) ?? 1));
+        }
+      }
+      for (const [vertex, fraction] of backtrack) {
+        for (let axis = 0; axis < 3; axis++) {
+          const i = vertex * 3 + axis;
+          positions[i] = MathUtils.lerp(previous[i], positions[i], fraction);
+        }
+      }
+    }
+    return !findCrossings(() => true);
+  }
+
+  function sampleTriangle(triangle: Triangle, face: number, previous: Float64Array, time: number) {
+    const corners = [triangle.a, triangle.b, triangle.c];
+    for (let k = 0; k < 3; k++) {
+      const i = indices[face * 3 + k] * 3;
+      corners[k].set(
+        MathUtils.lerp(previous[i], positions[i], time),
+        MathUtils.lerp(previous[i + 1], positions[i + 1], time),
+        MathUtils.lerp(previous[i + 2], positions[i + 2], time),
+      );
+    }
+  }
+
   return {
     intersects: () => findCrossings(() => true),
 
     resolveCrossings(previous: Float64Array, inverseMass: Float64Array) {
       // A triangle can cross another at two edges without putting a vertex
       // close to the opposing face. Resolve those pairs before reducing the step.
-      for (let sweep = 0; sweep < 20; sweep++) {
-        const pairs: [number, number][] = [];
-        findCrossings((a, b) => {
-          pairs.push([a, b]);
-          return pairs.length >= 256;
-        });
-        if (!pairs.length) return true;
+      collectCrossings();
+      if (!pairs.length) return true;
+      proposed ??= new Float64Array(positions.length);
+      proposed.set(positions);
+      const sweeps = usedBacktracking ? 4 : 20;
+      for (let sweep = 0; sweep < sweeps; sweep++) {
         for (const [a, b] of pairs) resolveCrossing(a, b, previous, inverseMass);
+        collectCrossings();
+        if (!pairs.length) return true;
       }
-      return !findCrossings(() => true);
+      usedBacktracking = true;
+      positions.set(proposed);
+      return limitMotion(previous);
     },
 
     separate(previous: Float64Array, inverseMass: Float64Array, clearance: number) {

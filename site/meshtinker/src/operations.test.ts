@@ -12,6 +12,13 @@ import { transferAppearance } from './transfer-appearance';
 const cube = fromGeometry(new BoxGeometry(50, 40, 30));
 const settings = { yaw: 25, tilt: 32, offset: 2, pin: true, diameter: 5, depth: 4, clearance: .2, across: 1, up: -1 };
 
+function thinSlottedPlate(halfGap: number, thickness: number) {
+  const outline = new Shape();
+  outline.moveTo(-5, -5).lineTo(5, -5).lineTo(5, 5).lineTo(halfGap, 5).lineTo(halfGap, -3)
+    .lineTo(-halfGap, -3).lineTo(-halfGap, 5).lineTo(-5, 5).closePath();
+  return fromGeometry(new ExtrudeGeometry(outline, { depth: thickness, bevelEnabled: false }));
+}
+
 describe('MeshTinker geometry', () => {
   it('recalculates shading across shallow enough edges without changing the mesh or its UVs', async () => {
     const uv = { itemSize: 2, array: new Float32Array(18) };
@@ -115,6 +122,19 @@ describe('MeshTinker geometry', () => {
     }
   });
 
+  it('continues inflating a subdivided thin seam after repeated contact', async () => {
+    const first = await operate(thinSlottedPlate(.025, .15), { kind: 'subdivide' });
+    if (first.kind !== 'mesh') throw Error('Expected the first subdivision');
+    const second = await operate(first.mesh, { kind: 'subdivide' });
+    if (second.kind !== 'mesh') throw Error('Expected the second subdivision');
+    const result = await operate(second.mesh, { kind: 'inflate', settings: { ...defaultInflation, volume: 230 } });
+    if (result.kind !== 'mesh' || !result.inflation) throw Error('Expected the deformed mesh');
+    expect(result.inflation.volume).toBeGreaterThan(220);
+    expect(result.inflation.volume).toBeLessThan(231);
+    expect(result.diagnostics.solids).toBe(1);
+    expect(result.mesh.indices).toEqual(second.mesh.indices);
+  });
+
   it('can rebuild the simulation mesh while retaining projected materials', async () => {
     const geometry = new BoxGeometry(50, 40, 30);
     const source = fromGeometry(geometry);
@@ -155,11 +175,7 @@ describe('MeshTinker geometry', () => {
   });
 
   it('preserves local clearance on a closed mesh without removing smoothing elsewhere', async () => {
-    const outline = new Shape();
-    outline.moveTo(-5, -5).lineTo(5, -5).lineTo(5, 5).lineTo(.1, 5).lineTo(.1, -3)
-      .lineTo(-.1, -3).lineTo(-.1, 5).lineTo(-5, 5).closePath();
-    const geometry = new ExtrudeGeometry(outline, { depth: .15, bevelEnabled: false });
-    const input = fromGeometry(geometry);
+    const input = thinSlottedPlate(.1, .15);
     const settings = { strength: 100, crease: 60, preserveBoundaries: true };
     const unsafe = subdivide(weld(input), settings, false).mesh;
     const inflation = { kind: 'inflate', settings: { ...defaultInflation, volume: 115 } } as const;

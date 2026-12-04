@@ -198,12 +198,15 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings) {
   const bend = .15 * 10 ** (3 * (1 - resistance(settings.bend, defaultInflation.bend) / 100));
   const collision = inflationCollisions(positions, mesh.indices, neighbours);
   const previous = positions.slice();
+  const original = shells.reduce((sum, shell) => sum + Math.abs(shell.volume), 0);
+  const measureVolume = () => shells.reduce((sum, shell) => sum + Math.abs(volume.volume(shell)), 0) / original;
   const goal = settings.volume / 100;
   const direction = Math.sign(goal - 1);
   // Use the same path for different targets so moving the slider farther
   // does not change all of the earlier contact decisions.
   const increment = .05;
-  let reach = 1, step = increment;
+  const tolerance = .01;
+  let reach = 1, actual = 1, step = increment;
   try {
     if (collision.intersects()) throw Error('The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.');
     while (direction * (goal - reach) > 1e-7 && step >= increment / 32) {
@@ -218,20 +221,22 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings) {
         for (const shell of shells) volume.project(shell, next);
         if (iteration === 3 || iteration === 7) collision.separate(previous, inverseMass, .14);
       }
-      if (!collision.resolveCrossings(previous, inverseMass)) {
+      const resolved = collision.resolveCrossings(previous, inverseMass);
+      const measured = resolved ? measureVolume() : NaN;
+      // Contact corrections can change volume too. Retry if they send the
+      // solve past its target or erase progress already made.
+      if (!Number.isFinite(measured) || direction * (measured - next) > tolerance || direction * (measured - actual) < -tolerance) {
         positions.set(previous);
         step /= 2;
         continue;
       }
       previous.set(positions);
       reach = next;
+      actual = measured;
       step = Math.min(increment, step * 1.3);
     }
   } finally { collision.dispose(); }
 
-  const original = shells.reduce((sum, shell) => sum + Math.abs(shell.volume), 0);
-  const finalVolume = shells.reduce((sum, shell) => sum + Math.abs(volume.volume(shell)), 0);
-  if (!Number.isFinite(finalVolume)) throw Error('The inflation solver did not converge. Try a smaller volume change.');
   const result = Float32Array.from(positions, (value, i) => value * meanEdge * span + center[i % 3]);
-  return { mesh: { ...mesh, positions: result }, volume: finalVolume / original * 100, limited: Math.abs(goal - reach) > 1e-7 };
+  return { mesh: { ...mesh, positions: result }, volume: actual * 100, limited: Math.abs(goal - actual) > tolerance };
 }
