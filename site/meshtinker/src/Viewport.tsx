@@ -22,7 +22,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   transform.setSpace('local');
   transform.setSize(.75);
   const materials = [0x73a99f, 0xab784b].map(color => new THREE.MeshStandardMaterial({ color, roughness: .8 }));
-  const jointMaterials = [0xf6d16c, 0xee8054].map(color => new THREE.MeshBasicMaterial({ color, depthTest: false }));
+  const jointMaterials = [0xf6d16c, 0xee8054].map(color => new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false }));
   const jointGeometry = new THREE.SphereGeometry(1, 12, 8);
   const markers = new THREE.Group();
   const planeGroup = new THREE.Group();
@@ -152,7 +152,11 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       if (reference) scene.add(reference);
       visiblePose = pose;
       markers.clear();
-      for (const _joint of pose?.joints ?? []) markers.add(new THREE.Mesh(jointGeometry, jointMaterials[0]));
+      for (const _joint of pose?.joints ?? []) {
+        const marker = new THREE.Mesh(jointGeometry, jointMaterials[0]);
+        marker.renderOrder = 10;
+        markers.add(marker);
+      }
       clearMeshes(pieces);
       cutNormal = cut && new THREE.Vector3().fromArray(cut.normal);
       if (cut) {
