@@ -358,7 +358,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           <Section title="Rebuild solid">
             <Range label="Detail (cells across model)" value={detail} min={24} max={192} onChange={setDetail}/>
             <label className="mesh-check"><input type="checkbox" checked={shell} onChange={event => setShell(event.target.checked)}/>{t('Wrap open surfaces')}</label>
-            <p>{t('Lower detail can close larger gaps. Wrapping adds thickness to open surfaces.')}</p>
+            <p>{t('Lower detail can close larger gaps. Wrapping thickens the surface and can leave the interior hollow.')}</p>
             <Action label="Rebuild solid" disabled={disabled} primary onClick={() => meshOperation({ kind: 'repair', detail, shell })}/>
           </Section>
           <Section title="Simplify">

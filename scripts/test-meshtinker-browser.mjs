@@ -106,7 +106,7 @@ try {
   await page.getByRole('checkbox', { name: 'Add pin and socket' }).check();
   await field('Depth (mm)').fill('100');
   await button('Preview cut').click();
-  await expect(page.getByRole('alert')).toContainText('break through a wall');
+  await expect(page.getByRole('alert')).toContainText('too little material around the pin or socket');
   await field('Depth (mm)').fill('6');
   await setRange(page.getByRole('slider', { name: 'Tilt (°)' }), 38);
   await setRange(page.getByRole('slider', { name: 'Turn (°)' }), -25);
@@ -258,7 +258,7 @@ try {
   const pin = wrapped.getByRole('checkbox', { name: 'Add pin and socket', exact: true });
   await pin.check();
   await wrapControls.button('Preview cut').click();
-  await expect(wrapped.getByRole('alert')).toContainText('The connector would break through a wall.', { timeout: 90000 });
+  await expect(wrapped.getByRole('alert')).toContainText('There is no material here for either the pin or the socket.', { timeout: 90000 });
   await pin.uncheck();
   await wrapControls.button('Preview cut').click();
   await expect(wrapped.getByRole('heading', { name: 'Cut parts' })).toBeVisible({ timeout: 90000 });

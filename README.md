@@ -86,11 +86,13 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    Compare the result with the source geometry in the original materials.
    Rebuilding and simplification project the textures from the closest
    original surfaces, so fine details near texture seams can shift. For open
-   surfaces, wrapping adds thickness based on the chosen detail. Widely
-   separated solids can remain separate and are counted in the review.
+   surfaces, wrapping adds thickness based on the chosen detail and can leave
+   the interior hollow. Widely separated solids can remain separate and are
+   counted in the review.
 3. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
    and socket have adjustable diameter, depth, position, and radial clearance.
-   MeshTinker checks that the connector fits inside the available material.
+   MeshTinker checks for material on both sides and enough wall thickness
+   around the connector.
    The original surfaces retain their material and texture coordinates.
    Cut faces, pins, and sockets use a solid neutral color.
 4. **Export** downloads one binary STL per cut part or a GLB containing the

@@ -138,8 +138,24 @@ describe('MeshTinker geometry', () => {
     for (const part of result.parts) expect(edgeIssues(part)).toEqual({ open: 0, branching: 0 });
   });
 
+  it.each([
+    [0, 'There is no material here for either the pin or the socket'],
+    [-5.5, 'The pin has no material to attach to'],
+    [5.5, 'There is no material to cut a socket here'],
+  ])('reports missing connector material at a cavity centered at %d mm', async (center, message) => {
+    const outer = new BoxGeometry(50, 40, 30);
+    const cavity = new BoxGeometry(26, 12, 22).scale(-1, 1, 1).translate(0, center, 0);
+    const shell = mergeGeometries([outer, cavity]);
+    const mesh = fromGeometry(shell);
+    outer.dispose();
+    cavity.dispose();
+    shell.dispose();
+    const settingsAtCenter = { ...settings, yaw: 0, tilt: 0, offset: 0, across: 0, up: 0 };
+    await expect(operate(mesh, { kind: 'cut', settings: settingsAtCenter })).rejects.toThrow(message);
+  });
+
   it('rejects a socket with an insufficient wall and a plane outside the stock', async () => {
-    await expect(operate(cube, { kind: 'cut', settings: { ...settings, depth: 50 } })).rejects.toThrow('break through a wall');
+    await expect(operate(cube, { kind: 'cut', settings: { ...settings, depth: 50 } })).rejects.toThrow('too little material around the pin or socket');
     await expect(operate(cube, { kind: 'cut', settings: { ...settings, offset: 500 } })).rejects.toThrow('Move the plane');
   });
 });

@@ -180,12 +180,24 @@ export async function operate(input: MeshData, operation: Operation): Promise<Re
         return own(part.intersect(support)).volume() >= support.volume() * .999;
       }
       const embed = Math.min(settings.depth, 2);
+      const pin = cylinder(radius, -embed, embed + settings.depth);
+      const socket = cylinder(pocketRadius, -0.02, settings.depth + settings.clearance + 0.02);
       const pinSupport = cylinder(radius + floor, -embed - floor, embed + floor);
       const socketSupport = cylinder(pocketRadius + floor, 0, settings.depth + settings.clearance + floor);
-      if (!fits(lower, pinSupport) || !fits(upper, socketSupport))
-        throw Error('The connector would break through a wall. Move it or reduce its diameter or depth.');
-      b = own(lower.add(cylinder(radius, -embed, embed + settings.depth)));
-      a = own(upper.subtract(cylinder(pocketRadius, -0.02, settings.depth + settings.clearance + 0.02)));
+      if (!fits(lower, pinSupport) || !fits(upper, socketSupport)) {
+        // Test the actual connector volumes separately from their required surrounding material.
+        const pinHasMaterial = own(lower.intersect(pin)).volume() > 1e-6;
+        const socketHasMaterial = own(upper.intersect(socket)).volume() > 1e-6;
+        if (!pinHasMaterial && !socketHasMaterial)
+          throw Error('There is no material here for either the pin or the socket. Move the connector onto the cut surface.');
+        if (!pinHasMaterial)
+          throw Error('The pin has no material to attach to. Move the connector onto the cut surface.');
+        if (!socketHasMaterial)
+          throw Error('There is no material to cut a socket here. Move the connector onto the cut surface.');
+        throw Error('The connector would leave too little material around the pin or socket. Move it or reduce its diameter or depth.');
+      }
+      b = own(lower.add(pin));
+      a = own(upper.subtract(socket));
       if (!usable(a) || !usable(b)) throw Error('The connector could not be added at this position.');
     }
     return { kind: 'cut', parts: [readMesh(a, input, sourceId), readMesh(b, input, sourceId)], normal: normal.toArray() };
