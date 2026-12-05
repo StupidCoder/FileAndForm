@@ -19,7 +19,7 @@ import IssueInspector from './IssueInspector';
 import { defaultSubdivision } from './subdivision';
 import { defaultKnit, defaultPaper } from './tinker-settings';
 import { defaultMelt, type MeltSettings } from './melt';
-import { defaultInflation, inflationVolumeRange, type InflationSettings } from './inflation';
+import { canExtendInflation, defaultInflation, inflationVolumeRange, type InflationSettings } from './inflation';
 import { brickDetailRange, defaultBrickSettings, type BrickLayout } from './brickify';
 import { sampleBrickMaterials } from './brick-materials';
 import { planBrickAssembly } from './brick-connections';
@@ -100,7 +100,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [cutOutdated, setCutOutdated] = useState(false);
   const [separation, setSeparation] = useState(14);
   const [pending, setPending] = useState<Operation['kind']>();
-  const request = useRef<ReturnType<typeof runMeshOperation>>(undefined);
+  const request = useRef<{ cancel: () => void }>(undefined);
+  const inflationRun = useRef<{ mesh: MeshData; settings: InflationSettings; handle: ReturnType<typeof runMeshOperation> }>(undefined);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
   const [mergeError, setMergeError] = useState('');
@@ -125,9 +126,14 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     ? materialsWithRepairTextures(meshMaterials, previewTextures) : undefined, [meshMaterials, previewTextures]);
   useEffect(() => () => previewMaterials?.dispose(), [previewMaterials]);
 
-  function cancelOperation() {
+  function stopWorkers() {
     request.current?.cancel();
+    if (inflationRun.current?.handle.cancel !== request.current?.cancel) inflationRun.current?.handle.cancel();
+    inflationRun.current = undefined;
     request.current = undefined;
+  }
+  function cancelOperation() {
+    stopWorkers();
     setPending(undefined);
     setWorkProgress(undefined);
     setInflationProgress(undefined);
@@ -205,7 +211,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     void restore();
     return () => {
       controller.abort();
-      request.current?.cancel();
+      stopWorkers();
       model.current?.prepared.model.dispose();
     };
   }, []);
@@ -259,6 +265,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
 
   function commitMesh(result: WorkingMesh) {
+    if (inflationRun.current) cancelOperation();
     setStylePreview(undefined);
     setBricks(undefined);
     setMeshHistory(history => [...history.slice(-3), working]);
@@ -282,22 +289,27 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
 
   function perform(input: MeshData, operation: Operation) {
-    cancelOperation();
+    const cached = inflationRun.current;
+    const continuing = cached?.mesh === input && operation.kind === 'inflate' && canExtendInflation(cached.settings, operation.settings);
+    if (!continuing) cancelOperation();
     setRepairPreview(undefined);
     setError('');
     setMergeError('');
     setPending(operation.kind);
     let progressMesh: MeshData | undefined;
-    const running = runMeshOperation(input, operation, progress => {
-      if (request.current !== running) return;
+    const handle = continuing ? cached.handle : runMeshOperation(input, operation, progress => {
+      if (request.current?.cancel !== handle.cancel) return;
       const { topology, positions, volume } = progress;
       if (topology) progressMesh = { ...topology, positions };
       if (progressMesh) setInflationProgress({ mesh: progressMesh, positions, volume });
     }, work => {
-      if (request.current === running) setWorkProgress(work);
+      if (request.current?.cancel === handle.cancel) setWorkProgress(work);
     });
+    const running = { cancel: handle.cancel };
     request.current = running;
-    void running.result.then((result: Result) => {
+    if (operation.kind === 'inflate') inflationRun.current = { mesh: input, settings: operation.settings, handle };
+    const resultPromise = continuing ? handle.extend(operation.settings.volume) : handle.result;
+    void resultPromise.then((result: Result) => {
       if (request.current !== running) return;
       if (result.kind === 'inspect') setDiagnostics(result.diagnostics);
       if (result.kind === 'issues') {
@@ -336,7 +348,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       const message = issue instanceof Error ? issue.message : String(issue);
       if (operation.kind === 'merge') setMergeError(message);
       else {
-        if (operation.kind === 'inflate') setInflationPreview(undefined);
+        if (operation.kind === 'inflate') {
+          inflationRun.current = undefined;
+          setInflationPreview(undefined);
+        }
         if (operation.kind === 'melt') setMeltPreview(undefined);
         setError(message);
       }
@@ -350,8 +365,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     });
   }
 
-  // The committed mesh stays as the reference for each preview, so moving
-  // a slider back and forth gives the same deformation at the same settings.
+  // Debounce drag events. Outward volume changes reuse the active pressure solver.
   useEffect(() => {
     if (stage !== 'tinker' || !data) return;
     const operation = melt.amount > 0 ? { kind: 'melt' as const, settings: melt } :
@@ -371,7 +385,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
   function changeMelt(settings: MeltSettings) {
     setStylePreview(undefined);
-    if (pending === 'melt') cancelOperation();
+    if (pending === 'melt' || inflationRun.current) cancelOperation();
     setInflation(previous => previous.volume === 100 ? previous : { ...previous, volume: 100 });
     setInflationPreview(undefined);
     if (!settings.amount) setMeltPreview(undefined);
@@ -382,9 +396,11 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   function changeInflation(settings: InflationSettings) {
     setStylePreview(undefined);
     resetMelt();
-    if (pending === 'inflate') cancelOperation();
+    if (!inflationRun.current || !canExtendInflation(inflationRun.current.settings, settings) || !canExtendInflation(inflation, settings)) {
+      if (inflationRun.current) cancelOperation();
+      setInflationPreview(undefined);
+    }
     setError('');
-    setInflationPreview(undefined);
     setInflation(settings);
     setShowBricks(false);
   }
@@ -405,6 +421,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     if (!pose || stage === next) return;
     if (pending === 'papercraft' || pending === 'knit' || pending === 'auto-repair' || pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate' || pending === 'melt' || pending === 'brickify') cancelOperation();
     if (stage === 'tinker') {
+      if (inflationRun.current) cancelOperation();
       setStylePreview(undefined);
       resetMelt();
       setInflation(previous => ({ ...previous, volume: 100 }));
@@ -503,7 +520,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     workProgress?.phase && workProgress.phases && t('Stage {step}/{total}', { step: workProgress.phase, total: workProgress.phases }),
     workProgress?.attempt && workProgress.attempt > 1 && t('Pass {pass}', { pass: workProgress.attempt }),
   ].filter(Boolean).join(' · ');
-  const measuredVolume = inflationProgress?.volume ?? 100;
+  const measuredVolume = inflationProgress?.volume ?? inflationPreview?.result.inflation?.volume ?? 100;
   const volumeProgress = pending === 'inflate' && inflation.volume !== 100 ?
     Math.max(0, Math.min(1, (measuredVolume - 100) / (inflation.volume - 100))) : undefined;
   const formatVolume = (volume: number) => number.format(Number(volume.toFixed(1)));

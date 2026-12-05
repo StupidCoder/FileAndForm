@@ -10,7 +10,7 @@ import { combineMeshParts, faceSubset, fillMeshOpening, inspectMeshIssues, keepM
   orientMeshFaces, solidifyMeshSheet, type MeshIssue } from './mesh-inspection';
 import { defaultSubdivision, subdivide, subdivideAppearance, type SubdivisionSettings } from './subdivision';
 import { voxelField } from './voxel';
-import { inflateSurface, type InflationSettings, type InflationStep } from './inflation';
+import { createPressureSolver, type InflationSettings, type InflationStep } from './inflation';
 import { brickify, type BrickLayout, type BrickMaterialSample, type BrickSettings } from './brickify';
 import { printRepairGroups, relaxReconstruction, repairPart, simplifyRebuild, verifiedSolid, type PrintRepairMethod } from './print-repair';
 import { bakeRepairTextures, type RepairMaterialSample, type RepairTexture } from './repair-textures';
@@ -173,7 +173,9 @@ async function restoreMaterials(source: MeshData, operation: Extract<Operation, 
   }
 }
 
-export async function operate(input: MeshData, operation: Operation, onProgress?: (progress: InflationProgress) => void, onWork?: ReportWork): Promise<Result> {
+export type InflationCache = { solver?: ReturnType<typeof createPressureSolver> };
+
+export async function operate(input: MeshData, operation: Operation, onProgress?: (progress: InflationProgress) => void, onWork?: ReportWork, inflationCache?: InflationCache): Promise<Result> {
   if (operation.kind === 'restore') return restoreMaterials(input, operation);
   if (operation.kind === 'brickify') return { kind: 'brickify', layout: brickify(input, operation.settings, operation.materials) };
   const prepareProgress = (phase: number, label: string, fraction?: number, phaseFraction = fraction, attempt?: number) =>
@@ -288,7 +290,17 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       if (result) return result;
     }
   }
+  function advanceInflation(solver: ReturnType<typeof createPressureSolver>, target: number): Result {
+    const result = solver.advance(target, onProgress, onWork);
+    onWork?.({ label: 'Finishing preview' });
+    const diagnostics = inspect(result.mesh);
+    if (diagnostics.solids === null) throw Error('The inflation solver did not converge. Try a smaller volume change.');
+    return { kind: 'mesh', mesh: recalculateNormals(result.mesh, 70), diagnostics,
+      inflation: { volume: result.volume, limited: result.limited } };
+  }
   try {
+    if (operation.kind === 'inflate' && inflationCache?.solver)
+      return advanceInflation(inflationCache.solver, operation.settings.volume);
     const tracksFaces = !!input.appearance && operation.kind !== 'inspect' && operation.kind !== 'normals' && operation.kind !== 'issues';
     const sourceId = tracksFaces && (operation.kind === 'cut' || operation.kind === 'repair' || operation.kind === 'solids' || operation.kind === 'merge') ? module.Manifold.reserveIDs(1) : undefined;
     // A rebuilt solid can have separate topological vertices at the same
@@ -488,12 +500,13 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         const dy = bounds(input).min.y - bounds(mesh).min.y;
         for (let i = 1; i < mesh.positions.length; i += 3) mesh.positions[i] += dy;
       }
-      const result = inflateSurface({ ...mesh, appearance: restAppearance }, settings, onProgress, onWork);
-      onWork?.({ label: 'Finishing preview' });
-      const diagnostics = inspect(result.mesh);
-      if (diagnostics.solids === null) throw Error('The inflation solver did not converge. Try a smaller volume change.');
-      return { kind: 'mesh', mesh: recalculateNormals(result.mesh, 70), diagnostics,
-        inflation: { volume: result.volume, limited: result.limited } };
+      const prepared = { ...mesh, appearance: restAppearance };
+      if (settings.volume === 100) return { kind: 'mesh', mesh: recalculateNormals(prepared, 70), diagnostics: inspect(mesh),
+        inflation: { volume: 100, limited: false } };
+      const solver = createPressureSolver(prepared, settings);
+      if (inflationCache) inflationCache.solver = solver;
+      try { return advanceInflation(solver, settings.volume); }
+      finally { if (!inflationCache) solver.dispose(); }
     }
     if (operation.kind === 'solids') {
       const model = solid ?? make(mesh, sourceId, sourceFaces);

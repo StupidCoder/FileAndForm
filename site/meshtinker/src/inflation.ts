@@ -59,9 +59,13 @@ function surfaceTopology(positions: Float64Array, indices: Uint32Array) {
     shells.push({ vertices, faces: [], volume: 0 });
   }
   for (let face = 0; face < indices.length; face += 3) shells[shellAt[indices[face]]].faces.push(face);
-  for (let i = 0; i < count; i++) inverseMass[i] = inverseMass[i] ? MathUtils.clamp(totalArea / count / inverseMass[i], .15, 6) : 0;
+  // Pressure force scales with the surface area around a vertex. Give coarse panels
+  // their true inverse mass so they accelerate evenly with finer panels. Limit the
+  // response of tiny slivers to keep contact stable on repaired meshes.
+  const pressureMass = inverseMass.map(area => area > 0 ? Math.min(6, totalArea / count / area) : 0);
+  for (let i = 0; i < count; i++) inverseMass[i] = pressureMass[i] ? Math.max(.15, pressureMass[i]) : 0;
   for (const edge of edges.values()) edge.d *= 3;
-  return { edges: [...edges.values()], inverseMass, neighbours, shells, meanEdge: lengthSum / edges.size };
+  return { edges: [...edges.values()], pressureMass, inverseMass, neighbours, shells, meanEdge: lengthSum / edges.size };
 }
 
 // The signed dihedral gradient rotates the two faces around their common
@@ -159,9 +163,10 @@ function volumeSolver(positions: Float64Array, indices: Uint32Array, mass: Float
       c.fromArray(positions, k).sub(origin);
       volumeSix += a.dot(cross.crossVectors(b, c));
       if (differentiate) {
-        accumulate(i);
-        cross.crossVectors(c, a); accumulate(j);
-        cross.crossVectors(a, b); accumulate(k);
+        // We solve for six times the volume. Its gradient at a vertex of
+        // a closed surface is the sum of incident oriented double areas.
+        cross.crossVectors(b.sub(a), c.sub(a));
+        accumulate(i); accumulate(j); accumulate(k);
       }
     }
     return volumeSix;
@@ -192,7 +197,7 @@ function pressureState(mesh: MeshData, center: number[], span: number, stiffenin
     initialMeanEdge?: number, deformed?: Float64Array) {
   const positions = Float64Array.from(mesh.positions, (point, i) => (point - center[i % 3]) / span);
   const topology = surfaceTopology(positions, mesh.indices);
-  const { edges, inverseMass, neighbours, shells } = topology;
+  const { edges, inverseMass, pressureMass, neighbours, shells } = topology;
   const meanEdge = initialMeanEdge ?? topology.meanEdge;
   // Express the constraint solve in average-edge units. That keeps the
   // material controls usable after subdividing or changing the model size.
@@ -205,7 +210,7 @@ function pressureState(mesh: MeshData, center: number[], span: number, stiffenin
   }
   const strain = stiffening ? new Float64Array(inverseMass.length) : undefined;
   const restLengthSquared = strain?.slice();
-  const volumeMass = strain ? inverseMass.slice() : inverseMass;
+  const volumeMass = strain ? pressureMass.slice() : pressureMass;
   if (restLengthSquared) {
     for (const { a, b, restLength } of edges) {
       restLengthSquared[a / 3] += restLength * restLength;
@@ -221,7 +226,7 @@ function pressureState(mesh: MeshData, center: number[], span: number, stiffenin
   const collision = inflationCollisions(positions, mesh.indices, neighbours);
   const previous = positions.slice();
   return { mesh, meanEdge, rest, positions, previous, edges, inverseMass, hinge, shells, strain,
-    restLengthSquared, volumeMass, volume, collision };
+    restLengthSquared, pressureMass, volumeMass, volume, collision };
 }
 
 // Retessellate in rest space and in the current pose with identical edge splits.
@@ -259,10 +264,17 @@ function refineStretched(state: ReturnType<typeof pressureState>, faceBudget: nu
   return { mesh: refined, current };
 }
 
-export function inflateSurface(mesh: MeshData, settings: InflationSettings, onStep?: (step: InflationStep) => void, onWork?: ReportWork) {
-  if (!Number.isFinite(settings.volume) || settings.volume < inflationVolumeRange.min || settings.volume > inflationVolumeRange.max)
-    throw Error('Set the target volume between 25% and 500%.');
-  if (settings.volume === 100) return { mesh, volume: 100, limited: false };
+function fartherFromRest(from: number, to: number) {
+  return (from > 100 && to >= from) || (from < 100 && to <= from);
+}
+
+export function canExtendInflation(from: InflationSettings, to: InflationSettings) {
+  return fartherFromRest(from.volume, to.volume) &&
+    from.stretch === to.stretch && from.bend === to.bend && from.stiffening === to.stiffening &&
+    from.rebuild === to.rebuild && !!from.adaptive === !!to.adaptive && !!from.ground === !!to.ground;
+}
+
+export function createPressureSolver(mesh: MeshData, settings: InflationSettings) {
   const box = bounds(mesh), center = box.getCenter(new Vector3()).toArray();
   const span = box.getSize(new Vector3()).length();
   if (!span) throw Error('Inflate needs a mesh with nonzero volume.');
@@ -295,16 +307,6 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
   const faceBudget = faces + Math.min(80000, Math.max(1536, faces * 3));
   let nextRefinement = 1.2;
   let topologyChanged = true;
-  function emitStep() {
-    if (!onStep) return;
-    const topology = topologyChanged ? { indices: state.mesh.indices, appearance: state.mesh.appearance } : undefined;
-    onStep({ positions: snapshot(), volume: actual * 100, topology });
-    topologyChanged = false;
-  }
-  const goal = settings.volume / 100;
-  const direction = Math.sign(goal - 1);
-  // Use the same path for different targets so moving the slider farther
-  // does not change all of the earlier contact decisions.
   const increment = .05;
   const tolerance = .01;
   let reach = 1, actual = 1, step = increment;
@@ -312,11 +314,27 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
     const world = value * meanEdge * span + center[i % 3];
     return settings.ground && i % 3 === 1 ? Math.max(box.min.y, world) : world;
   });
-  try {
-    onWork?.({ label: 'Checking the starting surface' });
-    if (state.collision.intersects()) throw Error('The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.');
+  let lastTarget = 100;
+  function advance(target: number, onStep?: (step: InflationStep) => void, onWork?: ReportWork) {
+    if (!Number.isFinite(target) || target < inflationVolumeRange.min || target > inflationVolumeRange.max)
+      throw Error('Set the target volume between 25% and 500%.');
+    const goal = target / 100;
+    const direction = Math.sign(goal - 1);
+    if (lastTarget !== 100 && !fartherFromRest(lastTarget, target))
+      throw Error('The pressure solver can only continue in the same direction.');
+    if (lastTarget === 100) {
+      onWork?.({ label: 'Checking the starting surface' });
+      if (state.collision.intersects()) throw Error('The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.');
+    }
+    lastTarget = target;
+    function emitStep() {
+      if (!onStep) return;
+      const topology = topologyChanged ? { indices: state.mesh.indices, appearance: state.mesh.appearance } : undefined;
+      onStep({ positions: snapshot(), volume: actual * 100, topology });
+      topologyChanged = false;
+    }
     while (direction * (goal - reach) > 1e-7 && step >= increment / 32) {
-      const { positions, previous, edges, inverseMass, hinge, shells, volume, collision, strain, restLengthSquared, volumeMass } = state;
+      const { positions, previous, edges, inverseMass, hinge, shells, volume, collision, strain, restLengthSquared, volumeMass, pressureMass } = state;
       const next = reach + direction * Math.min(step, Math.abs(goal - reach));
       for (const edge of edges) { edge.tension = 0; edge.bend = 0; }
       // On a retry, reduce the elastic correction as well as the volume
@@ -332,7 +350,7 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
         // Rest-length weighting prevents tiny edges dominating nearby faces.
         if (strain && restLengthSquared) {
           for (let i = 0; i < strain.length; i++) {
-            volumeMass[i] = inverseMass[i] / strainStiffness(strain[i] / (restLengthSquared[i] || 1), stiffening);
+            volumeMass[i] = pressureMass[i] / strainStiffness(strain[i] / (restLengthSquared[i] || 1), stiffening);
           }
         }
         for (const shell of shells) volume.project(shell, next);
@@ -395,7 +413,7 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
         emitStep();
       }
     }
-  } finally { state.collision.dispose(); }
-
-  return { mesh: { ...state.mesh, positions: snapshot() }, volume: actual * 100, limited: Math.abs(goal - actual) > tolerance };
+    return { mesh: { ...state.mesh, positions: snapshot() }, volume: actual * 100, limited: Math.abs(goal - actual) > tolerance };
+  }
+  return { advance, dispose: () => state.collision.dispose() };
 }

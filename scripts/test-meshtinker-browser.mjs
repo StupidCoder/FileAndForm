@@ -71,6 +71,18 @@ function vectorBytes({ json, binary }, attribute = 'POSITION', size = 3) {
   return binary.subarray(offset, offset + accessor.count * size * 4);
 }
 
+async function trackPressureRequests(page) {
+  await page.evaluate(() => {
+    window.pressureRequests = [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(message, ...args) {
+      if (message.operation?.kind === 'inflate') window.pressureRequests.push(['start', message.operation.settings.volume]);
+      if ('volume' in message) window.pressureRequests.push(['extend', message.volume]);
+      return post.call(this, message, ...args);
+    };
+  });
+}
+
 // Compare what is visible from outside, including rays through empty gaps.
 function compareKinopioSurfaces(original, repaired) {
   const tree = data => new MeshBVH(new STLLoader().parse(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)));
@@ -201,7 +213,14 @@ try {
   await expect(volume).toHaveAttribute('max', '500');
   await expect(volume).toHaveValue('100');
   await expect(button('Apply deformation')).toBeDisabled();
+  await trackPressureRequests(page);
+  await setRange(volume, 80);
+  await expect(button('Apply deformation')).toBeEnabled({ timeout: 30000 });
   await setRange(volume, 25);
+  await expect(button('Apply deformation')).toBeEnabled({ timeout: 30000 });
+  await setRange(volume, 90);
+  await expect(button('Apply deformation')).toBeEnabled({ timeout: 30000 });
+  await setRange(stiffening, 55);
   await expect(button('Apply deformation')).toBeEnabled({ timeout: 30000 });
   await button('Reset preview').click();
   await expect(volume).toHaveValue('100');
@@ -214,8 +233,11 @@ try {
     await expect(option).not.toBeChecked();
     await option.check();
   }
+  await setRange(volume, 150);
+  await expect(button('Apply deformation')).toBeEnabled({ timeout: 30000 });
   await setRange(volume, 500);
   await button('Apply deformation').click({ timeout: 30000 });
+  assert.deepEqual(await page.evaluate(() => window.pressureRequests), [['start', 80], ['extend', 25], ['start', 90], ['start', 90], ['start', 150], ['extend', 500]]);
   assert.deepEqual(await page.evaluate(() => [...window.seenPreviewBars].sort()), ['Melt preview progress', 'Volume preview progress']);
   await expect(volume).toHaveValue('100');
   await button('Undo mesh operation').click();
@@ -745,9 +767,14 @@ try {
     await local.reload();
     await controls.tab('Tinker').click();
     await openPanels(local, 'Inflate / Deflate');
-    await setRange(local.getByRole('slider', { name: 'Target volume (%)' }), 500);
+    const localVolume = local.getByRole('slider', { name: 'Target volume (%)' });
+    await trackPressureRequests(local);
+    await setRange(localVolume, 180);
+    await expect(local.getByRole('progressbar', { name: 'Volume preview progress' })).toBeVisible();
+    await setRange(localVolume, 500);
     await expect(controls.button('Apply deformation')).toBeEnabled({ timeout: 60000 });
     await expect(local.getByText('Preview volume 500%', { exact: true })).toBeVisible();
+    assert.deepEqual(await local.evaluate(() => window.pressureRequests), [['start', 180], ['extend', 500]]);
     await local.screenshot({ path: `${artifacts}/meshtinker-kinopio-inflated.png` });
     await controls.button('Reset preview').click();
     await openPanels(local, 'Melt');

@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, LatheGeometry, Shape, SphereGeometry, Triangle, Ray, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry, weld, type MeshData } from './mesh';
-import { operate, type InflationProgress } from './operations';
+import { operate, type InflationCache, type InflationProgress } from './operations';
 import { defaultInflation } from './inflation';
 import { meltSurface } from './melt';
 import { hasSelfIntersections } from './mesh-intersections';
 import { inflationCollisions } from './inflation-collisions';
+import { refineCrossingFaces } from './refine-crossings';
 import { subdivide } from './subdivision';
 import { surfaceAppearance } from './surface-geometry';
 import { transferAppearance } from './transfer-appearance';
@@ -210,6 +211,54 @@ describe('MeshTinker geometry', () => {
       expect(result.mesh.appearance?.attributes.uv).toEqual(appearance.attributes.uv);
       expect(Math.sign(bounds(result.mesh).max.y - original.max.y)).toBe(Math.sign(volume - 100));
     }
+  });
+
+  it('distributes pressure evenly across opposite panels with different triangle densities', async () => {
+    let source = weld(fromGeometry(new BoxGeometry(20, 20, 20, 6, 6, 6)));
+    for (let pass = 0; pass < 3; pass++) {
+      const bottom = [];
+      for (let i = 0; i < source.indices.length; i += 3) {
+        if (source.indices.subarray(i, i + 3).every(v => source.positions[v * 3 + 1] === -10)) bottom.push(i / 3);
+      }
+      source = refineCrossingFaces(source, bottom);
+    }
+    const result = await operate(source, { kind: 'inflate', settings: { ...defaultInflation, volume: 110 } });
+    if (result.kind !== 'mesh') throw Error('Expected the inflated mesh');
+    const resultMesh = result.mesh;
+    function averageDisplacement(y: number) {
+      let area = 0, displacement = 0;
+      for (let i = 0; i < source.indices.length; i += 3) {
+        const vertices = source.indices.subarray(i, i + 3);
+        if (!vertices.every(v => source.positions[v * 3 + 1] === y)) continue;
+        const [a, b, c] = Array.from(vertices, v => new Vector3().fromArray(source.positions, v * 3));
+        const weight = b.sub(a).cross(c.sub(a)).length() / 2;
+        area += weight;
+        displacement += weight * vertices.reduce((sum, v) => sum + resultMesh.positions[v * 3 + 1] - y, 0) / 3;
+      }
+      return Math.abs(displacement / area);
+    }
+    const ratio = averageDisplacement(10) / averageDisplacement(-10);
+    expect(ratio).toBeGreaterThan(.85);
+    expect(ratio).toBeLessThan(1.15);
+  });
+
+  it.each([[150, 300], [80, 55]])('continues from %i%% to %i%% with the original rest surface', async (first, target) => {
+    const source = fromGeometry(new SphereGeometry(16, 12, 8));
+    const cache: InflationCache = {};
+    const settings = { ...defaultInflation, adaptive: true, ground: true };
+    try {
+      await operate(source, { kind: 'inflate', settings: { ...settings, volume: first } }, undefined, undefined, cache);
+      const frames: InflationProgress[] = [], work: WorkProgress[] = [];
+      const result = await operate(source, { kind: 'inflate', settings: { ...settings, volume: target } },
+        frame => frames.push(frame), event => work.push(event), cache);
+      if (result.kind !== 'mesh') throw Error('Expected the continued preview');
+      const direction = Math.sign(target - first);
+      expect(frames.length).toBeGreaterThan(0);
+      expect(frames.every(frame => direction * (frame.volume - first) > 0)).toBe(true);
+      expect(work.some(event => /Preparing pressure|starting surface/.test(event.label))).toBe(false);
+      expect(result.inflation?.volume).toBeCloseTo(target, 0);
+      expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 1 });
+    } finally { cache.solver?.dispose(); }
   });
 
   it('lets the slower-growing lobe catch up as the first lobe stiffens', async () => {

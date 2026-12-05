@@ -114,6 +114,10 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
 3. **Tinker** inflates or deflates the posed, closed mesh. Adjust target volume,
    stretch resistance, and bending resistance. The preview shows the shape
    and measured volume as the solver accepts steps. A second bar tracks the current pressure step.
+   Moving the target farther in the same direction continues from the latest preview, even while
+   it is running. Moving back toward 100% or changing the material settings starts a fresh preview.
+   Pressure accounts for the surface area around each vertex so coarse panels and finely meshed
+   details respond more evenly.
    Enable **Subdivide stretched faces** to add triangles as regions expand. New triangles inherit
    the original surface stretch and texture coordinates. **Keep above ground plane** lets the model
    spread sideways and upward from a floor at its starting lowest point.
