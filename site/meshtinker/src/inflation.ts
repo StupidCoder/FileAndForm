@@ -1,12 +1,13 @@
 import type { ReportWork } from './mesh-progress';
 import { MathUtils, Vector3 } from 'three';
 import { bounds, type MeshData } from './mesh';
+import { refineCrossingFaces } from './refine-crossings';
 import { inflationCollisions } from './inflation-collisions';
 
-export type InflationSettings = { volume: number; stretch: number; stiffening: number; bend: number; rebuild: boolean };
-export type InflationStep = { positions: Float32Array; volume: number };
+export type InflationSettings = { volume: number; stretch: number; stiffening: number; bend: number; rebuild: boolean; adaptive?: boolean; ground?: boolean };
+export type InflationStep = { positions: Float32Array; volume: number; topology?: Pick<MeshData, 'indices' | 'appearance'> };
 export const inflationVolumeRange = { min: 25, max: 500 };
-export const defaultInflation: InflationSettings = { volume: 100, stretch: 45, stiffening: 60, bend: 30, rebuild: false };
+export const defaultInflation: InflationSettings = { volume: 100, stretch: 45, stiffening: 60, bend: 30, rebuild: false, adaptive: false, ground: false };
 
 type Edge = { a: number; b: number; c: number; d: number; restLength: number; restAngle: number; tension: number; bend: number };
 type Shell = { vertices: number[]; faces: number[]; volume: number };
@@ -187,27 +188,21 @@ function volumeSolver(positions: Float64Array, indices: Uint32Array, mass: Float
   };
 }
 
-export function inflateSurface(mesh: MeshData, settings: InflationSettings, onStep?: (step: InflationStep) => void, onWork?: ReportWork) {
-  if (!Number.isFinite(settings.volume) || settings.volume < inflationVolumeRange.min || settings.volume > inflationVolumeRange.max)
-    throw Error('Set the target volume between 25% and 500%.');
-  if (settings.volume === 100) return { mesh, volume: 100, limited: false };
-  const box = bounds(mesh), center = box.getCenter(new Vector3()).toArray();
-  const span = box.getSize(new Vector3()).length();
-  if (!span) throw Error('Inflate needs a mesh with nonzero volume.');
+function pressureState(mesh: MeshData, center: number[], span: number, stiffening: number,
+    initialMeanEdge?: number, deformed?: Float64Array) {
   const positions = Float64Array.from(mesh.positions, (point, i) => (point - center[i % 3]) / span);
-  const { edges, inverseMass, neighbours, shells, meanEdge } = surfaceTopology(positions, mesh.indices);
+  const topology = surfaceTopology(positions, mesh.indices);
+  const { edges, inverseMass, neighbours, shells } = topology;
+  const meanEdge = initialMeanEdge ?? topology.meanEdge;
   // Express the constraint solve in average-edge units. That keeps the
   // material controls usable after subdividing or changing the model size.
   positions.forEach((value, i) => { positions[i] = value / meanEdge; });
+  const rest = positions.slice();
   const hinge = hingeSolver(positions, inverseMass);
   for (const edge of edges) {
     edge.restLength /= meanEdge;
     edge.restAngle = hinge.angle(edge);
   }
-  const resistance = (value: number, fallback: number) => Number.isFinite(value) ? MathUtils.clamp(value, 0, 100) : fallback;
-  const stretch = .12 * 10 ** (2.5 * (1 - resistance(settings.stretch, defaultInflation.stretch) / 100));
-  const bend = .15 * 10 ** (3 * (1 - resistance(settings.bend, defaultInflation.bend) / 100));
-  const stiffening = resistance(settings.stiffening, defaultInflation.stiffening) / 100;
   const strain = stiffening ? new Float64Array(inverseMass.length) : undefined;
   const restLengthSquared = strain?.slice();
   const volumeMass = strain ? inverseMass.slice() : inverseMass;
@@ -222,10 +217,90 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
     shell.volume = volume.volume(shell);
     if (Math.abs(shell.volume) < 1e-8) throw Error('Inflate needs a mesh with nonzero volume.');
   }
+  if (deformed) positions.set(deformed);
   const collision = inflationCollisions(positions, mesh.indices, neighbours);
   const previous = positions.slice();
-  const original = shells.reduce((sum, shell) => sum + Math.abs(shell.volume), 0);
-  const measureVolume = () => shells.reduce((sum, shell) => sum + Math.abs(volume.volume(shell)), 0) / original;
+  return { mesh, meanEdge, rest, positions, previous, edges, inverseMass, hinge, shells, strain,
+    restLengthSquared, volumeMass, volume, collision };
+}
+
+// Retessellate in rest space and in the current pose with identical edge splits.
+// Both incident faces share a midpoint, including across UV and material seams.
+function refineStretched(state: ReturnType<typeof pressureState>, faceBudget: number) {
+  const { mesh, positions, rest } = state;
+  const count = mesh.indices.length / 3;
+  const limit = Math.floor((faceBudget - count) / 6);
+  if (limit < 1) return;
+  const a = new Vector3(), b = new Vector3(), c = new Vector3();
+  const doubleArea = (p: Float64Array, i: number) => {
+    a.fromArray(p, 3 * mesh.indices[i]);
+    b.fromArray(p, 3 * mesh.indices[i + 1]).sub(a);
+    c.fromArray(p, 3 * mesh.indices[i + 2]).sub(a);
+    return b.cross(c).length();
+  };
+  const growing: { face: number; area: number }[] = [];
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const area = doubleArea(positions, i);
+    // Compare against the original average edge scale as well as local strain.
+    if (area > 1.4 && area > 1.55 * doubleArea(rest, i)) growing.push({ face: i / 3, area });
+  }
+  if (!growing.length) return;
+  if (growing.length > limit) {
+    growing.sort((a, b) => b.area - a.area);
+    growing.length = limit;
+  }
+  const extra: number[] = [];
+  const refined = refineCrossingFaces(mesh, growing.map(({ face }) => face), (a, b) => {
+    for (let axis = 0; axis < 3; axis++) extra.push((positions[3 * a + axis] + positions[3 * b + axis]) / 2);
+  });
+  const current = new Float64Array(refined.positions.length);
+  current.set(positions);
+  current.set(extra, positions.length);
+  return { mesh: refined, current };
+}
+
+export function inflateSurface(mesh: MeshData, settings: InflationSettings, onStep?: (step: InflationStep) => void, onWork?: ReportWork) {
+  if (!Number.isFinite(settings.volume) || settings.volume < inflationVolumeRange.min || settings.volume > inflationVolumeRange.max)
+    throw Error('Set the target volume between 25% and 500%.');
+  if (settings.volume === 100) return { mesh, volume: 100, limited: false };
+  const box = bounds(mesh), center = box.getCenter(new Vector3()).toArray();
+  const span = box.getSize(new Vector3()).length();
+  if (!span) throw Error('Inflate needs a mesh with nonzero volume.');
+  const resistance = (value: number, fallback: number) => Number.isFinite(value) ? MathUtils.clamp(value, 0, 100) : fallback;
+  const stretch = .12 * 10 ** (2.5 * (1 - resistance(settings.stretch, defaultInflation.stretch) / 100));
+  const bend = .15 * 10 ** (3 * (1 - resistance(settings.bend, defaultInflation.bend) / 100));
+  const stiffening = resistance(settings.stiffening, defaultInflation.stiffening) / 100;
+  let state = pressureState(mesh, center, span, stiffening);
+  const meanEdge = state.meanEdge;
+  const floor = (box.min.y - center[1]) / span / meanEdge;
+  function projectFloor() {
+    if (!settings.ground) return false;
+    let moved = false;
+    for (let i = 1; i < state.positions.length; i += 3) {
+      if (state.positions[i] >= floor) continue;
+      state.positions[i] = floor;
+      moved = true;
+    }
+    return moved;
+  }
+  function resolveContacts() {
+    projectFloor();
+    const { collision, previous, inverseMass } = state;
+    if (!collision.resolveCrossings(previous, inverseMass)) return false;
+    return !projectFloor() || !collision.intersects();
+  }
+  const original = state.shells.reduce((sum, shell) => sum + Math.abs(shell.volume), 0);
+  const measureVolume = () => state.shells.reduce((sum, shell) => sum + Math.abs(state.volume.volume(shell)), 0) / original;
+  const faces = mesh.indices.length / 3;
+  const faceBudget = faces + Math.min(80000, Math.max(1536, faces * 3));
+  let nextRefinement = 1.2;
+  let topologyChanged = true;
+  function emitStep() {
+    if (!onStep) return;
+    const topology = topologyChanged ? { indices: state.mesh.indices, appearance: state.mesh.appearance } : undefined;
+    onStep({ positions: snapshot(), volume: actual * 100, topology });
+    topologyChanged = false;
+  }
   const goal = settings.volume / 100;
   const direction = Math.sign(goal - 1);
   // Use the same path for different targets so moving the slider farther
@@ -233,11 +308,15 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
   const increment = .05;
   const tolerance = .01;
   let reach = 1, actual = 1, step = increment;
-  const snapshot = () => Float32Array.from(positions, (value, i) => value * meanEdge * span + center[i % 3]);
+  const snapshot = () => Float32Array.from(state.positions, (value, i) => {
+    const world = value * meanEdge * span + center[i % 3];
+    return settings.ground && i % 3 === 1 ? Math.max(box.min.y, world) : world;
+  });
   try {
     onWork?.({ label: 'Checking the starting surface' });
-    if (collision.intersects()) throw Error('The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.');
+    if (state.collision.intersects()) throw Error('The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.');
     while (direction * (goal - reach) > 1e-7 && step >= increment / 32) {
+      const { positions, previous, edges, inverseMass, hinge, shells, volume, collision, strain, restLengthSquared, volumeMass } = state;
       const next = reach + direction * Math.min(step, Math.abs(goal - reach));
       for (const edge of edges) { edge.tension = 0; edge.bend = 0; }
       // On a retry, reduce the elastic correction as well as the volume
@@ -257,10 +336,14 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
           }
         }
         for (const shell of shells) volume.project(shell, next);
-        if (iteration === 3 || iteration === 7) collision.separate(previous, inverseMass, .14);
+        projectFloor();
+        if (iteration === 3 || iteration === 7) {
+          collision.separate(previous, inverseMass, .14);
+          projectFloor();
+        }
       }
       onWork?.({ label: 'Checking surface contact', fraction: 8 / 9 });
-      const resolved = collision.resolveCrossings(previous, inverseMass);
+      const resolved = resolveContacts();
       const measured = resolved ? measureVolume() : NaN;
       // Contact corrections can change volume too. Retry if they send the
       // solve past its target or erase progress already made.
@@ -273,19 +356,34 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
       reach = next;
       actual = measured;
       onWork?.({ label: 'Pressure step complete', fraction: 1 });
-      onStep?.({ positions: snapshot(), volume: actual * 100 });
+      if (settings.adaptive && reach >= nextRefinement && reach < goal - 1e-7) {
+        nextRefinement = reach + .2;
+        onWork?.({ label: 'Refining stretched faces' });
+        const refined = refineStretched(state, faceBudget);
+        if (refined) {
+          const candidate = pressureState(refined.mesh, center, span, stiffening, meanEdge, refined.current);
+          if (candidate.collision.intersects()) candidate.collision.dispose();
+          else {
+            state.collision.dispose();
+            state = candidate;
+            topologyChanged = true;
+          }
+        }
+      }
+      emitStep();
       step = Math.min(increment, step * 1.3);
     }
     // On fine meshes the last contact solve can leave the measured volume
     // short even after every requested pressure step succeeded. Settle that
     // residual in small, collision-checked increments.
     if (Math.abs(goal - reach) < 1e-7) {
+      const { positions, previous, volume, shells } = state;
       let increment = .01;
       for (let pass = 0; pass < 24 && Math.abs(goal - actual) > .00005; pass++) {
         onWork?.({ label: 'Settling volume' });
         const target = actual + MathUtils.clamp(goal - actual, -increment, increment);
         for (const shell of shells) volume.project(shell, target);
-        const measured = collision.resolveCrossings(previous, inverseMass) ? measureVolume() : NaN;
+        const measured = resolveContacts() ? measureVolume() : NaN;
         if (!Number.isFinite(measured) || Math.abs(goal - measured) >= Math.abs(goal - actual)) {
           positions.set(previous);
           increment *= .5;
@@ -294,10 +392,10 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
         }
         actual = measured;
         previous.set(positions);
-        onStep?.({ positions: snapshot(), volume: actual * 100 });
+        emitStep();
       }
     }
-  } finally { collision.dispose(); }
+  } finally { state.collision.dispose(); }
 
-  return { mesh: { ...mesh, positions: snapshot() }, volume: actual * 100, limited: Math.abs(goal - actual) > tolerance };
+  return { mesh: { ...state.mesh, positions: snapshot() }, volume: actual * 100, limited: Math.abs(goal - actual) > tolerance };
 }

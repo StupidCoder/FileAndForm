@@ -271,6 +271,34 @@ describe('MeshTinker geometry', () => {
     expect(frames.at(-1)?.volume).toBe(result.inflation?.volume);
   });
 
+  it('refines growing faces during inflation while preserving the floor, topology and UV seams', async () => {
+    const geometry = new SphereGeometry(16, 12, 8).translate(3, 5, 2);
+    const input = fromGeometry(geometry);
+    input.appearance = surfaceAppearance(geometry, input.indices);
+    const floor = bounds(input).min.y;
+    let indices = input.indices, updates = 0;
+    const result = await operate(input, { kind: 'inflate', settings: { ...defaultInflation, volume: 400, adaptive: true, ground: true } },
+      frame => {
+        if (frame.topology) {
+          indices = frame.topology.indices;
+          updates++;
+          expect(frame.topology.appearance?.attributes.uv.array.length).toBe(indices.length * 2);
+        }
+        expect(Math.max(...indices)).toBeLessThan(frame.positions.length / 3);
+        expect(bounds({ indices, positions: frame.positions }).min.y).toBeGreaterThanOrEqual(floor - .00001);
+      });
+    if (result.kind !== 'mesh') throw Error('Expected the inflated mesh');
+    expect(updates).toBeGreaterThan(1);
+    expect(result.mesh.indices.length).toBeGreaterThan(input.indices.length);
+    expect(result.inflation?.volume).toBeCloseTo(400, 0);
+    expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 1 });
+    expect(hasSelfIntersections(result.mesh)).toBe(false);
+    const uv = result.mesh.appearance!.attributes.uv.array;
+    for (let i = 0; i < uv.length; i += 6)
+      expect(Math.max(uv[i], uv[i + 2], uv[i + 4]) - Math.min(uv[i], uv[i + 2], uv[i + 4])).toBeLessThan(.1);
+    geometry.dispose();
+  });
+
   it('stops inflation before two separate solids pass through each other', async () => {
     const source = fromGeometry(mergeGeometries([
       new SphereGeometry(10, 16, 10).translate(-10.5, 0, 0),
@@ -684,7 +712,10 @@ describe('MeshTinker geometry', () => {
 
   it('reduces a sphere without creating open edges', async () => {
     const sphere = fromGeometry(new SphereGeometry(20, 32, 24));
-    const result = await operate(sphere, { kind: 'simplify', percent: 45, error: .3 });
+    const work: WorkProgress[] = [];
+    const result = await operate(sphere, { kind: 'simplify', percent: 45, error: .3 }, undefined, event => work.push(event));
+    expect(new Set(work.map(event => event.phase))).toEqual(new Set([1, 2, 3, 4]));
+    expect(work.at(-1)?.fraction).toBe(1);
     expect(result.kind).toBe('mesh');
     if (result.kind !== 'mesh') throw Error('Expected the simplified mesh');
     expect(result.diagnostics.triangles).toBeLessThan(sphere.indices.length / 3);

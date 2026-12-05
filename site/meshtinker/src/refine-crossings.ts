@@ -13,7 +13,7 @@ const children = [
   [0, 3, 5, 1, 4, 3, 2, 5, 4, 3, 4, 5],
 ];
 
-export function refineCrossingFaces(mesh: MeshData, faces: Iterable<number>): MeshData {
+export function refineCrossingFaces(mesh: MeshData, faces: Iterable<number>, onMidpoint?: (a: number, b: number) => void): MeshData {
   const { indices, positions, appearance } = mesh;
   const count = positions.length / 3;
   const midpoints = new Map<number, number>();
@@ -23,6 +23,7 @@ export function refineCrossingFaces(mesh: MeshData, faces: Iterable<number>): Me
       const a = indices[3 * face + k], b = indices[3 * face + (k + 1) % 3];
       const key = edgeKey(a, b, count);
       if (midpoints.has(key)) continue;
+      onMidpoint?.(a, b);
       midpoints.set(key, count + extra.length / 3);
       for (let axis = 0; axis < 3; axis++)
         extra.push((positions[3 * a + axis] + positions[3 * b + axis]) / 2);

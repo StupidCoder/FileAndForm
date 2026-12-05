@@ -10,7 +10,7 @@ self.onmessage = async ({ data }: MessageEvent<{ mesh: MeshData; operation: Oper
       self.postMessage({ progress }, { transfer: [progress.positions.buffer as ArrayBuffer] });
     }, work => {
       const now = performance.now();
-      if (now - lastUpdate < 32 && work.phase === lastPhase && (work.fraction !== undefined || work.label === lastLabel)) return;
+      if (now - lastUpdate < 32 && work.phase === lastPhase && (work.label === lastLabel || (data.operation.kind === 'inflate' && work.fraction !== undefined))) return;
       lastLabel = work.label;
       lastPhase = work.phase;
       lastUpdate = now;

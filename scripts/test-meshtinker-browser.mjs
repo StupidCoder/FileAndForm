@@ -209,6 +209,11 @@ try {
   await setRange(stiffening, 0);
   await expect(stiffening).toHaveValue('0');
   await setRange(stiffening, 60);
+  for (const name of ['Subdivide stretched faces', 'Keep above ground plane']) {
+    const option = page.getByRole('checkbox', { name, exact: true });
+    await expect(option).not.toBeChecked();
+    await option.check();
+  }
   await setRange(volume, 500);
   await button('Apply deformation').click({ timeout: 30000 });
   assert.deepEqual(await page.evaluate(() => [...window.seenPreviewBars].sort()), ['Melt preview progress', 'Volume preview progress']);
@@ -538,6 +543,8 @@ try {
   await wrapControls.tab('Prepare').click();
   await openPanels(wrapped, 'Mesh condition');
   await wrapControls.button('Repair for printing').click();
+  await expect(wrapped.getByRole('progressbar', { name: 'Repair for printing', exact: true })).toBeVisible();
+  await expect(wrapped.getByRole('progressbar', { name: 'Current step progress' })).toBeVisible();
   await expect(wrapControls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
   await expect(wrapped.getByText('2 separate closed solids', { exact: true })).toBeVisible();
   await wrapControls.tab('Export').click();
@@ -556,6 +563,8 @@ try {
     await openPanels(wrapped, 'Simplify');
     await setRange(wrapped.getByRole('slider', { name: 'Target triangles (%)' }), percent);
     await wrapControls.button('Simplify').click();
+    await expect(wrapped.getByRole('progressbar', { name: 'Simplify', exact: true })).toBeVisible();
+    await expect(wrapped.getByRole('progressbar', { name: 'Current step progress' })).toBeVisible();
     await expect.poll(async () => Number((await triangles.innerText()).replace(/[^0-9]/g, '')),
       { timeout: 90000 }).toBeLessThan(originalCount * (percent + 1) / 100);
     await expect(wrapped.getByText('2 separate closed solids', { exact: true })).toBeVisible();

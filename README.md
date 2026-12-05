@@ -96,7 +96,8 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    shell while keeping the parts separate. **Rebuild solid** is available for
    more extensive repairs. Prepare also offers simplification and four-way subdivision.
    When a simplification would damage a closed solid, the simplifier pins nearby vertices
-   and retries on the rest of the model. Compare the result with the source geometry in the original materials.
+   and retries on the rest of the model. Simplify and Repair for printing show the current
+   stage and progress within it. Compare the result with the source geometry in the original materials.
    Rebuilding and simplification project the textures from the closest
    original surfaces, so fine details near texture seams can shift. For open
    surfaces, wrapping adds thickness based on the chosen detail and can leave
@@ -113,6 +114,9 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
 3. **Tinker** inflates or deflates the posed, closed mesh. Adjust target volume,
    stretch resistance, and bending resistance. The preview shows the shape
    and measured volume as the solver accepts steps. A second bar tracks the current pressure step.
+   Enable **Subdivide stretched faces** to add triangles as regions expand. New triangles inherit
+   the original surface stretch and texture coordinates. **Keep above ground plane** lets the model
+   spread sideways and upward from a floor at its starting lowest point.
    Contact constrains the local
    deformation while surfaces can still slide. If a crossing persists, the
    solver shortens the affected triangles' motion first. If it still cannot

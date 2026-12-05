@@ -2,6 +2,8 @@
 export type WorkProgress = {
   label: string;
   fraction?: number;
+  // A stage can contain retries or several parts, each with its own local fraction.
+  phaseFraction?: number;
   phase?: number;
   phases?: number;
   attempt?: number;

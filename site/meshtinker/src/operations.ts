@@ -49,7 +49,7 @@ export type Operation = (SurfaceStyle & { materials: BrickMaterialSample[] }) | 
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
 
-export type InflationProgress = InflationStep & { topology?: Pick<MeshData, 'indices' | 'appearance'> };
+export type InflationProgress = InflationStep;
 
 export type IssueReport = { issues: MeshIssue[]; inward: boolean; intersectionsChecked?: boolean };
 export type IntersectionRepair = 'local' | 'merge' | 'rebuild';
@@ -176,6 +176,9 @@ async function restoreMaterials(source: MeshData, operation: Extract<Operation, 
 export async function operate(input: MeshData, operation: Operation, onProgress?: (progress: InflationProgress) => void, onWork?: ReportWork): Promise<Result> {
   if (operation.kind === 'restore') return restoreMaterials(input, operation);
   if (operation.kind === 'brickify') return { kind: 'brickify', layout: brickify(input, operation.settings, operation.materials) };
+  const prepareProgress = (phase: number, label: string, fraction?: number, phaseFraction = fraction, attempt?: number) =>
+    onWork?.({ label, phase, phases: 4, fraction, phaseFraction, attempt });
+  if (operation.kind === 'auto-repair' || operation.kind === 'simplify') prepareProgress(1, 'Checking the original mesh');
   const module = await loadKernel();
   const owned: Manifold[] = [];
   const own = (model: Manifold) => { owned.push(model); return model; };
@@ -206,14 +209,14 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
   const isSolid = (mesh: MeshData) => usable(make(mesh));
   const valid = (mesh: MeshData) => verifiedSolid(mesh, isSolid);
 
-  function paintReconstruction(source: MeshData, mesh: MeshData, materials: RepairMaterialSample[] | undefined, patches: RepairTexture[]) {
+  function paintReconstruction(source: MeshData, mesh: MeshData, materials: RepairMaterialSample[] | undefined, patches: RepairTexture[], progress?: (fraction: number) => void) {
     const id = Math.max(materials?.length ?? 0, ...patches.map(patch => patch.material + 1));
-    const baked = bakeRepairAtlas(source, mesh, materials, patches, id);
+    const baked = bakeRepairAtlas(source, mesh, materials, patches, id, progress);
     if (baked) patches.push(baked.texture);
-    return recalculateNormals(baked?.mesh ?? transferAppearance(source, mesh), 65);
+    return recalculateNormals(baked?.mesh ?? transferAppearance(source, mesh, undefined, false, progress), 65);
   }
 
-  async function reconstruct(input: MeshData, detail: number, shell: boolean, preserveShape = false) {
+  async function reconstruct(input: MeshData, detail: number, shell: boolean, preserveShape = false, report?: (label: string) => void) {
     const box = bounds(input);
     const size = box.getSize(new Vector3());
     const physicalSpan = Math.max(size.x, size.y, size.z);
@@ -239,6 +242,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         // without increasing the distance to the source surface.
         const resolutions = preserveShape ? [resolution, resolution + 1, resolution - 1] : [resolution];
         for (const cells of resolutions) for (const flags of [['Solve'] as const, [] as const]) {
+          report?.('Rebuilding the damaged surface');
           const positions = MeshoptSimplifier.remesh(source.indices, source.positions, 3, cells, [...flags]);
           if (!positions.length) continue;
           const indices = Uint32Array.from({ length: positions.length / 3 }, (_, i) => i);
@@ -260,6 +264,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       }
       try {
         const radius = preserveShape ? span * 1.5 / resolution : size.length() * scale / Math.max(12, Math.round(detail / 2.8));
+        report?.('Wrapping the damaged surface');
         const wrapped = await alphaWrap(source, radius, radius / 40);
         if (wrapped) {
           const candidate = await simplifyRebuild(wrapped, span, valid);
@@ -273,6 +278,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
     // At some resolutions opposing grid cells meet at a point or an edge.
     // Try a slightly coarser fit before returning a failed reconstruction.
     for (const cells of new Set([resolution, Math.max(24, Math.round(resolution * 5 / 6))])) {
+      report?.('Sampling the damaged surface');
       const field = voxelField(source, cells, shell, true);
       if (!field) continue;
       const model = own(module.Manifold.levelSet(field.sdf, field.bounds, field.unit));
@@ -311,8 +317,12 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
           return !!model && model.status() === 'NoError' && model.volume() < 0;
         },
       };
-      const result = (mesh: MeshData, printRepair: PrintRepairMethod): Result =>
-        ({ kind: 'mesh', mesh, diagnostics: inspect(mesh), printRepair, repairTextures: patches.length ? patches : undefined });
+      const result = (mesh: MeshData, printRepair: PrintRepairMethod): Result => {
+        prepareProgress(4, 'Checking the repaired solids');
+        const diagnostics = inspect(mesh);
+        prepareProgress(4, 'Checking the repaired solids', 1);
+        return { kind: 'mesh', mesh, diagnostics, printRepair, repairTextures: patches.length ? patches : undefined };
+      };
       async function mergeClosed(source: MeshData) {
         const model = make(source);
         if (!usable(model)) return;
@@ -332,9 +342,13 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       const closed = await mergeClosed(original);
       if (closed) return result(closed, 'local');
 
+      prepareProgress(2, 'Grouping touching parts');
+      const groups = printRepairGroups(original, fraction => prepareProgress(2, 'Grouping touching parts', fraction));
+      const parts: MeshData[] = [];
+      const repairing = (label: string, fraction?: number) => prepareProgress(3, label, fraction, parts.length / groups.length);
       let method: PrintRepairMethod = 'local';
       async function rebuildDamagedPart(part: MeshData) {
-        const rebuilt = await reconstruct(part, detail, false, true);
+        const rebuilt = await reconstruct(part, detail, false, true, repairing);
         if (!rebuilt) return;
         if (isSolid(part)) {
           const donor = make(rebuilt.mesh);
@@ -342,16 +356,19 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
             (body, id) => readMesh(body, part, id, true), selfIntersectionRegions(part), printablePatch);
           if (hybrid) return { mesh: hybrid, method: 'local' as const };
         }
-        return { mesh: paintReconstruction(part, rebuilt.mesh, materials, patches), method: rebuilt.method };
+        repairing('Transferring surface colours');
+        return { mesh: paintReconstruction(part, rebuilt.mesh, materials, patches,
+          fraction => repairing('Transferring surface colours', fraction)), method: rebuilt.method };
       }
       async function repairGroup(group: ReturnType<typeof printRepairGroups>[number]) {
+        repairing('Checking closed parts');
         const exact = await mergeClosed(group.mesh);
         if (exact) return exact;
         const repaired: MeshData[] = [];
         const patchStart = patches.length;
         let partMethod: PrintRepairMethod = 'local';
         for (const part of group.parts) {
-          const fixed = await repairPart(part, checks, span);
+          const fixed = await repairPart(part, checks, span, repairing);
           if (fixed) { repaired.push(fixed); continue; }
           if (group.parts.length === 1) break;
           const rebuilt = await rebuildDamagedPart(part);
@@ -372,14 +389,13 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         if (rebuilt.method !== 'local') method = rebuilt.method;
         return rebuilt.mesh;
       }
-      const groups = printRepairGroups(original);
-      const parts: MeshData[] = [];
       for (const group of groups) {
         const repaired = await repairGroup(group);
         if (!repaired) break;
         parts.push(repaired);
       }
       if (parts.length === groups.length) {
+        prepareProgress(4, 'Checking the repaired solids');
         const assembled = parts.reduce(combineMeshParts);
         const joined = await mergeClosed(assembled);
         if (joined) return result(joined, method);
@@ -468,16 +484,15 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       }
       const restAppearance = rebuild ? transferAppearance(input, mesh).appearance :
         sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces).appearance : input.appearance;
-      let topology: InflationProgress['topology'] = { indices: mesh.indices, appearance: restAppearance };
-      const result = inflateSurface(mesh, settings, onProgress && (frame => {
-        onProgress(topology ? { ...frame, topology } : frame);
-        topology = undefined;
-      }), onWork);
+      if (rebuild && settings.ground) {
+        const dy = bounds(input).min.y - bounds(mesh).min.y;
+        for (let i = 1; i < mesh.positions.length; i += 3) mesh.positions[i] += dy;
+      }
+      const result = inflateSurface({ ...mesh, appearance: restAppearance }, settings, onProgress, onWork);
       onWork?.({ label: 'Finishing preview' });
       const diagnostics = inspect(result.mesh);
       if (diagnostics.solids === null) throw Error('The inflation solver did not converge. Try a smaller volume change.');
-      const textured = { ...result.mesh, appearance: restAppearance };
-      return { kind: 'mesh', mesh: recalculateNormals(textured, 70), diagnostics,
+      return { kind: 'mesh', mesh: recalculateNormals(result.mesh, 70), diagnostics,
         inflation: { volume: result.volume, limited: result.limited } };
     }
     if (operation.kind === 'solids') {
@@ -651,6 +666,13 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
     if (operation.kind === 'simplify') {
       await MeshoptSimplifier.ready;
       const count = Math.max(12, Math.floor(mesh.indices.length * operation.percent / 300) * 3);
+      const checking = (candidate: MeshData) => {
+        prepareProgress(4, 'Checking the simplified mesh');
+        const diagnostics = inspect(candidate);
+        prepareProgress(4, 'Checking the simplified mesh', 1);
+        return diagnostics;
+      };
+      const painting = (fraction: number) => prepareProgress(3, 'Transferring surface colours', fraction);
       if (count < mesh.indices.length) {
         const before = inspect(mesh, solid);
         if (before.solids && !before.open && !before.branching) {
@@ -666,17 +688,22 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
           // solid. Keep distinct indexed vertices when welding would tear it.
           if (packed.positions.length !== mesh.positions.length && accepts(packed))
             source = keepMeshFaces(source, packed, parents.map((_, face) => face), parents);
-          const reduced = await simplifyWithLocks(source, count, operation.error, accepts);
+          const reduced = await simplifyWithLocks(source, count, operation.error, accepts,
+            (label, pass, fraction) => prepareProgress(2, label, fraction, 0, pass));
           if (!reduced || reduced.indices.length >= mesh.indices.length)
             throw Error('No safe reduction was found at these settings.');
-          const { appearance } = transferLocalRepair(source, reduced.indices);
-          return { kind: 'mesh', mesh: { ...reduced.candidate, appearance }, diagnostics: inspect(reduced.candidate) };
+          prepareProgress(3, 'Transferring surface colours');
+          const { appearance } = transferLocalRepair(source, reduced.indices, painting);
+          return { kind: 'mesh', mesh: { ...reduced.candidate, appearance }, diagnostics: checking(reduced.candidate) };
         }
+        prepareProgress(2, 'Reducing triangles');
         const [indices] = MeshoptSimplifier.simplify(mesh.indices, mesh.positions, 3, count, operation.error, ['LockBorder', 'ErrorAbsolute']);
         const reduced = compact({ positions: mesh.positions, indices });
         if (before.solids && !usable(make(reduced))) throw Error('No safe reduction was found at these settings.');
-        return { kind: 'mesh', mesh: transferAppearance(input, reduced), diagnostics: inspect(reduced) };
+        prepareProgress(3, 'Transferring surface colours');
+        return { kind: 'mesh', mesh: transferAppearance(input, reduced, undefined, false, painting), diagnostics: checking(reduced) };
       }
+      return { kind: 'mesh', mesh: solid ? mesh : transferAppearance(input, mesh, sourceFaces), diagnostics: checking(mesh) };
     }
     if (operation.kind === 'subdivide') {
       const settings = operation.settings ?? defaultSubdivision;

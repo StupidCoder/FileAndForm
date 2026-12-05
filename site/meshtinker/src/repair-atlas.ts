@@ -31,15 +31,15 @@ function texels(map: NonNullable<RepairMaterialSample['map']>, uv: Vector2, offs
 // boundaries inside the triangles of unlit models, where base color is the
 // complete surface appearance. Keep the original material charts on exact repairs.
 export function bakeRepairAtlas(source: MeshData, mesh: MeshData, samples: RepairMaterialSample[] | undefined,
-    patches: RepairTexture[], material: number) {
+    patches: RepairTexture[], material: number, progress?: (fraction: number) => void) {
   if (!source.appearance || !samples?.length || mesh.indices.length / 3 > 40_000) return;
   const used = new Set(source.appearance.materials);
   if ([...used].some(index => !samples[index]?.unlit || samples[index].transparent)) return;
   if (used.size === 1 && !samples[source.appearance.materials[0]].map) return;
-  return bakeSurfaceAtlas(source, mesh, samples, patches, material);
+  return bakeSurfaceAtlas(source, mesh, samples, patches, material, progress);
 }
 
-export function bakeSurfaceAtlas(source: MeshData, mesh: MeshData, samples: BrickMaterialSample[], patches: RepairTexture[], material: number) {
+export function bakeSurfaceAtlas(source: MeshData, mesh: MeshData, samples: BrickMaterialSample[], patches: RepairTexture[], material: number, progress?: (fraction: number) => void) {
   const { materials, attributes } = source.appearance!;
   const bakedMaps = new Map(patches.filter(patch => !patch.atlas).map(patch => [patch.material, patch]));
   const surfaces = samples.map((sample, index) => {
@@ -94,7 +94,8 @@ export function bakeSurfaceAtlas(source: MeshData, mesh: MeshData, samples: Bric
   const point = new Vector3(), weights = new Vector3(), donor = new Triangle(), uv = new Vector2();
   const offsets = new Int32Array(4), blend = new Float32Array(4);
   try {
-    for (const tile of tiles) {
+    for (const [index, tile] of tiles.entries()) {
+      if (index % 16 === 0) progress?.(index / tiles.length);
       faceAt(mesh, tile.face, triangle);
       const vertices = [triangle.a, triangle.b, triangle.c];
       const a = vertices[tile.base], b = vertices[(tile.base + 1) % 3], c = vertices[(tile.base + 2) % 3];

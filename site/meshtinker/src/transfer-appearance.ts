@@ -61,7 +61,7 @@ export function textureCharts(mesh: MeshData) {
  * from scratch samples the closest source surface. A parent of -1 gives the
  * triangle the fabrication material, for example on cut faces or connectors.
  */
-export function transferAppearance(source: MeshData, result: MeshData, parents?: ArrayLike<number>, projectNew = false): MeshData {
+export function transferAppearance(source: MeshData, result: MeshData, parents?: ArrayLike<number>, projectNew = false, progress?: (fraction: number) => void): MeshData {
   const { appearance } = source;
   if (!appearance) return result;
   const lookup = !parents || projectNew ? indexedGeometry(source) : undefined;
@@ -96,6 +96,7 @@ export function transferAppearance(source: MeshData, result: MeshData, parents?:
 
   try {
     for (let face = 0; face < materials.length; face++) {
+      if (face % 256 === 0) progress?.(face / materials.length);
       triangleAt(result, face, targetTriangle).getMidpoint(center);
       let parent = parents?.[face] ?? -1;
       if (parent < 0 && bvh) parent = bvh.closestPointToPoint(center, hit)?.faceIndex ?? -1;
@@ -146,7 +147,7 @@ export function transferAppearance(source: MeshData, result: MeshData, parents?:
 
 // Copy identical triangles verbatim. Only faces changed by a local repair
 // need projected attributes.
-export function transferLocalRepair(source: MeshData, indices: Uint32Array): MeshData {
+export function transferLocalRepair(source: MeshData, indices: Uint32Array, progress?: (fraction: number) => void): MeshData {
   const mesh = { positions: source.positions, indices };
   const { appearance } = source;
   if (!appearance) return mesh;
@@ -163,12 +164,14 @@ export function transferLocalRepair(source: MeshData, indices: Uint32Array): Mes
       changed.push(indices[i], indices[i + 1], indices[i + 2]);
     }
   }
+  const tasks = changed.length / 3 + parents.length;
   const projected = changed.length && transferAppearance(source,
-    { positions: source.positions, indices: Uint32Array.from(changed) }).appearance;
+    { positions: source.positions, indices: Uint32Array.from(changed) }, undefined, false, progress && (f => progress(f * (changed.length / 3) / tasks))).appearance;
   const materials = new Int32Array(parents.length);
   const attributes = Object.fromEntries(Object.entries(appearance.attributes).map(([name, { itemSize }]) =>
     [name, { itemSize, array: new Float32Array(indices.length * itemSize) }]));
   parents.forEach((parent, face) => {
+    if (face % 256 === 0) progress?.((changed.length / 3 + face) / tasks);
     const incoming = parent < 0 && projected ? projected : appearance;
     const from = parent < 0 ? -1 - parent : parent;
     materials[face] = incoming.materials[from];

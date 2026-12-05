@@ -482,6 +482,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const limit = useMemo(() => data ? Math.max(...bounds(data).getSize(new Vector3()).toArray()) : size, [data, size]);
   const meshOperation = (operation: Operation) => { if (data) perform(data, operation); };
   const currentMelt = meltPreview?.settings === melt ? meltPreview.result : undefined;
+  const groundY = useMemo(() => stage === 'tinker' && inflation.ground && inflation.volume !== 100 && data
+    ? bounds(data).min.y : undefined, [stage, inflation.ground, inflation.volume, data]);
   const currentInflation = inflationPreview?.settings === inflation ? inflationPreview.result.inflation : undefined;
   const displayBricks = (stage === 'tinker' && showBricks) || (stage === 'export' && exportBricks) ? bricks : undefined;
   const brickAssembly = useMemo(() => bricks && (bricks.assembly ?? planBrickAssembly(bricks)), [bricks]);
@@ -491,11 +493,13 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const renderSource = stage === 'pose' || !data;
   const disabled = !!pending || !data;
   const number = new Intl.NumberFormat(language);
-  const showSteps = pending === 'melt' || pending === 'inflate';
-  const meltProgress = workProgress?.phase && workProgress.phases
-    ? (workProgress.phase - 1 + (workProgress.fraction ?? 0)) / workProgress.phases : undefined;
-  const meltStatus = [
-    t('Melt preview {amount}%', { amount: melt.amount }),
+  const progressTitle = pending === 'melt' ? t('Melt preview {amount}%', { amount: melt.amount }) :
+    pending === 'simplify' ? t('Simplify') : pending === 'auto-repair' ? t('Repair for printing') : undefined;
+  const showSteps = !!progressTitle || pending === 'inflate';
+  const stageProgress = workProgress?.phase && workProgress.phases
+    ? (workProgress.phase - 1 + (workProgress.phaseFraction ?? workProgress.fraction ?? 0)) / workProgress.phases : undefined;
+  const stageStatus = [
+    progressTitle,
     workProgress?.phase && workProgress.phases && t('Stage {step}/{total}', { step: workProgress.phase, total: workProgress.phases }),
     workProgress?.attempt && workProgress.attempt > 1 && t('Pass {pass}', { pass: workProgress.attempt }),
   ].filter(Boolean).join(' · ');
@@ -742,6 +746,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
                 onChange={event => changeInflation({ ...inflation, rebuild: event.target.checked })}/>
               {t('Rebuild simulation mesh')}
             </label>
+            <label className="mesh-check"><input type="checkbox" checked={!!inflation.adaptive} disabled={!!pending && pending !== 'inflate'}
+              onChange={event => changeInflation({ ...inflation, adaptive: event.target.checked })}/>{t('Subdivide stretched faces')}</label>
+            <label className="mesh-check"><input type="checkbox" checked={!!inflation.ground} disabled={!!pending && pending !== 'inflate'}
+              onChange={event => changeInflation({ ...inflation, ground: event.target.checked })}/>{t('Keep above ground plane')}</label>
             <p>{inflation.rebuild ? t('Volume is relative to the rebuilt mesh. Small details and texture seams may shift.') :
               t('Try rebuilding if the original mesh barely moves.')}</p>
             {currentInflation?.limited && <p className="mesh-warning" role="status">
@@ -851,7 +859,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource} materials={stage === 'tinker' && previewMaterials ? previewMaterials.materials : compare && stage === 'prepare' ? pose?.materials : meshMaterials}
+        <Viewport groundY={groundY} pose={pose} source={renderSource} materials={stage === 'tinker' && previewMaterials ? previewMaterials.materials : compare && stage === 'prepare' ? pose?.materials : meshMaterials}
           bricks={displayBricks} assemblyStep={stage === 'tinker' ? assemblyStep : undefined}
           mesh={renderSource || displayCut || displayBricks ? undefined : repairPreview?.result.mesh ??
             (stage === 'tinker' ? stylePreview?.result.mesh ?? meltPreview?.result.mesh ?? inflationProgress?.mesh ?? inflationPreview?.result.mesh : undefined) ?? shownMesh}
@@ -870,9 +878,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
         {pending && pending !== 'inspect' && <div className={showSteps ? 'mesh-progress mesh-progress-steps' : 'mesh-progress'} role="status">
           {showSteps && <span aria-live="off">{pending === 'inflate'
             ? t('Preview volume {volume}%', { volume: formatVolume(measuredVolume) })
-            : meltStatus}
+            : stageStatus}
           </span>}
-          <progress value={pending === 'inflate' ? volumeProgress : meltProgress} aria-label={t(pending === 'inflate' ? 'Volume preview progress' : pending === 'melt' ? 'Melt preview progress' : 'Processing mesh…')}/>
+          <progress value={pending === 'inflate' ? volumeProgress : stageProgress} aria-label={t(pending === 'inflate' ? 'Volume preview progress' : pending === 'melt' ? 'Melt preview progress' : progressTitle ?? 'Processing mesh…')}/>
           {showSteps && <>
             <span aria-live="off">{t(workProgress?.label ?? 'Processing mesh…')}{workProgress?.fraction !== undefined && ` · ${Math.round(workProgress.fraction * 100)}%`}</span>
             <progress value={workProgress?.fraction} aria-label={t('Current step progress')}/>

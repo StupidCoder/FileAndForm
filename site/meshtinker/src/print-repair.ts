@@ -28,17 +28,20 @@ function planarRim(segments: Float32Array, diameter: number) {
   return true;
 }
 
-export async function repairPart(part: MeshData, checks: RepairChecks, modelSize: number) {
+export async function repairPart(part: MeshData, checks: RepairChecks, modelSize: number, report?: (label: string, fraction?: number) => void) {
   let mesh = part;
+  report?.('Checking the component surface');
   let issues = inspectMeshIssues(mesh);
   if (issues.some(issue => issue.kind === 'branching')) return;
   if (issues.some(issue => issue.kind === 'winding') || (!issues.length && checks.isInward(mesh))) {
+    report?.('Orienting surface triangles');
     try { mesh = orientMeshFaces(mesh, mesh, undefined, !issues.length); }
     catch (error) { if (error instanceof Error) return; throw error; }
     issues = inspectMeshIssues(mesh);
   }
   if (issues.some(issue => issue.kind !== 'open')) return;
   if (issues.some(issue => issue.sheet)) {
+    report?.('Closing the sheet');
     try { mesh = solidifyMeshSheet(mesh, mesh, issues.findIndex(issue => issue.sheet), Math.max(.001, modelSize * .004)).shell; }
     catch (error) { if (error instanceof Error) return; throw error; }
     return verifiedSolid(mesh, checks.isSolid) ? mesh : undefined;
@@ -47,7 +50,9 @@ export async function repairPart(part: MeshData, checks: RepairChecks, modelSize
   const point = new Vector3();
   const rim = new Box3();
   const span = bounds(mesh).getSize(new Vector3()).length();
+  const openings = issues.length;
   for (let pass = 0; issues.length && pass < 24; pass++) {
+    report?.('Patching openings', Math.max(0, 1 - issues.length / openings));
     let patched: MeshData | undefined;
     for (let i = 0; i < issues.length && !patched; i++) {
       const { loop, segments } = issues[i];
@@ -68,8 +73,10 @@ export async function repairPart(part: MeshData, checks: RepairChecks, modelSize
   if (issues.length) return;
   if (checks.isInward(mesh)) mesh = orientMeshFaces(mesh, mesh, undefined, true);
   if (!checks.isSolid(mesh)) return;
+  report?.('Checking for surface crossings');
   const crossings = selfIntersectionRegions(mesh);
   if (!crossings.length) return mesh;
+  report?.('Repairing surface crossings');
   const local = await simplifyCrossingRegions(mesh, crossings, checks.isSolid);
   if (local) return transferLocalRepair(mesh, local.indices);
   return checks.patchFolds(mesh, crossings);
@@ -77,7 +84,7 @@ export async function repairPart(part: MeshData, checks: RepairChecks, modelSize
 
 // Only rebuild touching groups. A separate component with a valid surface
 // keeps its triangles and UVs even when another group needs reconstruction.
-export function printRepairGroups(mesh: MeshData) {
+export function printRepairGroups(mesh: MeshData, progress?: (fraction: number) => void) {
   const { components } = meshComponents(mesh);
   if (components.length === 1 || components.length > 256) return [{ parts: [mesh], mesh }];
   const parts = components.map(faces => {
@@ -105,7 +112,8 @@ export function printRepairGroups(mesh: MeshData) {
   }
   const groups: Part[][] = [];
   try {
-    for (const part of parts) {
+    for (const [index, part] of parts.entries()) {
+      progress?.(index / parts.length);
       const group = [part];
       for (let i = groups.length - 1; i >= 0; i--) {
         if (groups[i].some(other => touches(part, other))) {
@@ -115,6 +123,7 @@ export function printRepairGroups(mesh: MeshData) {
       }
       groups.push(group);
     }
+    progress?.(1);
     return groups.map(group => {
       const parts = group.map(item => item.part);
       return { parts, mesh: groups.length === 1 ? mesh : parts.reduce(combineMeshParts) };

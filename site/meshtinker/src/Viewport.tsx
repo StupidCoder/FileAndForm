@@ -242,7 +242,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       markers.children.forEach((marker, i) => { (marker as THREE.Mesh).material = jointMaterials[i === selected ? 1 : 0]; });
     },
     setObjects(pose: ModelPose | undefined, source: THREE.Material[], mesh: MeshData | undefined,
-        cut: CutMesh | undefined, solids: SolidPart[] | undefined, bricks: BrickLayout | undefined, refit: boolean, animated: boolean) {
+        cut: CutMesh | undefined, solids: SolidPart[] | undefined, bricks: BrickLayout | undefined, refit: boolean, animated: boolean, groundY?: number) {
       transform.detach();
       if (reference) scene.remove(reference);
       reference = pose?.frame;
@@ -284,7 +284,7 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
         center = box.getCenter(new THREE.Vector3());
         const gridSpan = Math.pow(10, Math.floor(Math.log10(span))) * (span < 3 * Math.pow(10, Math.floor(Math.log10(span))) ? 4 : 20);
         grid.scale.setScalar(gridSpan);
-        grid.position.set(center.x, box.min.y - span * .012, center.z);
+        grid.position.set(center.x, groundY ?? box.min.y - span * .012, center.z);
         grid.visible = true;
       } else grid.visible = false;
       if (refit) fit();
@@ -377,9 +377,9 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
   };
 }
 
-export default function Viewport({ pose, source, materials, mesh, previewPositions, cut, solids, bricks, assemblyStep, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
+export default function Viewport({ groundY, pose, source, materials, mesh, previewPositions, cut, solids, bricks, assemblyStep, issues, selectedIssue, settings, separation, size, selected, selectedSolid, title,
   resetLabel, wireLabel, failedLabel, onJoint, onPose, onSolid }: {
-  pose?: ModelPose; source?: boolean; materials?: THREE.Material[]; mesh?: MeshData; previewPositions?: Float32Array; cut?: CutMesh; solids?: SolidPart[]; settings?: CutSettings;
+  groundY?: number; pose?: ModelPose; source?: boolean; materials?: THREE.Material[]; mesh?: MeshData; previewPositions?: Float32Array; cut?: CutMesh; solids?: SolidPart[]; settings?: CutSettings;
   bricks?: BrickLayout; assemblyStep?: number;
   issues?: MeshIssue[]; selectedIssue: number;
   separation: number; size: number; selected: number; selectedSolid: number;
@@ -404,9 +404,9 @@ export default function Viewport({ pose, source, materials, mesh, previewPositio
   const animated = previewPositions !== undefined;
   useEffect(() => {
     state.current?.setObjects(source ? pose : undefined, materials ?? [], mesh, cut, solids, bricks,
-      last.current?.pose !== pose || last.current?.size !== size || last.current?.bricks?.bricks !== bricks?.bricks, animated);
+      last.current?.pose !== pose || last.current?.size !== size || last.current?.bricks?.bricks !== bricks?.bricks, animated, groundY);
     last.current = { pose, size, bricks };
-  }, [source, pose, materials, mesh, cut, solids, bricks, size, animated]);
+  }, [source, pose, materials, mesh, cut, solids, bricks, size, animated, groundY]);
   useEffect(() => state.current?.setAssemblyStep(assemblyStep), [bricks, assemblyStep]);
   useEffect(() => {
     if (previewPositions) state.current?.updatePositions(previewPositions);
