@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { BoxGeometry, ExtrudeGeometry, LatheGeometry, Shape, SphereGeometry, Vector2, Vector3 } from 'three';
+import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, LatheGeometry, Shape, SphereGeometry, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry, weld, type MeshData } from './mesh';
 import { operate, type InflationProgress } from './operations';
 import { defaultInflation } from './inflation';
+import { meltSurface } from './melt';
 import { hasSelfIntersections } from './mesh-intersections';
 import { inflationCollisions } from './inflation-collisions';
 import { subdivide } from './subdivision';
@@ -76,6 +77,36 @@ describe('MeshTinker geometry', () => {
       }
     }
     expect(bounds(input)).toEqual(original);
+  });
+
+  it('pools around each foot and lowers a raised foot rigidly until it touches the plate', () => {
+    const feet = [-16, 16].map(x => new CylinderGeometry(2, 2, 20, 32).translate(x, 10, 0));
+    const lifted = new CylinderGeometry(2, 2, 10, 32).translate(0, 14, 14);
+    const rest = weld(fromGeometry(mergeGeometries([...feet, lifted])));
+    const melt = (amount: number) => meltSurface(rest, { amount, spread: 60 }).positions;
+    const early = melt(34), later = melt(65);
+    const source = new Vector3(), result = new Vector3();
+    const radii: number[] = [];
+    let touched = false;
+    for (let i = 0; i < rest.positions.length; i += 3) {
+      source.fromArray(rest.positions, i);
+      result.fromArray(early, i);
+      if (source.y >= 9) {
+        expect(result.x).toBe(source.x);
+        expect(result.z).toBe(source.z);
+        expect(result.y).toBeCloseTo(source.y - .92 * .34 * 20, 4);
+      }
+      if (source.y === 0) {
+        const center = source.x < 0 ? -16 : 16;
+        if (Math.hypot(source.x - center, source.z) > 1)
+          radii.push(Math.hypot(result.x - center, result.z));
+        expect(result.y).toBe(0);
+      }
+      if (source.y === 9 && later[i + 1] < .01) touched = true;
+    }
+    expect(Math.min(...radii)).toBeGreaterThan(2.5);
+    expect(Math.max(...radii) / Math.min(...radii)).toBeLessThan(1.15);
+    expect(touched).toBe(true);
   });
 
   it('keeps a narrow gap open when the two melted surfaces have different triangulations', async () => {

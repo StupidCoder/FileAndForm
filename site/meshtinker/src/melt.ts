@@ -2,6 +2,7 @@ import { Box3, Vector3 } from 'three';
 import { bounds, type MeshData } from './mesh';
 import { defaultSubdivision, subdivide, subdivideAppearance } from './subdivision';
 import { crossingFaces, selfIntersectionRegions, hasSelfIntersections } from './mesh-intersections';
+import { meltFootprint } from './melt-footprint';
 import { refineCrossingFaces } from './refine-crossings';
 import { recalculateNormals } from './recalculate-normals';
 
@@ -34,7 +35,7 @@ function refineLongFaces(input: MeshData, span: number) {
   return mesh;
 }
 
-function meltTightRegions(mesh: MeshData, melted: MeshData, span: number, floor: number,
+function meltTightRegions(mesh: MeshData, melted: MeshData, span: number, floor: number, drop: number,
   meltPoint: (point: Vector3, out: Vector3) => Vector3) {
   // Fit a single affine deformation across each tight clearance. Both surfaces
   // then move together, including thin triangles with different diagonals.
@@ -62,6 +63,7 @@ function meltTightRegions(mesh: MeshData, melted: MeshData, span: number, floor:
     const positions = melted.positions.slice();
     for (let i = 0; i < positions.length; i += 3) {
       p.fromArray(mesh.positions, i);
+      if (positions[i] === p.x && positions[i + 2] === p.z && positions[i + 1] === Math.fround(p.y - drop)) continue;
       for (const { center, anchor, target, axes, radius } of patches) {
         offset.subVectors(p, center);
         const t = Math.min(1, Math.max(0, 2 - offset.length() / (radius * range)));
@@ -80,26 +82,27 @@ export function meltSurface(input: MeshData, settings: MeltSettings): MeshData {
   const amount = Math.max(0, Math.min(1, settings.amount / 100));
   const spread = Math.max(0, Math.min(1, settings.spread / 100));
   if (!amount) return input;
-  const { min, max } = bounds(input);
+  const box = bounds(input);
+  const { min, max } = box;
   const height = max.y - min.y;
   if (!(height > 0)) throw Error('Melt needs a model with some height.');
-  const cx = (min.x + max.x) / 2, cz = (min.z + max.z) / 2;
   const width = Math.max(max.x - min.x, max.z - min.z, height * .05);
+  const drop = .92 * amount * height;
+  const footprint = meltFootprint(input, box, drop, amount, spread);
   function meltPoint(point: Vector3, out: Vector3) {
-    const x = point.x - cx, z = point.z - cz;
-    const h = (point.y - min.y) / height;
-    // The heat front rises from the floor. Above it the model settles almost
-    // rigidly, while softened layers retain a small, positive thickness.
-    const heat = 1.02 + .1 * Math.sin((4 * x + 2 * z) / width) + .07 * Math.sin((3 * z - 5 * x) / width);
-    const front = amount * heat, blend = .18 * amount;
-    const y = .14 * h + .86 * softHinge(h - front, blend);
-    // Spread only the material near the floor. Broad lobes give the puddle an
-    // uneven rim. Along each horizontal ray the radial map stays increasing.
-    const angle = Math.atan2(z, x);
-    const lobes = 1 + .21 * Math.sin(3 * angle + .6) + .13 * Math.sin(5 * angle - .9);
-    const pool = 1 / (1 + (y / (.055 + .105 * amount)) ** 2);
-    const scale = 1 + 2.25 * spread * amount * lobes * pool;
-    return out.set(cx + x * scale, min.y + height * y, cz + z * scale);
+    const h = point.y - min.y;
+    // Each low feature settles rigidly across its own clearance. Once it
+    // touches, it can compress and pool while the upper model keeps settling.
+    const base = Math.min(footprint.clearance(point), Math.max(0, h));
+    const contact = drop - base;
+    if (contact <= 0) return out.set(point.x, point.y - drop, point.z);
+    const front = contact / .86, blend = .12 * contact;
+    const aboveBase = h - base;
+    if (aboveBase >= front + blend) return out.set(point.x, point.y - drop, point.z);
+    const y = .14 * aboveBase + .86 * softHinge(aboveBase - front, blend);
+    out.set(point.x, min.y + y, point.z);
+    footprint.flow?.(out, Math.max(0, y));
+    return out;
   }
 
   function deform(mesh: MeshData) {
@@ -118,7 +121,9 @@ export function meltSurface(input: MeshData, settings: MeltSettings): MeshData {
   // field. Split those faces in rest space and sample the field at the new
   // midpoints. Neighbours share the split edges to keep the surface closed.
   let rest = mesh;
-  for (let pass = 0; pass < 4 && faces.size <= maxFacesPerPass; pass++) {
+  const initialCrossings = faces.size;
+  for (let pass = 0; pass < 8 && faces.size <= maxFacesPerPass; pass++) {
+    if (pass >= 4 && faces.size >= initialCrossings) break;
     rest = refineCrossingFaces(rest, faces);
     const candidate = deform(rest);
     faces = crossingFaces(candidate, maxFacesPerPass);
@@ -126,7 +131,7 @@ export function meltSurface(input: MeshData, settings: MeltSettings): MeshData {
   }
   // Very thin facets can reach floating-point precision before refinement
   // separates them. Start from the original tessellation for the local fit.
-  const fitted = meltTightRegions(mesh, melted, span, min.y, meltPoint);
+  const fitted = meltTightRegions(mesh, melted, span, min.y, drop, meltPoint);
   if (fitted) return recalculateNormals(fitted, 65);
   throw Error('This melt folds the surface through itself. Reduce the melt amount or puddle spread.');
 }
