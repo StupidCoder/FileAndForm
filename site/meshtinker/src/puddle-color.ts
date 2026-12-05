@@ -1,4 +1,4 @@
-import { Triangle, Vector3 } from 'three';
+import { Color, Triangle, Vector3 } from 'three';
 import { sampleSurfaceColors, type BrickMaterialSample } from './brickify';
 import { bounds, type MeshData } from './mesh';
 import { faceAt, type RepairTexture } from './repair-textures';
@@ -43,6 +43,26 @@ export function puddleColor(source: MeshData, meltLine: number, materials: Brick
     }
     pixels.set([r / weight, g / weight, b / weight, 255], 4 * (y * width + x));
   }
-  const texture: RepairTexture = { material: materials.length, width, height: width, pixels, atlas: true, wax: true };
-  return { texture, u, v };
+  // Reserve a white texel for the collar. Its vertex colours can then
+  // interpolate from sampled model colour to the liquid in the same material.
+  const stride = width + 2;
+  const atlas = new Uint8ClampedArray(stride * width * 4).fill(255);
+  for (let row = 0; row < width; row++) atlas.set(pixels.subarray(row * width * 4, (row + 1) * width * 4), row * stride * 4);
+  const texture: RepairTexture = { material: materials.length, width: stride, height: width, pixels: atlas, atlas: true, wax: true };
+  const clampPixel = (n: number) => Math.min(width - 1, Math.max(0, n));
+  const texel = new Color();
+  function waxColor(point: Vector3, target: Color) {
+    const x = u(point.x) * width - .5, y = v(point.z) * width - .5;
+    const col = Math.floor(x), row = Math.floor(y);
+    target.setRGB(0, 0, 0);
+    for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
+      const k = 4 * (clampPixel(row + j) * width + clampPixel(col + i));
+      const weight = (i ? x - col : 1 - (x - col)) * (j ? y - row : 1 - (y - row));
+      texel.setHex((pixels[k] << 16) | (pixels[k + 1] << 8) | pixels[k + 2]);
+      target.add(texel.multiplyScalar(weight));
+    }
+    return target;
+  }
+  return { texture, materials, waxColor, whiteU: (stride - .5) / stride,
+    u: (x: number) => (clampPixel(u(x) * width - .5) + .5) / stride, v };
 }

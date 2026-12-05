@@ -24,7 +24,7 @@ export function materialsWithRepairTextures(materials: Material[], patches: read
       texture.colorSpace = SRGBColorSpace;
       texture.minFilter = texture.magFilter = LinearFilter;
       texture.needsUpdate = true;
-      const material = wax ? new MeshStandardMaterial({ name: 'Molten wax', map: texture, roughness: .48 }) : new MeshBasicMaterial({ map: texture });
+      const material = wax ? new MeshStandardMaterial({ name: 'Molten wax', vertexColors: true, map: texture, roughness: .48 }) : new MeshBasicMaterial({ map: texture });
       result[index] = material;
       copies.push({ material, texture });
       continue;

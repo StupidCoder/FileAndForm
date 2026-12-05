@@ -141,6 +141,41 @@ describe('MeshTinker geometry', () => {
     }
   });
 
+  it('rolls the puddle rim, flares the surviving body and fades its colour through the join', async () => {
+    const cylinder = new CylinderGeometry(10, 10, 40, 48, 16).translate(0, 20, 0);
+    const input = fromGeometry(cylinder);
+    input.appearance = surfaceAppearance(cylinder, input.indices);
+    input.appearance.materials.forEach((_, face, materials) => {
+      const corners = input.indices.subarray(face * 3, face * 3 + 3);
+      materials[face] = corners.every(id => input.positions[3 * id + 1] >= 20) ? 1 : 0;
+    });
+    const result = await operate(input, { kind: 'melt', settings: { amount: 50, spread: 75 },
+      materials: [{ color: [0, 0, 1], vertexColors: false }, { color: [1, 0, 0], vertexColors: false }] });
+    if (result.kind !== 'mesh') throw Error('Expected molten geometry');
+    expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 1 });
+    const { indices, positions, appearance } = result.mesh;
+    const edge = bounds(result.mesh).max.x;
+    const triangle = new Triangle(), hit = new Vector3();
+    function topAt(x: number) {
+      const ray = new Ray(new Vector3(x, 30, .11), new Vector3(0, -1, 0));
+      let highest = -Infinity;
+      for (let k = 0; k < indices.length; k += 3) {
+        triangle.a.fromArray(positions, indices[k] * 3);
+        triangle.b.fromArray(positions, indices[k + 1] * 3);
+        triangle.c.fromArray(positions, indices[k + 2] * 3);
+        if (ray.intersectTriangle(triangle.a, triangle.b, triangle.c, false, hit)) highest = Math.max(highest, hit.y);
+      }
+      return highest;
+    }
+    const heights = [10.25, 12, 14, edge - 1.5, edge - .2].map(topAt);
+    expect(heights.every(Number.isFinite)).toBe(true);
+    for (let i = 1; i < heights.length; i++) expect(heights[i - 1] - heights[i]).toBeGreaterThan(.1);
+    const colors = appearance!.attributes.color.array;
+    expect(indices.some((_, k) => appearance!.materials[Math.floor(k / 3)] === 2 &&
+      colors[3 * k] > .2 && colors[3 * k + 1] < .01 && colors[3 * k + 2] > .2)).toBe(true);
+    expect(appearance!.materials).toContain(1);
+  });
+
   it('keeps a narrow gap open when the two melted surfaces have different triangulations', async () => {
     const left = new BoxGeometry(10, 30, 30).translate(-5.02, 0, 0);
     const right = new BoxGeometry(10, 35, 30, 1, 7, 3).translate(5.02, 2.5, 0);

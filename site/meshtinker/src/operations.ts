@@ -369,9 +369,9 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         const box = bounds(source);
         const line = box.min.y + (box.max.y - box.min.y) * operation.settings.amount / 100;
         const color = source.appearance && operation.materials?.length ? puddleColor(source, line, operation.materials) : undefined;
-        // Resampling moves the lattice away from grazing edges. A planar join
-        // handles contacts too fine for either rounded surface.
-        for (const resolution of [160, 200, undefined]) {
+        // Retry grazing contacts on a different lattice, then reconstruct the
+        // continuous liquid and body together if their Boolean seam fails.
+        for (const resolution of [160, 200, 192, undefined]) {
           const puddle = moltenPuddle(module, body, source, id, operation.settings, color, resolution);
           const result = await printablePuddle(module, puddle, make, isSolid);
           if (result) return { kind: 'mesh', mesh: recalculateNormals(result, 65),
