@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry, weld, type MeshData } from './mesh';
 import { operate, type InflationProgress } from './operations';
 import { defaultInflation } from './inflation';
+import { hasSelfIntersections } from './mesh-intersections';
 import { inflationCollisions } from './inflation-collisions';
 import { subdivide } from './subdivision';
 import { surfaceAppearance } from './surface-geometry';
@@ -75,6 +76,21 @@ describe('MeshTinker geometry', () => {
       }
     }
     expect(bounds(input)).toEqual(original);
+  });
+
+  it('keeps a narrow gap open when the two melted surfaces have different triangulations', async () => {
+    const left = new BoxGeometry(10, 30, 30).translate(-5.02, 0, 0);
+    const right = new BoxGeometry(10, 35, 30, 1, 7, 3).translate(5.02, 2.5, 0);
+    const geometry = mergeGeometries([left, right], true);
+    const input = fromGeometry(geometry);
+    input.appearance = surfaceAppearance(geometry, input.indices);
+    const result = await operate(input, { kind: 'melt', settings: { amount: 78, spread: 100 } });
+    if (result.kind !== 'mesh') throw Error('Expected melted geometry');
+    expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 2 });
+    expect(hasSelfIntersections(result.mesh)).toBe(false);
+    expect(new Set(result.mesh.appearance!.materials)).toEqual(new Set([0, 1]));
+    expect(result.mesh.appearance!.attributes.uv.array.length).toBe(result.mesh.indices.length * 2);
+    expect(bounds(result.mesh).max.y).toBeLessThan(3);
   });
 
   it('inflates and deflates a closed mesh while retaining its topology and UVs', async () => {

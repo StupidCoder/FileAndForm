@@ -680,6 +680,21 @@ try {
     await expect(controls.button('Apply deformation')).toBeEnabled({ timeout: 60000 });
     await expect(local.getByText('Preview volume 500%', { exact: true })).toBeVisible();
     await local.screenshot({ path: `${artifacts}/meshtinker-kinopio-inflated.png` });
+    await controls.button('Reset preview').click();
+    await openPanels(local, 'Melt');
+    for (const amount of [45, 70, 100]) {
+      await setRange(local.getByRole('slider', { name: 'Melt amount (%)' }), amount);
+      await expect(controls.button('Apply melt')).toBeEnabled({ timeout: 30000 });
+    }
+    await controls.button('Apply melt').click();
+    await controls.tab('Prepare').click();
+    await openPanels(local, 'Mesh condition');
+    await expect(local.getByText('One closed solid', { exact: true })).toBeVisible();
+    await controls.button('Inspect problems').click();
+    await expect(local.getByText('No mesh problems or self-intersections found.')).toBeVisible();
+    await controls.tab('Export').click();
+    const melted = glbContents((await download(local, 'Download GLB')).data);
+    assert.ok(melted.json.images.length >= 1);
     await local.close();
   }
   assert.deepEqual(errors, []);

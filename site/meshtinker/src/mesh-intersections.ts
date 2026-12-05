@@ -27,6 +27,19 @@ export function hasSelfIntersections(mesh: MeshData) {
   finally { search?.dispose(); }
 }
 
+export function crossingFaces(mesh: MeshData, limit: number) {
+  const search = meshCrossingSearch(mesh);
+  const faces = new Set<number>();
+  try {
+    search?.findCrossings((first, second) => {
+      faces.add(first);
+      faces.add(second);
+      return faces.size > limit;
+    });
+  } finally { search?.dispose(); }
+  return faces;
+}
+
 export function selfIntersectionRegions(mesh: MeshData): CrossingRegion[] {
   const search = meshCrossingSearch(mesh);
   if (!search) return [];

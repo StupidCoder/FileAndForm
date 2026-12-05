@@ -361,8 +361,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       const painted = sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces) : mesh;
       const melted = meltSurface(painted, operation.settings);
       const diagnostics = inspect(melted);
-      if ((diagnostics.solids === null && usable(solid ?? make(mesh))) ||
-          (hasSelfIntersections(melted) && !hasSelfIntersections(mesh)))
+      if (diagnostics.solids === null && usable(solid ?? make(mesh)))
         throw Error('This melt folds the surface through itself. Reduce the melt amount or puddle spread.');
       return { kind: 'mesh', mesh: melted, diagnostics };
     }
