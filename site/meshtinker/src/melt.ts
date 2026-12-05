@@ -6,8 +6,8 @@ import { meltFootprint } from './melt-footprint';
 import { refineCrossingFaces } from './refine-crossings';
 import { recalculateNormals } from './recalculate-normals';
 
-export type MeltSettings = { amount: number; spread: number };
-export const defaultMelt: MeltSettings = { amount: 0, spread: 65 };
+export type MeltSettings = { amount: number; spread: number; fusePuddle?: boolean };
+export const defaultMelt: MeltSettings = { amount: 0, spread: 65, fusePuddle: true };
 
 // A rounded hinge with slope zero below the transition and one above it.
 function softHinge(value: number, width: number) {

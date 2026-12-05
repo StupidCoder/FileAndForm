@@ -17,6 +17,8 @@ import { bakeRepairTextures, type RepairMaterialSample, type RepairTexture } fro
 import { bakeRepairAtlas } from './repair-atlas';
 import { followsVisibleSurface } from './repair-fidelity';
 import { meltSurface, type MeltSettings } from './melt';
+import { puddleColor } from './puddle-color';
+import { moltenPuddle, printablePuddle, resolvePuddleSeam } from './molten-puddle';
 import { alphaWrap } from './alpha-wrap';
 
 export type Operation = { kind: 'inspect' } |
@@ -33,7 +35,7 @@ export type Operation = { kind: 'inspect' } |
   { kind: 'subdivide'; settings?: SubdivisionSettings } |
   { kind: 'normals'; crease: number } |
   { kind: 'inflate'; settings: InflationSettings } |
-  { kind: 'melt'; settings: MeltSettings } |
+  { kind: 'melt'; settings: MeltSettings; materials?: BrickMaterialSample[] } |
   { kind: 'brickify'; settings: BrickSettings; materials: BrickMaterialSample[] } |
   { kind: 'cut'; settings: CutSettings } |
   { kind: 'restore'; prepared?: MeshData; cut?: CutSettings };
@@ -359,6 +361,29 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
     }
     if (operation.kind === 'melt') {
       const painted = sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces) : mesh;
+      if (operation.settings.fusePuddle !== false && operation.settings.amount > 0) {
+        let source = painted;
+        const id = source.appearance ? module.Manifold.reserveIDs(1) : undefined;
+        let body = make(source, id);
+        if (!usable(body)) throw Error('Repair the mesh in Prepare before fusing a puddle.');
+        const box = bounds(source);
+        const line = box.min.y + (box.max.y - box.min.y) * operation.settings.amount / 100;
+        const color = source.appearance && operation.materials?.length ? puddleColor(source, line, operation.materials) : undefined;
+        // Resampling moves the lattice away from grazing edges. A planar join
+        // handles contacts too fine for either rounded surface.
+        for (const resolution of [160, 200, undefined]) {
+          const puddle = moltenPuddle(module, body, source, id, operation.settings, color, resolution);
+          const result = await printablePuddle(module, puddle, make, isSolid);
+          if (result) return { kind: 'mesh', mesh: recalculateNormals(result, 65),
+            diagnostics: inspect(result), repairTextures: color && [color.texture] };
+          if (resolution === 160 && hasSelfIntersections(source)) {
+            const repaired = await resolvePuddleSeam(module, source, make, isSolid);
+            const repairedSolid = repaired && make(repaired, id);
+            if (repaired && usable(repairedSolid)) { source = repaired; body = repairedSolid; }
+          }
+        }
+        throw Error('Could not join the puddle cleanly. Try adjusting the melt amount or puddle spread.');
+      }
       const melted = meltSurface(painted, operation.settings);
       const diagnostics = inspect(melted);
       if (diagnostics.solids === null && usable(solid ?? make(mesh)))

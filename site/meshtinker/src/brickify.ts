@@ -36,8 +36,8 @@ export const legoBrickColors = [
 ] as const;
 const fallbackColor = 0x1e5aa8;
 
-function sampleSurfaceColors(mesh: MeshData, materials: BrickMaterialSample[], tree?: MeshBVH) {
-  if (!mesh.appearance || !materials.length || !tree) return () => fallbackColor;
+export function sampleSurfaceColors(mesh: MeshData, materials: BrickMaterialSample[], tree?: MeshBVH) {
+  if (!mesh.appearance || !materials.length) return () => fallbackColor;
   const { appearance } = mesh;
   const hit = {} as HitPointInfo;
   const triangle = new Triangle(), weights = new Vector3();
@@ -59,9 +59,9 @@ function sampleSurfaceColors(mesh: MeshData, materials: BrickMaterialSample[], t
     return MathUtils.clamp(value, 0, 1);
   }
 
-  return (point: Vector3) => {
-    if (!tree.closestPointToPoint(point, hit)) return fallbackColor;
-    const face = hit.faceIndex, material = materials[appearance.materials[face]];
+  return (point: Vector3, knownFace?: number) => {
+    if (knownFace === undefined && !tree?.closestPointToPoint(point, hit)) return fallbackColor;
+    const face = knownFace ?? hit.faceIndex, material = materials[appearance.materials[face]];
     if (!material) return fallbackColor;
     color.setRGB(...material.color);
     const map = material.map, uvName = map?.channel ? `uv${map.channel}` : 'uv';
@@ -71,7 +71,7 @@ function sampleSurfaceColors(mesh: MeshData, materials: BrickMaterialSample[], t
       triangle.a.fromArray(mesh.positions, mesh.indices[face * 3] * 3);
       triangle.b.fromArray(mesh.positions, mesh.indices[face * 3 + 1] * 3);
       triangle.c.fromArray(mesh.positions, mesh.indices[face * 3 + 2] * 3);
-      if (triangle.getBarycoord(hit.point, weights)) {
+      if (triangle.getBarycoord(knownFace === undefined ? hit.point : point, weights)) {
         if (hasVertexColor) color.multiply(textureColor.setRGB(
           attributeAt('color', face, 0), attributeAt('color', face, 1), attributeAt('color', face, 2)));
         if (hasUv) {

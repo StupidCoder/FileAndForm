@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, LatheGeometry, Shape, SphereGeometry, Vector2, Vector3 } from 'three';
+import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, LatheGeometry, Shape, SphereGeometry, Triangle, Ray, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry, weld, type MeshData } from './mesh';
 import { operate, type InflationProgress } from './operations';
@@ -57,7 +57,7 @@ describe('MeshTinker geometry', () => {
     input.appearance = surfaceAppearance(geometry, input.indices);
     const original = bounds(input);
     for (const spread of [0, 100]) {
-      const result = await operate(input, { kind: 'melt', settings: { amount: 100, spread } });
+      const result = await operate(input, { kind: 'melt', settings: { amount: 100, spread, fusePuddle: false } });
       if (result.kind !== 'mesh') throw Error('Expected melted geometry');
       expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 1 });
       const box = bounds(result.mesh);
@@ -109,13 +109,45 @@ describe('MeshTinker geometry', () => {
     expect(touched).toBe(true);
   });
 
+  it('fuses submerged pieces into a level, watertight puddle and preserves a raised part', async () => {
+    const feet = [-3, 3].map((x, i) => new CylinderGeometry(2, 2, 4 + 4 * i, 32).translate(x, 2 + 2 * i, 0));
+    const raised = new BoxGeometry(2, 2, 2).translate(20, 19, 0);
+    const geometry = mergeGeometries([...feet, raised]);
+    const input = fromGeometry(geometry);
+    input.appearance = surfaceAppearance(geometry, input.indices);
+    const result = await operate(input, { kind: 'melt', settings: { amount: 65, spread: 100 },
+      materials: [{ color: [.5, .2, .1], vertexColors: false }] });
+    if (result.kind !== 'mesh') throw Error('Expected molten geometry');
+    expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 2 });
+    expect(hasSelfIntersections(result.mesh)).toBe(false);
+    expect(bounds(result.mesh).max.y).toBeCloseTo(7);
+    expect(result.repairTextures?.[0].wax).toBe(true);
+    expect(new Set(result.mesh.appearance!.materials)).toEqual(new Set([0, 1]));
+    const hit = new Vector3(), triangle = new Triangle();
+    for (const x of [-3, 0, 3]) {
+      const ray = new Ray(new Vector3(x, 20, .123), new Vector3(0, -1, 0));
+      const heights: number[] = [];
+      for (let i = 0; i < result.mesh.indices.length; i += 3) {
+        const { indices, positions } = result.mesh;
+        triangle.a.fromArray(positions, indices[i] * 3);
+        triangle.b.fromArray(positions, indices[i + 1] * 3);
+        triangle.c.fromArray(positions, indices[i + 2] * 3);
+        if (ray.intersectTriangle(triangle.a, triangle.b, triangle.c, false, hit)) heights.push(hit.y);
+      }
+      // A single solid interval, including in the former air gap.
+      expect(heights).toHaveLength(2);
+      expect(Math.min(...heights)).toBeCloseTo(0, 4);
+      expect(Math.max(...heights)).toBeCloseTo(.7, 2);
+    }
+  });
+
   it('keeps a narrow gap open when the two melted surfaces have different triangulations', async () => {
     const left = new BoxGeometry(10, 30, 30).translate(-5.02, 0, 0);
     const right = new BoxGeometry(10, 35, 30, 1, 7, 3).translate(5.02, 2.5, 0);
     const geometry = mergeGeometries([left, right], true);
     const input = fromGeometry(geometry);
     input.appearance = surfaceAppearance(geometry, input.indices);
-    const result = await operate(input, { kind: 'melt', settings: { amount: 78, spread: 100 } });
+    const result = await operate(input, { kind: 'melt', settings: { amount: 78, spread: 100, fusePuddle: false } });
     if (result.kind !== 'mesh') throw Error('Expected melted geometry');
     expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 2 });
     expect(hasSelfIntersections(result.mesh)).toBe(false);

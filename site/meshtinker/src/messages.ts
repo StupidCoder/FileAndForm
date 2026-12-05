@@ -18,6 +18,11 @@ export const t = createTranslator({ de: {
   Melt: 'Schmelzen',
   'Melt amount (%)': 'Schmelzgrad (%)',
   'Puddle spread (%)': 'Ausbreitung der Pfütze (%)',
+  'Fuse into a puddle': 'Zu einer Pfütze verschmelzen',
+  'Repair the mesh in Prepare before fusing a puddle.': 'Repariere das Netz unter Vorbereiten, um es zu einer Pfütze zu verschmelzen.',
+  'Could not join the puddle cleanly. Try adjusting the melt amount or puddle spread.':
+    'Die Pfütze ließ sich nicht sauber verbinden. Ändere den Schmelzgrad oder die Ausbreitung der Pfütze.',
+  'No material reached the plate.': 'Kein Material hat die Platte erreicht.',
   'Apply melt': 'Schmelzform übernehmen',
   'Melt needs a model with some height.': 'Zum Schmelzen braucht das Modell eine Höhe größer als null.',
   'This melt folds the surface through itself. Reduce the melt amount or puddle spread.':

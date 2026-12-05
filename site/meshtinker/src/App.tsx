@@ -114,6 +114,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const repaired = useMemo(() => pose && textures?.length ? materialsWithRepairTextures(pose.materials, textures) : undefined, [pose, textures]);
   const meshMaterials = repaired?.materials ?? pose?.materials;
   useEffect(() => () => repaired?.dispose(), [repaired]);
+  const waxTextures = meltPreview?.result.repairTextures;
+  const waxPreview = useMemo(() => meshMaterials && waxTextures?.length
+    ? materialsWithRepairTextures(meshMaterials, waxTextures) : undefined, [meshMaterials, waxTextures]);
+  useEffect(() => () => waxPreview?.dispose(), [waxPreview]);
 
   function cancelOperation() {
     request.current?.cancel();
@@ -338,9 +342,13 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     const operation = melt.amount > 0 ? { kind: 'melt' as const, settings: melt } :
       closed && inflation.volume !== 100 ? { kind: 'inflate' as const, settings: inflation } : undefined;
     if (!operation) return;
-    const timer = window.setTimeout(() => perform(data, operation), 180);
+    const timer = window.setTimeout(() => {
+      if (operation.kind === 'melt' && melt.fusePuddle !== false && meshMaterials)
+        perform(data, { ...operation, materials: sampleBrickMaterials(meshMaterials) });
+      else perform(data, operation);
+    }, 180);
     return () => window.clearTimeout(timer);
-  }, [stage, closed, data, inflation, melt]);
+  }, [stage, closed, data, inflation, melt, meshMaterials]);
 
   function resetMelt() {
     setMelt(previous => previous.amount ? { ...previous, amount: 0 } : previous);
@@ -721,6 +729,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             onChange={amount => changeMelt({ ...melt, amount })}/>
           <Range label="Puddle spread (%)" min={0} max={100} value={melt.spread} disabled={!data || (!!pending && pending !== 'melt')}
             onChange={spread => changeMelt({ ...melt, spread })}/>
+          <label className="mesh-check"><input type="checkbox" checked={melt.fusePuddle !== false}
+            disabled={!data || (!!pending && pending !== 'melt')}
+            onChange={event => changeMelt({ ...melt, fusePuddle: event.target.checked })}/>{t('Fuse into a puddle')}</label>
           <Action label="Apply melt" primary disabled={!!pending || !currentMelt}
             onClick={() => {
               if (!currentMelt) return;
@@ -791,7 +802,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource} materials={compare && stage === 'prepare' ? pose?.materials : meshMaterials}
+        <Viewport pose={pose} source={renderSource} materials={stage === 'tinker' && waxPreview ? waxPreview.materials : compare && stage === 'prepare' ? pose?.materials : meshMaterials}
           bricks={displayBricks} assemblyStep={stage === 'tinker' ? assemblyStep : undefined}
           mesh={renderSource || displayCut || displayBricks ? undefined : repairPreview?.result.mesh ??
             (stage === 'tinker' ? meltPreview?.result.mesh ?? inflationProgress?.mesh ?? inflationPreview?.result.mesh : undefined) ?? shownMesh}

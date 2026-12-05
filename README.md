@@ -119,9 +119,11 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    the simulation mesh can help when narrow seams or uneven triangles block
    movement. It can soften small details and reprojects the original textures.
    The target volume is relative to the rebuilt mesh when this option is enabled.
-   **Melt** lowers the model onto a hot plate. Each point of contact feeds a
-   local puddle while the cooler features above descend together. Adjust
-   puddle spread to control how far the softened material flows across the plate. Apply the preview to use the textured result in Cut & Connect or Export.
+   **Melt** lowers the model onto a hot plate. **Fuse into a puddle** replaces
+   submerged geometry with a flat-bottomed pool and rounds the join where the
+   model emerges. Puddle spread controls how far the liquid spreads and when
+   nearby pools meet. Turn off fusion to keep the separate surfaces of the
+   original mesh. Apply the preview to use it in Cut & Connect or Export.
 4. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
    and socket have adjustable diameter, depth, position, and radial clearance.
    MeshTinker checks for material on both sides and enough wall thickness
