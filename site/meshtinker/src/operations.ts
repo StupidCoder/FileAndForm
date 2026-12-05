@@ -18,10 +18,17 @@ import { bakeRepairAtlas } from './repair-atlas';
 import { followsVisibleSurface } from './repair-fidelity';
 import { meltSurface, type MeltSettings } from './melt';
 import { puddleColor } from './puddle-color';
+import { patchPrintFolds, spliceRebuiltRegions } from './local-surface-repair';
 import { moltenPuddle, printablePuddle, resolvePuddleSeam } from './molten-puddle';
+import { knitSkin, simplifyFabric } from './knit-skin';
+import type { KnitSettings } from './tinker-settings';
+import { paperPanels } from './papercraft';
+import { tinkerFinish } from './tinker-finish';
 import { alphaWrap } from './alpha-wrap';
 
-export type Operation = { kind: 'inspect' } |
+export type SurfaceStyle = { kind: 'papercraft'; settings: { size: number } } | { kind: 'knit'; settings: KnitSettings };
+
+export type Operation = (SurfaceStyle & { materials: BrickMaterialSample[] }) | { kind: 'inspect' } |
   { kind: 'solids' } |
   { kind: 'merge' } |
   { kind: 'issues' } |
@@ -67,7 +74,7 @@ function loadKernel() {
   return kernel;
 }
 
-function readMesh(model: Manifold, source?: MeshData, sourceId?: number): MeshData {
+function readMesh(model: Manifold, source?: MeshData, sourceId?: number, projectNew = false): MeshData {
   const { vertProperties, triVerts, faceID, runIndex, runOriginalID } = model.getMesh();
   const mesh = { positions: vertProperties, indices: triVerts };
   if (!source?.appearance || sourceId === undefined) return mesh;
@@ -77,7 +84,7 @@ function readMesh(model: Manifold, source?: MeshData, sourceId?: number): MeshDa
     const start = runIndex[run] / 3, end = runIndex[run + 1] / 3;
     parents.set(faceID.subarray(start, end), start);
   });
-  return transferAppearance(source, mesh, parents);
+  return transferAppearance(source, mesh, parents, projectNew);
 }
 
 function solidRegions(shells: Manifold[]) {
@@ -292,10 +299,16 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       const { mesh: original, patches } = bakeRepairTextures(painted, materials);
       const size = bounds(mesh).getSize(new Vector3());
       const span = Math.max(size.x, size.y, size.z);
-      const checks = { isSolid, isInward: (mesh: MeshData) => {
-        const model = make(mesh);
-        return !!model && model.status() === 'NoError' && model.volume() < 0;
-      } };
+      const printablePatch = (candidate: MeshData) => valid(weld(candidate)) && valid(candidate);
+      const checks = {
+        isSolid,
+        patchFolds: (part: MeshData, regions: ReturnType<typeof selfIntersectionRegions>) =>
+          patchPrintFolds(module, part, regions, span, make, (body, id) => readMesh(body, part, id, true), printablePatch),
+        isInward: (mesh: MeshData) => {
+          const model = make(mesh);
+          return !!model && model.status() === 'NoError' && model.volume() < 0;
+        },
+      };
       const result = (mesh: MeshData, printRepair: PrintRepairMethod): Result =>
         ({ kind: 'mesh', mesh, diagnostics: inspect(mesh), printRepair, repairTextures: patches.length ? patches : undefined });
       async function mergeClosed(source: MeshData) {
@@ -318,6 +331,17 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       if (closed) return result(closed, 'local');
 
       let method: PrintRepairMethod = 'local';
+      async function rebuildDamagedPart(part: MeshData) {
+        const rebuilt = await reconstruct(part, detail, false, true);
+        if (!rebuilt) return;
+        if (isSolid(part)) {
+          const donor = make(rebuilt.mesh);
+          const hybrid = donor && spliceRebuiltRegions(module, part, donor, span, make,
+            (body, id) => readMesh(body, part, id, true), selfIntersectionRegions(part), printablePatch);
+          if (hybrid) return { mesh: hybrid, method: 'local' as const };
+        }
+        return { mesh: paintReconstruction(part, rebuilt.mesh, materials, patches), method: rebuilt.method };
+      }
       async function repairGroup(group: ReturnType<typeof printRepairGroups>[number]) {
         const exact = await mergeClosed(group.mesh);
         if (exact) return exact;
@@ -328,10 +352,10 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
           const fixed = await repairPart(part, checks, span);
           if (fixed) { repaired.push(fixed); continue; }
           if (group.parts.length === 1) break;
-          const rebuilt = await reconstruct(part, detail, false, true);
+          const rebuilt = await rebuildDamagedPart(part);
           if (!rebuilt) break;
-          repaired.push(paintReconstruction(part, rebuilt.mesh, materials, patches));
-          partMethod = rebuilt.method;
+          repaired.push(rebuilt.mesh);
+          if (rebuilt.method !== 'local') partMethod = rebuilt.method;
         }
         if (repaired.length === group.parts.length) {
           const joined = await mergeClosed(repaired.reduce(combineMeshParts));
@@ -341,10 +365,10 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
           }
         }
         patches.length = patchStart;
-        const rebuilt = await reconstruct(group.mesh, detail, false, true);
+        const rebuilt = await rebuildDamagedPart(group.mesh);
         if (!rebuilt) return;
-        method = rebuilt.method;
-        return paintReconstruction(group.mesh, rebuilt.mesh, materials, patches);
+        if (rebuilt.method !== 'local') method = rebuilt.method;
+        return rebuilt.mesh;
       }
       const groups = printRepairGroups(original);
       const parts: MeshData[] = [];
@@ -354,10 +378,35 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         parts.push(repaired);
       }
       if (parts.length === groups.length) {
-        const joined = await mergeClosed(parts.reduce(combineMeshParts));
+        const assembled = parts.reduce(combineMeshParts);
+        const joined = await mergeClosed(assembled);
         if (joined) return result(joined, method);
+        // Rechecking independently repaired parts at the full model's scale can
+        // reveal a grazing contact that passed the individual shell checks.
+        if (parts.length > 1 && isSolid(assembled)) {
+          const crossings = selfIntersectionRegions(assembled);
+          if (crossings.length) {
+            const local = await simplifyCrossingRegions(assembled, crossings, candidate => valid(weld(candidate)));
+            if (local) return result(transferLocalRepair(assembled, local.indices), method);
+            const patched = checks.patchFolds(assembled, crossings);
+            if (patched) return result(patched, method);
+          }
+        }
       }
       throw Error('Could not repair this mesh while preserving its shape. Try a local repair or adjust Rebuild solid.');
+    }
+    if (operation.kind === 'papercraft' || operation.kind === 'knit') {
+      let styled: MeshData;
+      if (operation.kind === 'papercraft') {
+        styled = await paperPanels(module, mesh, operation.settings.size, candidate => valid(weld(candidate)));
+      } else {
+        const settings = operation.settings;
+        const fabric = knitSkin(module, mesh, settings);
+        const span = Math.max(...bounds(mesh).getSize(new Vector3()).toArray());
+        styled = await simplifyFabric(fabric, span * settings.size / 100 * .022, valid);
+      }
+      const painted = tinkerFinish(input, styled, operation.materials, operation.kind === 'papercraft' ? 'paper' : 'yarn');
+      return { kind: 'mesh', ...painted, diagnostics: inspect(styled) };
     }
     if (operation.kind === 'melt') {
       const painted = sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces) : mesh;

@@ -8,7 +8,8 @@ import { hasSelfIntersections, selfIntersectionRegions, simplifyCrossingRegions 
 import { transferLocalRepair } from './transfer-appearance';
 
 export type PrintRepairMethod = 'local' | 'wrap' | 'rebuild';
-export type RepairChecks = { isSolid: (mesh: MeshData) => boolean; isInward: (mesh: MeshData) => boolean };
+export type RepairChecks = { isSolid: (mesh: MeshData) => boolean; isInward: (mesh: MeshData) => boolean;
+  patchFolds: (mesh: MeshData, regions: ReturnType<typeof selfIntersectionRegions>) => MeshData | undefined };
 
 export function verifiedSolid(mesh: MeshData, isSolid: RepairChecks['isSolid']) {
   const { open, branching } = edgeIssues(mesh);
@@ -71,6 +72,7 @@ export async function repairPart(part: MeshData, checks: RepairChecks, modelSize
   if (!crossings.length) return mesh;
   const local = await simplifyCrossingRegions(mesh, crossings, checks.isSolid);
   if (local) return transferLocalRepair(mesh, local.indices);
+  return checks.patchFolds(mesh, crossings);
 }
 
 // Only rebuild touching groups. A separate component with a valid surface

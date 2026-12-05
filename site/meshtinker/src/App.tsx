@@ -10,12 +10,13 @@ import { loadModelSelection, modelSourceName, type PreparedModel } from '../../s
 import { bounds, type CutSettings, type MeshData } from './mesh';
 import { runMeshOperation } from './mesh-client';
 import { t } from './messages';
-import type { Diagnostics, IssueReport, Operation, Result, SolidPart } from './operations';
+import type { Diagnostics, IssueReport, Operation, Result, SolidPart, SurfaceStyle } from './operations';
 import { applyPose, bakePose, createPose, pairedJoint, type ModelPose, type PoseEdits } from './pose';
 import { restoreProject, saveProject, type CutMesh, type Project, type WorkingMesh } from './storage';
 import Viewport from './Viewport';
 import IssueInspector from './IssueInspector';
 import { defaultSubdivision } from './subdivision';
+import { defaultKnit, defaultPaper } from './tinker-settings';
 import { defaultMelt, type MeltSettings } from './melt';
 import { defaultInflation, inflationVolumeRange, type InflationSettings } from './inflation';
 import { brickDetailRange, defaultBrickSettings, type BrickLayout } from './brickify';
@@ -72,6 +73,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [issueInspection, setIssueInspection] = useState<{ mesh: MeshData; report: IssueReport }>();
   const [selectedIssue, setSelectedIssue] = useState(-1);
   const [repairPreview, setRepairPreview] = useState<{ kind: 'solidify' | 'repair-intersections'; result: WorkingMesh }>();
+  const [paper, setPaper] = useState(defaultPaper);
+  const [knit, setKnit] = useState(defaultKnit);
+  const [stylePreview, setStylePreview] = useState<{ kind: SurfaceStyle['kind']; result: WorkingMesh }>();
   const [melt, setMelt] = useState(defaultMelt);
   const [meltPreview, setMeltPreview] = useState<{ settings: MeltSettings; result: WorkingMesh }>();
   const [inflation, setInflation] = useState(defaultInflation);
@@ -114,10 +118,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const repaired = useMemo(() => pose && textures?.length ? materialsWithRepairTextures(pose.materials, textures) : undefined, [pose, textures]);
   const meshMaterials = repaired?.materials ?? pose?.materials;
   useEffect(() => () => repaired?.dispose(), [repaired]);
-  const waxTextures = meltPreview?.result.repairTextures;
-  const waxPreview = useMemo(() => meshMaterials && waxTextures?.length
-    ? materialsWithRepairTextures(meshMaterials, waxTextures) : undefined, [meshMaterials, waxTextures]);
-  useEffect(() => () => waxPreview?.dispose(), [waxPreview]);
+  const previewTextures = (stylePreview ?? meltPreview)?.result.repairTextures;
+  const previewMaterials = useMemo(() => meshMaterials && previewTextures?.length
+    ? materialsWithRepairTextures(meshMaterials, previewTextures) : undefined, [meshMaterials, previewTextures]);
+  useEffect(() => () => previewMaterials?.dispose(), [previewMaterials]);
 
   function cancelOperation() {
     request.current?.cancel();
@@ -127,6 +131,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
   function invalidateGeometry() {
     cancelOperation();
+    setPaper(defaultPaper);
+    setKnit(defaultKnit);
+    setStylePreview(undefined);
     setMelt(defaultMelt);
     setMeltPreview(undefined);
     setInflation(defaultInflation);
@@ -249,6 +256,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
 
   function commitMesh(result: WorkingMesh) {
+    setStylePreview(undefined);
     setBricks(undefined);
     setMeshHistory(history => [...history.slice(-3), working]);
     const { report, mesh, diagnostics, patchOverlapsSolid, smoothingLimited, printRepair } = result;
@@ -303,6 +311,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       }
       if (result.kind === 'mesh') {
         if (operation.kind === 'solidify' || operation.kind === 'repair-intersections') setRepairPreview({ kind: operation.kind, result });
+        else if (operation.kind === 'papercraft' || operation.kind === 'knit') setStylePreview({ kind: operation.kind, result });
         else if (operation.kind === 'melt') setMeltPreview({ settings: operation.settings, result });
         else if (operation.kind === 'inflate') setInflationPreview({ settings: operation.settings, result });
         else commitMesh(result);
@@ -355,6 +364,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setMeltPreview(undefined);
   }
   function changeMelt(settings: MeltSettings) {
+    setStylePreview(undefined);
     if (pending === 'melt') cancelOperation();
     setInflation(previous => previous.volume === 100 ? previous : { ...previous, volume: 100 });
     setInflationPreview(undefined);
@@ -364,12 +374,19 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setError('');
   }
   function changeInflation(settings: InflationSettings) {
+    setStylePreview(undefined);
     resetMelt();
     if (pending === 'inflate') cancelOperation();
     setError('');
     setInflationPreview(undefined);
     setInflation(settings);
     setShowBricks(false);
+  }
+
+  function previewStyle(style: SurfaceStyle) {
+    if (!data || !meshMaterials) return;
+    changeInflation({ ...inflation, volume: 100 });
+    perform(data, { ...style, materials: sampleBrickMaterials(meshMaterials, style.kind === 'papercraft' ? 768 : 256) });
   }
 
   function generateBricks() {
@@ -380,8 +397,9 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
 
   function go(next: Stage) {
     if (!pose || stage === next) return;
-    if (pending === 'auto-repair' || pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate' || pending === 'melt' || pending === 'brickify') cancelOperation();
+    if (pending === 'papercraft' || pending === 'knit' || pending === 'auto-repair' || pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate' || pending === 'melt' || pending === 'brickify') cancelOperation();
     if (stage === 'tinker') {
+      setStylePreview(undefined);
       resetMelt();
       setInflation(previous => ({ ...previous, volume: 100 }));
       setInflationPreview(undefined);
@@ -405,6 +423,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   }
 
   function undoMesh(reset = false) {
+    setStylePreview(undefined);
     resetMelt();
     cancelOperation();
     setInflation(previous => ({ ...previous, volume: 100 }));
@@ -740,6 +759,22 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             }}/>
           {melt.amount > 0 && <Action label="Reset preview" onClick={() => changeMelt({ ...melt, amount: 0 })}/>}
         </Section>}
+        {stage === 'tinker' && (['papercraft', 'knit'] as const).map(kind => <Section key={kind} title={kind === 'papercraft' ? 'Papercraft' : 'Knit Skin'}>
+          {kind === 'papercraft' ?
+            <Range label="Panel size (% of model)" min={5} max={25} value={paper.size} disabled={disabled}
+              onChange={size => { setPaper({ size }); setStylePreview(undefined); }}/> : <>
+              <Range label="Stitch width (% of model)" min={4} max={12} value={knit.size} disabled={disabled}
+                onChange={size => { setKnit({ ...knit, size }); setStylePreview(undefined); }}/>
+              <Range label="Yarn diameter (% of stitch width)" min={23} max={45} value={knit.thickness} disabled={disabled}
+                onChange={thickness => { setKnit({ ...knit, thickness }); setStylePreview(undefined); }}/>
+            </>}
+          {stylePreview?.kind === kind ? <>
+            <Action label={kind === 'papercraft' ? 'Apply papercraft' : 'Apply knit skin'} primary disabled={disabled}
+              onClick={() => commitMesh(stylePreview.result)}/>
+            <Action label="Reset preview" disabled={disabled} onClick={() => setStylePreview(undefined)}/>
+          </> : <Action label={kind === 'papercraft' ? 'Preview papercraft' : 'Preview knit skin'} primary disabled={disabled}
+            onClick={() => previewStyle(kind === 'papercraft' ? { kind, settings: paper } : { kind, settings: knit })}/>}
+        </Section>)}
         {stage === 'tinker' && !!meshHistory.length && <Action label="Undo mesh operation" disabled={disabled} onClick={() => undoMesh()}/>}
         {stage === 'cut' && <>
           <Section title="Cut plane">
@@ -802,10 +837,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       </aside>
 
       <div className="mesh-preview">
-        <Viewport pose={pose} source={renderSource} materials={stage === 'tinker' && waxPreview ? waxPreview.materials : compare && stage === 'prepare' ? pose?.materials : meshMaterials}
+        <Viewport pose={pose} source={renderSource} materials={stage === 'tinker' && previewMaterials ? previewMaterials.materials : compare && stage === 'prepare' ? pose?.materials : meshMaterials}
           bricks={displayBricks} assemblyStep={stage === 'tinker' ? assemblyStep : undefined}
           mesh={renderSource || displayCut || displayBricks ? undefined : repairPreview?.result.mesh ??
-            (stage === 'tinker' ? meltPreview?.result.mesh ?? inflationProgress?.mesh ?? inflationPreview?.result.mesh : undefined) ?? shownMesh}
+            (stage === 'tinker' ? stylePreview?.result.mesh ?? meltPreview?.result.mesh ?? inflationProgress?.mesh ?? inflationPreview?.result.mesh : undefined) ?? shownMesh}
           previewPositions={stage === 'tinker' ? inflationProgress?.positions : undefined}
           solids={visibleSolids} selectedSolid={selectedSolid} onSolid={setSelectedSolid}
           issues={repairPreview?.kind === 'repair-intersections' ? undefined : visibleIssues?.issues} selectedIssue={selectedIssue}

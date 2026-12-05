@@ -156,7 +156,8 @@ try {
 
   console.log('Previewing, applying, exporting and undoing a melt');
   await tab('Tinker').click();
-  await expect(page.locator('.mesh-sidebar details')).toHaveCount(3);
+  for (const style of ['Brickify', 'Inflate / Deflate', 'Melt', 'Papercraft', 'Knit Skin'])
+    await expect(panelHeader(page, style)).toBeVisible();
   await expect(page.locator('.mesh-sidebar details[open]')).toHaveCount(0);
   await openPanels(page, 'Melt');
   const meltAmount = page.getByRole('slider', { name: 'Melt amount (%)' });
@@ -510,6 +511,33 @@ try {
   await robotSolid.click();
   await expect(robotSolid).toHaveAttribute('aria-pressed', 'true');
   await wrapControls.button('Close solid inspector').click();
+  // Keep the posed robot's undamaged head when its joints need local reconstruction.
+  await wrapControls.tab('Export').click();
+  const headTriangles = data => {
+    const triangles = new Set();
+    for (let at = 84; at < data.length; at += 50) {
+      const corners = [at + 12, at + 24, at + 36];
+      if (corners.every(i => data.readFloatLE(i + 4) > 12))
+        triangles.add(corners.map(i => data.subarray(i, i + 12).toString('hex')).sort().join(''));
+    }
+    return triangles;
+  };
+  const headBefore = headTriangles((await download(wrapped, 'Download STL')).data);
+  await wrapControls.tab('Prepare').click();
+  await openPanels(wrapped, 'Mesh condition');
+  await wrapControls.button('Repair for printing').click();
+  await expect(wrapControls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
+  await expect(wrapped.getByText('2 separate closed solids', { exact: true })).toBeVisible();
+  await wrapControls.tab('Export').click();
+  const headAfter = headTriangles((await download(wrapped, 'Download STL')).data);
+  const retained = [...headBefore].filter(face => headAfter.has(face)).length;
+  assert.ok(headBefore.size > 1000 && retained > .98 * headBefore.size,
+    `Local repair preserved ${retained} of ${headBefore.size} original head triangles`);
+  const repairedRobot = glbContents((await download(wrapped, 'Download GLB')).data).json;
+  assert.ok(repairedRobot.materials.some(material => material.pbrMetallicRoughness?.baseColorTexture));
+  await wrapControls.tab('Prepare').click();
+  await openPanels(wrapped, 'Mesh condition');
+  await wrapControls.button('Undo mesh operation').click();
   await openPanels(wrapped, 'Rebuild solid');
   await wrapped.getByRole('checkbox', { name: 'Wrap open surfaces', exact: true }).check();
   await wrapControls.button('Rebuild solid').click();

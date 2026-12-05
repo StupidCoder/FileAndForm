@@ -1,6 +1,7 @@
 import { MathUtils, Matrix3, MirroredRepeatWrapping, RepeatWrapping, Triangle, Vector2, Vector3 } from 'three';
 import { LinearToSRGB, SRGBToLinear } from 'three/src/math/ColorManagement.js';
 import { MeshBVH, type HitPointInfo } from 'three-mesh-bvh';
+import type { BrickMaterialSample } from './brickify';
 import { bounds, indexedGeometry, type MeshData } from './mesh';
 import { faceAt, interpolatedAttribute, pixelAt, texelUV, type RepairMaterialSample, type RepairTexture } from './repair-textures';
 
@@ -32,17 +33,20 @@ function texels(map: NonNullable<RepairMaterialSample['map']>, uv: Vector2, offs
 export function bakeRepairAtlas(source: MeshData, mesh: MeshData, samples: RepairMaterialSample[] | undefined,
     patches: RepairTexture[], material: number) {
   if (!source.appearance || !samples?.length || mesh.indices.length / 3 > 40_000) return;
-  const { materials, attributes } = source.appearance;
+  const used = new Set(source.appearance.materials);
+  if ([...used].some(index => !samples[index]?.unlit || samples[index].transparent)) return;
+  if (used.size === 1 && !samples[source.appearance.materials[0]].map) return;
+  return bakeSurfaceAtlas(source, mesh, samples, patches, material);
+}
+
+export function bakeSurfaceAtlas(source: MeshData, mesh: MeshData, samples: BrickMaterialSample[], patches: RepairTexture[], material: number) {
+  const { materials, attributes } = source.appearance!;
   const bakedMaps = new Map(patches.filter(patch => !patch.atlas).map(patch => [patch.material, patch]));
   const surfaces = samples.map((sample, index) => {
     const baked = bakedMaps.get(index);
     const map = sample.map && baked ? { ...sample.map, ...baked } : sample.map;
     return { ...sample, map, matrix: map && new Matrix3().fromArray(map.matrix) };
   });
-  const used = new Set(materials);
-  if ([...used].some(index => !surfaces[index]?.unlit || surfaces[index].transparent)) return;
-  if (used.size === 1 && !surfaces[materials[0]].map) return;
-
   const margin = 2;
   const modelSpan = Math.max(...bounds(mesh).getSize(new Vector3()).toArray());
   if (!modelSpan) return;

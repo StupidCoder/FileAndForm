@@ -61,12 +61,12 @@ export function textureCharts(mesh: MeshData) {
  * from scratch samples the closest source surface. A parent of -1 gives the
  * triangle the fabrication material, for example on cut faces or connectors.
  */
-export function transferAppearance(source: MeshData, result: MeshData, parents?: ArrayLike<number>): MeshData {
+export function transferAppearance(source: MeshData, result: MeshData, parents?: ArrayLike<number>, projectNew = false): MeshData {
   const { appearance } = source;
   if (!appearance) return result;
-  const lookup = parents ? undefined : indexedGeometry(source);
+  const lookup = !parents || projectNew ? indexedGeometry(source) : undefined;
   const bvh = lookup ? new MeshBVH(lookup, { indirect: true }) : undefined;
-  const charts = bvh ? textureCharts(source) : undefined;
+  const charts = !parents && bvh ? textureCharts(source) : undefined;
   const properties = Object.entries(appearance.attributes).map(([name, { array, itemSize }]) => ({
     name, array, itemSize, output: new Float32Array(result.indices.length * itemSize),
   }));
@@ -97,7 +97,8 @@ export function transferAppearance(source: MeshData, result: MeshData, parents?:
   try {
     for (let face = 0; face < materials.length; face++) {
       triangleAt(result, face, targetTriangle).getMidpoint(center);
-      const parent = parents ? parents[face] : bvh?.closestPointToPoint(center, hit)?.faceIndex ?? -1;
+      let parent = parents?.[face] ?? -1;
+      if (parent < 0 && bvh) parent = bvh.closestPointToPoint(center, hit)?.faceIndex ?? -1;
       const material = parent < 0 ? -1 : appearance.materials[parent];
       materials[face] = material;
       targetTriangle.getNormal(normal);
@@ -105,7 +106,7 @@ export function transferAppearance(source: MeshData, result: MeshData, parents?:
       for (let corner = 0; corner < 3; corner++) {
         const vertex = face * 3 + corner;
         let sample = parent;
-        if (material >= 0 && bvh) {
+        if (material >= 0 && bvh && !parents) {
           // Query just inside the face to prefer its side of a material seam.
           point.copy(corners[corner]).lerp(center, .0001);
           const adjacent = bvh.closestPointToPoint(point, hit)?.faceIndex;

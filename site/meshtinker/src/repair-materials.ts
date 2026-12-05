@@ -18,13 +18,14 @@ export function sampleRepairMaterials(materials: Material[]): RepairMaterialSamp
 export function materialsWithRepairTextures(materials: Material[], patches: readonly RepairTexture[]) {
   const result = materials.slice();
   const copies: { material: Material; texture: DataTexture }[] = [];
-  for (const { material: index, width, height, pixels, atlas, wax } of patches) {
+  for (const { material: index, width, height, pixels, atlas, wax, finish, vertexTint } of patches) {
     if (atlas) {
       const texture = new DataTexture(Uint8Array.from(pixels), width, height);
       texture.colorSpace = SRGBColorSpace;
       texture.minFilter = texture.magFilter = LinearFilter;
       texture.needsUpdate = true;
-      const material = wax ? new MeshStandardMaterial({ name: 'Molten wax', vertexColors: true, map: texture, roughness: .48 }) : new MeshBasicMaterial({ map: texture });
+      const material = finish ? new MeshStandardMaterial({ name: finish === 'paper' ? 'Folded paper' : 'Knitted yarn',
+        vertexColors: vertexTint ?? true, roughness: .96, map: texture }) : wax ? new MeshStandardMaterial({ name: 'Molten wax', vertexColors: true, map: texture, roughness: .48 }) : new MeshBasicMaterial({ map: texture });
       result[index] = material;
       copies.push({ material, texture });
       continue;

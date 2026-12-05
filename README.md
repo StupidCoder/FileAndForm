@@ -81,7 +81,8 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
 1. **Load & Pose** opens the shared model selector. Pick an animation frame
    there, then rotate individual joints on the model or with the sliders.
    Reset or undo individual edits and mirror named left and right joints.
-2. **Prepare** checks the placed mesh for topology problems. **Inspect
+2. **Prepare** checks the placed mesh for topology problems. **Repair for printing** patches small folds in place. For larger joint intersections it can splice a rebuilt surface into just the affected regions, keeping the surrounding triangles and their texture coordinates.
+   **Inspect
    problems** highlights open edges, face direction conflicts, branching
    edges, and self-intersections. Select a group to zoom in. Preview an
    intersection repair before applying it. Small crossing regions can be
@@ -124,6 +125,8 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    model emerges. Puddle spread controls how far the liquid spreads and when
    nearby pools meet. Turn off fusion to keep the separate surfaces of the
    original mesh. Apply the preview to use it in Cut & Connect or Export.
+   **Papercraft** turns the model into coloured, flat-shaded panels. Panel size controls the level of detail.
+   **Knit Skin** wraps the surface in rows of raised stitches. Stitch width and yarn diameter control the knitted texture. Both effects create geometry that carries through to STL and GLB export.
 4. **Cut & Connect** caps both sides of an adjustable plane. An optional pin
    and socket have adjustable diameter, depth, position, and radial clearance.
    MeshTinker checks for material on both sides and enough wall thickness

@@ -6,7 +6,7 @@ import { faceSubset, keepMeshFaces } from './mesh-inspection';
 import type { BrickMaterialSample } from './brickify';
 
 export type RepairMaterialSample = BrickMaterialSample & { transparent: boolean; opacity: number; alphaCutoff?: number; unlit?: boolean };
-export type RepairTexture = { material: number; width: number; height: number; pixels: Uint8ClampedArray; atlas?: true; wax?: true };
+export type RepairTexture = { material: number; width: number; height: number; pixels: Uint8ClampedArray; atlas?: true; wax?: true; finish?: 'paper' | 'yarn'; vertexTint?: boolean };
 type TexturePixels = NonNullable<BrickMaterialSample['map']>;
 
 export function texelUV(uv: Vector2, matrix: Matrix3, flip: boolean) {

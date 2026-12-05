@@ -1,4 +1,4 @@
-import type { CrossSection, Manifold, ManifoldToplevel, SimplePolygon, Vec3 } from 'manifold-3d';
+import type { CrossSection, Manifold, ManifoldToplevel, SimplePolygon } from 'manifold-3d';
 import { Box3, Color, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { bounds, edgeIssues, indexedGeometry, weld, type MeshData } from './mesh';
@@ -7,6 +7,7 @@ import { hasSelfIntersections, selfIntersectionRegions, simplifyCrossingRegions 
 import { inspectMeshIssues } from './mesh-inspection';
 import { sampleSurfaceColors } from './brickify';
 import type { puddleColor } from './puddle-color';
+import { crossingPoints, patchMicroCrossings } from './local-surface-repair';
 import { refineCrossingFaces } from './refine-crossings';
 import { relaxReconstruction } from './print-repair';
 import type { MeltSettings } from './melt';
@@ -248,39 +249,14 @@ function paintSolid(result: Manifold, lowered: MeshData, sourceId: number | unde
   } finally { geometry.dispose(); }
 }
 
-function patchMicroCrossings(module: ManifoldToplevel, mesh: MeshData, regions: Vector3[][],
+function patchPuddleFolds(module: ManifoldToplevel, mesh: MeshData, patches: Vector3[][],
   make: (mesh: MeshData, id?: number) => Manifold | undefined, isSolid: (mesh: MeshData) => boolean) {
-  // Enclose microscopic intersecting facets in a local solid patch. This
-  // removes buried triangles, including tiny folds inherited from the import.
-  if (regions.length > 32) return;
-  const id = module.Manifold.reserveIDs(1);
-  const original = make(mesh, id);
-  if (!original) return;
-  const modelBox = bounds(mesh), extent = modelBox.getSize(new Vector3()).length();
-  const owned: Manifold[] = [];
-  try {
-    for (const corners of regions) {
-      const box = new Box3().setFromPoints(corners);
-      if (box.getSize(new Vector3()).length() > extent * .012) continue;
-      const center = box.getCenter(new Vector3()), margin = extent * .0003;
-      const support: Vec3[] = [];
-      for (const p of corners) {
-        p.sub(center).multiplyScalar(1.05).add(center);
-        for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
-          const point = p.toArray();
-          point[axis] += sign * margin;
-          point[1] = Math.max(modelBox.min.y, point[1]);
-          support.push(point);
-        }
-      }
-      owned.push(module.Manifold.hull(support));
-    }
-    if (!owned.length) return;
-    const united = module.Manifold.union([original, ...owned]);
-    owned.push(united);
-    const patched = paintSolid(united, mesh, id);
-    if (isSolid(patched) && !hasSelfIntersections(patched)) return patched;
-  } finally { for (const model of owned.reverse()) model.delete(); }
+  const box = bounds(mesh), span = box.getSize(new Vector3()).length();
+  if (patches.length > 32) return;
+  return patchMicroCrossings(module, mesh,
+    patches.filter(points => new Box3().setFromPoints(points).getSize(new Vector3()).length() <= span * .012),
+    make, (body, id) => paintSolid(body, mesh, id), candidate => isSolid(candidate) && !hasSelfIntersections(candidate),
+    span * .0003, 1.05, box.min.y);
 }
 
 // Float32 export and a Boolean intersection through a very skinny triangle
@@ -289,12 +265,8 @@ export async function resolvePuddleSeam(module: ManifoldToplevel, mesh: MeshData
   make: (mesh: MeshData, id?: number) => Manifold | undefined, isSolid: (mesh: MeshData) => boolean) {
   const regions = selfIntersectionRegions(mesh);
   if (!regions.length) return mesh;
-  const patches = regions.map(({ faces }) => {
-    const points = new Set<number>();
-    for (const face of faces) for (let k = 0; k < 3; k++) points.add(mesh.indices[3 * face + k]);
-    return [...points].map(i => new Vector3().fromArray(mesh.positions, 3 * i));
-  });
-  const patched = patchMicroCrossings(module, mesh, patches, make, isSolid);
+  const patches = crossingPoints(mesh, regions);
+  const patched = patchPuddleFolds(module, mesh, patches, make, isSolid);
   if (patched) return patched;
   const repair = await simplifyCrossingRegions(mesh, regions, isSolid);
   if (repair) return transferLocalRepair(mesh, repair.indices);
@@ -320,7 +292,7 @@ export async function printablePuddle(module: ManifoldToplevel, source: MeshData
         for (let i = 0; i < segments.length; i += 3) points.push(new Vector3().fromArray(segments, i));
         return points;
       });
-      mesh = patchMicroCrossings(module, mesh, patches, make, isSolid);
+      mesh = patchPuddleFolds(module, mesh, patches, make, isSolid);
     }
   }
 }
