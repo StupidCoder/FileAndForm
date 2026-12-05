@@ -17,7 +17,7 @@ import { bakeRepairTextures, type RepairMaterialSample, type RepairTexture } fro
 import { bakeRepairAtlas } from './repair-atlas';
 import { followsVisibleSurface } from './repair-fidelity';
 import { fusedMeltPhases, surfaceMeltPhases, type MeltPhase, type ReportWork } from './mesh-progress';
-import { meltSurface, type MeltSettings } from './melt';
+import { meltSurface, softenForMelt, type MeltSettings } from './melt';
 import { puddleColor } from './puddle-color';
 import { patchPrintFolds, spliceRebuiltRegions } from './local-surface-repair';
 import { moltenPuddle, printablePuddle, resolvePuddleSeam } from './molten-puddle';
@@ -442,29 +442,47 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       return { kind: 'mesh', ...painted, diagnostics: inspect(styled) };
     }
     if (operation.kind === 'melt') {
-      const phases: readonly MeltPhase[] = operation.settings.fusePuddle === false ? surfaceMeltPhases : fusedMeltPhases;
+      const settings = operation.settings;
+      // Warm the model in air first. The plate starts consuming height once
+      // the wax has softened enough to flow, catching up by half melt.
+      const warmup = Math.max(0, Math.min(1, (settings.amount - 25) / 25));
+      const melt = settings.mode === 'overhangs'
+        ? { ...settings, amount: settings.amount * warmup * warmup * (3 - 2 * warmup) }
+        : settings;
+      const platePhases = settings.fusePuddle === false ? surfaceMeltPhases : fusedMeltPhases;
+      const phases: readonly MeltPhase[] = settings.mode !== 'overhangs' ? platePhases : !melt.amount
+        ? ['Softening overhangs', 'Finishing preview'] : [...platePhases.slice(0, -1), 'Softening overhangs', 'Finishing preview'];
       let attempt = 1;
       const report = onWork && ((label: MeltPhase, fraction?: number) =>
         onWork({ label, fraction, phase: phases.indexOf(label) + 1, phases: phases.length, attempt }));
       report?.(phases[0]);
       const painted = sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces) : mesh;
-      if (operation.settings.fusePuddle !== false && operation.settings.amount > 0) {
+      if (settings.amount > 0 && !melt.amount) {
+        const closed = usable(solid ?? make(mesh));
+        if (settings.fusePuddle !== false && !closed) throw Error('Repair the mesh in Prepare before fusing a puddle.');
+        const wax = softenForMelt(painted, settings, closed ? candidate => valid(weld(candidate)) : undefined);
+        report?.('Finishing preview');
+        return { kind: 'mesh', mesh: recalculateNormals(wax, 65), diagnostics: inspect(wax) };
+      }
+      if (melt.fusePuddle !== false && melt.amount > 0) {
         let source = painted;
         const id = source.appearance ? module.Manifold.reserveIDs(1) : undefined;
         let body = make(source, id);
         if (!usable(body)) throw Error('Repair the mesh in Prepare before fusing a puddle.');
         const box = bounds(source);
-        const line = box.min.y + (box.max.y - box.min.y) * operation.settings.amount / 100;
+        const line = box.min.y + (box.max.y - box.min.y) * melt.amount / 100;
         const color = source.appearance && operation.materials?.length ? puddleColor(source, line, operation.materials) : undefined;
         // Retry grazing contacts on a different lattice, then reconstruct the
         // continuous liquid and body together if their Boolean seam fails.
         for (const resolution of [160, 200, 192, undefined]) {
-          const puddle = moltenPuddle(module, body, source, id, operation.settings, color, resolution, report);
+          const puddle = moltenPuddle(module, body, source, id, melt, color, resolution, report);
           report?.('Checking the melted mesh');
           const result = await printablePuddle(module, puddle, make, isSolid);
           if (result) {
+            if (settings.mode === 'overhangs') report?.('Softening overhangs');
+            const softened = softenForMelt(result, settings, candidate => valid(weld(candidate)));
             report?.('Finishing preview');
-            return { kind: 'mesh', mesh: recalculateNormals(result, 65), diagnostics: inspect(result), repairTextures: color && [color.texture] };
+            return { kind: 'mesh', mesh: recalculateNormals(softened, 65), diagnostics: inspect(softened), repairTextures: color && [color.texture] };
           }
           if (resolution === 160 && hasSelfIntersections(source)) {
             const repaired = await resolvePuddleSeam(module, source, make, isSolid);
@@ -475,7 +493,10 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         }
         throw Error('Could not join the puddle cleanly. Try adjusting the melt amount or puddle spread.');
       }
-      const melted = meltSurface(painted, operation.settings, report);
+      const surface = meltSurface(painted, melt, report);
+      if (settings.mode === 'overhangs') report?.('Softening overhangs');
+      const softened = softenForMelt(surface, settings);
+      const melted = softened === surface ? surface : recalculateNormals(softened, 65);
       report?.('Finishing preview');
       const diagnostics = inspect(melted);
       if (diagnostics.solids === null && usable(solid ?? make(mesh)))

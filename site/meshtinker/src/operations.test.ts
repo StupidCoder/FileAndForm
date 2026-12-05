@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry, weld, type MeshData } from './mesh';
 import { operate, type InflationCache, type InflationProgress } from './operations';
 import { defaultInflation } from './inflation';
-import { meltSurface } from './melt';
+import { meltSurface, softenForMelt } from './melt';
 import { hasSelfIntersections } from './mesh-intersections';
 import { inflationCollisions } from './inflation-collisions';
 import { refineCrossingFaces } from './refine-crossings';
@@ -109,6 +109,33 @@ describe('MeshTinker geometry', () => {
     expect(Math.min(...radii)).toBeGreaterThan(2.5);
     expect(Math.max(...radii) / Math.min(...radii)).toBeLessThan(1.15);
     expect(touched).toBe(true);
+  });
+
+  it('bends an airborne overhang before it reaches the puddle', async () => {
+    const profile = new Shape();
+    profile.moveTo(-2, 0).lineTo(2, 0).lineTo(2, 12).lineTo(14, 12).lineTo(14, 15).lineTo(-2, 15).closePath();
+    const geometry = new ExtrudeGeometry(profile, { depth: 4, bevelEnabled: false });
+    const input = weld(fromGeometry(geometry));
+    const settings = { mode: 'overhangs', amount: 25, spread: 60 } as const;
+    expect(softenForMelt(input, { ...settings, mode: 'plate' })).toBe(input);
+    const sagged = softenForMelt(input, settings);
+    let tip = Infinity, root = Infinity;
+    for (let i = 0; i < sagged.positions.length; i += 3) {
+      const [x, y] = sagged.positions.subarray(i, i + 2);
+      if (x === 14) tip = Math.min(tip, y);
+      if (x === 2 && y > 9) root = Math.min(root, Math.abs(12 - y));
+    }
+    expect(tip).toBeGreaterThan(4);
+    expect(12 - tip).toBeGreaterThan(.8);
+    expect(12 - tip).toBeGreaterThan(root + .5);
+    expect(bounds(sagged).min.y).toBe(0);
+    for (const fusePuddle of [true, false]) {
+      const result = await operate(input, { kind: 'melt', settings: { ...settings, amount: 50, fusePuddle } });
+      if (result.kind !== 'mesh') throw Error('Expected the melted overhang');
+      expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 1 });
+      expect(hasSelfIntersections(result.mesh)).toBe(false);
+    }
+    geometry.dispose();
   });
 
   it('fuses submerged pieces into a level, watertight puddle and preserves a raised part', async () => {

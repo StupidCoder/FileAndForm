@@ -70,6 +70,11 @@ export const t = createTranslator({ de: {
   'Could not make a closed knit surface. Try a different stitch size.':
     'Die Strickhülle ließ sich nicht schließen. Versuche eine andere Maschenbreite.',
   Melt: 'Schmelzen',
+  'Softening overhangs': 'Überhänge werden weich',
+  'Overhangs sag first. Pooling begins above 25% melt.': 'Zuerst sinken die Überhänge ab. Ab einem Schmelzgrad von über 25 % bilden sich Pfützen.',
+  'Melt style': 'Schmelzart',
+  'Hot plate': 'Heizplatte',
+  'Drooping wax': 'Nachgebendes Wachs',
   'Melt amount (%)': 'Schmelzgrad (%)',
   'Puddle spread (%)': 'Ausbreitung der Pfütze (%)',
   'Fuse into a puddle': 'Zu einer Pfütze verschmelzen',

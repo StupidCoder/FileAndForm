@@ -1,6 +1,8 @@
 import { Box3, DoubleSide, Matrix3, Ray, Triangle, Vector2, Vector3 } from 'three';
 import { LinearToSRGB, SRGBToLinear } from 'three/src/math/ColorManagement.js';
 import { MeshBVH, type HitPointInfo } from 'three-mesh-bvh';
+import { bakeSurfaceAtlas } from './repair-atlas';
+import { faceAt, interpolatedAttribute, linearValues, pixelAt, texelUV, texels } from './texture-sampling';
 import { bounds, edgeIssues, indexedGeometry, type MeshData } from './mesh';
 import { faceSubset, keepMeshFaces } from './mesh-inspection';
 import type { BrickMaterialSample } from './brickify';
@@ -9,39 +11,14 @@ export type RepairMaterialSample = BrickMaterialSample & { transparent: boolean;
 export type RepairTexture = { material: number; width: number; height: number; pixels: Uint8ClampedArray; atlas?: true; wax?: true; finish?: 'paper' | 'yarn'; vertexTint?: boolean };
 type TexturePixels = NonNullable<BrickMaterialSample['map']>;
 
-export function texelUV(uv: Vector2, matrix: Matrix3, flip: boolean) {
-  uv.applyMatrix3(matrix);
-  if (flip) uv.y = 1 - uv.y;
-  return uv;
-}
-
-export function pixelAt({ width, height }: TexturePixels, x: number, y: number) {
-  return (Math.min(height - 1, Math.max(0, Math.floor(y * height))) * width +
-    Math.min(width - 1, Math.max(0, Math.floor(x * width)))) * 4;
-}
-
 function mapUV(mesh: MeshData, face: number, map: TexturePixels, matrix: Matrix3) {
   const attributes = mesh.appearance!.attributes;
   const coords = attributes[map.channel ? `uv${map.channel}` : 'uv'];
   if (!coords) return;
   const corners = [0, 1, 2].map(corner => texelUV(new Vector2().fromArray(coords.array,
     (face * 3 + corner) * coords.itemSize), matrix, map.flipY));
-  if (corners.some(({ x, y }) => x < -1e-5 || x > 1 + 1e-5 || y < -1e-5 || y > 1 + 1e-5)) return;
+
   return corners;
-}
-
-export function faceAt(mesh: MeshData, face: number, triangle: Triangle) {
-  triangle.a.fromArray(mesh.positions, mesh.indices[face * 3] * 3);
-  triangle.b.fromArray(mesh.positions, mesh.indices[face * 3 + 1] * 3);
-  triangle.c.fromArray(mesh.positions, mesh.indices[face * 3 + 2] * 3);
-  return triangle;
-}
-
-export function interpolatedAttribute(attribute: NonNullable<MeshData['appearance']>['attributes'][string],
-    face: number, channel: number, weights: Vector3) {
-  const { array, itemSize } = attribute;
-  const start = face * 3 * itemSize + channel;
-  return array[start] * weights.x + array[start + itemSize] * weights.y + array[start + itemSize * 2] * weights.z;
 }
 
 function expandedTexture(material: number, map: TexturePixels): RepairTexture {
@@ -57,12 +34,61 @@ function expandedTexture(material: number, map: TexturePixels): RepairTexture {
   return { material, width, height, pixels };
 }
 
+type Paint = (point: Vector3, normal: Vector3, rgb: number[]) => boolean;
+
+function decalProjector(source: MeshData, faces: number[], decal: MeshData, decalTree: MeshBVH,
+    uvs: Vector2[][], sample: RepairMaterialSample, region: Box3, limit: number): Paint {
+  const ray = new Ray(), weights = new Vector3(), texel = new Vector2();
+  const nearby = new Triangle(), normal = new Vector3(), colors = source.appearance!.attributes.color;
+  const map = sample.map!;
+  const offsets = new Int32Array(4), blend = new Float32Array(4);
+  // A consistent projection direction keeps a decal continuous across a
+  // faceted cheek. Curved or opposing sheets use the local host normal.
+  const axis = new Vector3();
+  for (let i = 0; i < faces.length; i++) {
+    faceAt(decal, i, nearby).getNormal(normal);
+    axis.addScaledVector(normal, nearby.getArea());
+  }
+  axis.normalize();
+  const planar = faces.every((_, i) => faceAt(decal, i, nearby).getNormal(normal).dot(axis) > .85);
+  return function paint(point: Vector3, hostNormal: Vector3, rgb: number[]) {
+    if (!region.containsPoint(point)) return false;
+    ray.set(point, planar ? axis : hostNormal);
+    const front = decalTree.raycastFirst(ray, DoubleSide, 0, limit);
+    ray.direction.negate();
+    const back = decalTree.raycastFirst(ray, DoubleSide, 0, limit);
+    const closest = !front || (back && back.distance < front.distance) ? back : front;
+    if (closest?.faceIndex == null || !faceAt(decal, closest.faceIndex, nearby).getBarycoord(closest.point, weights)) return false;
+    const [a, b, c] = uvs[closest.faceIndex];
+    texel.copy(a).multiplyScalar(weights.x).addScaledVector(b, weights.y).addScaledVector(c, weights.z);
+    texels(map, texel, offsets, blend);
+    const face = faces[closest.faceIndex];
+    let alpha = 0;
+    for (let j = 0; j < 4; j++) alpha += map.pixels[offsets[j] + 3] / 255 * blend[j];
+    const vertexAlpha = colors && sample.vertexColors && colors.itemSize === 4 ? interpolatedAttribute(colors, face, 3, weights) : 1;
+    const coverage = alpha * vertexAlpha * sample.opacity;
+    if (!coverage || (sample.alphaCutoff !== undefined && coverage < sample.alphaCutoff)) return false;
+    const opacity = sample.alphaCutoff === undefined ? coverage : 1;
+    for (let channel = 0; channel < 3; channel++) {
+      let color = 0;
+      for (let j = 0; j < 4; j++) {
+        const byte = map.pixels[offsets[j] + channel];
+        color += (map.srgb ? linearValues[byte] : byte / 255) * blend[j] * map.pixels[offsets[j] + 3] / 255;
+      }
+      const tint = colors && sample.vertexColors ? interpolatedAttribute(colors, face, channel, weights) : 1;
+      rgb[channel] = rgb[channel] * (1 - opacity) + color / alpha * sample.color[channel] * tint * opacity;
+    }
+    return true;
+  };
+}
+
 /** Bake detached, alpha-textured overlays into the opaque triangles supporting them. */
 export function bakeRepairTextures(source: MeshData, samples?: RepairMaterialSample[]) {
   const patches = new Map<number, RepairTexture>();
   const appearance = source.appearance;
   if (!appearance || !samples?.some(sample => sample.transparent && sample.map)) return { mesh: source, patches: [] };
   const decals = new Map<number, number[]>(), opaqueFaces: number[] = [];
+  const hosts = new Map<number, number[]>();
   const opaqueVertices = new Set<number>();
   for (let face = 0; face < appearance.materials.length; face++) {
     const material = appearance.materials[face], sample = samples[material];
@@ -73,6 +99,9 @@ export function bakeRepairTextures(source: MeshData, samples?: RepairMaterialSam
       else decals.set(material, [face]);
     } else {
       opaqueFaces.push(face);
+      const group = hosts.get(material);
+      if (group) group.push(face);
+      else hosts.set(material, [face]);
       for (let k = face * 3; k < face * 3 + 3; k++) opaqueVertices.add(source.indices[k]);
     }
   }
@@ -83,6 +112,9 @@ export function bakeRepairTextures(source: MeshData, samples?: RepairMaterialSam
   const hostTree = new MeshBVH(opaque, { indirect: true });
   const removed = new Set<number>();
   const colors = appearance.attributes.color;
+  const chartLayers = new Map<number, Paint[]>();
+  const chartGeometries: ReturnType<typeof indexedGeometry>[] = [];
+  let outputAppearance = appearance;
   try {
     for (const [material, faces] of decals) {
       if (faces.length > 512 || faces.some(face => source.indices.subarray(face * 3, face * 3 + 3)
@@ -92,7 +124,7 @@ export function bakeRepairTextures(source: MeshData, samples?: RepairMaterialSam
       const matrix = new Matrix3().fromArray(map.matrix);
       const decal = faceSubset(source, faces);
       const uvs = faces.map(face => mapUV(source, face, map, matrix));
-      if (!edgeIssues(decal).open || uvs.some(uv => !uv)) continue;
+      if (!edgeIssues(decal).open || !uvs.every((uv): uv is Vector2[] => !!uv)) continue;
 
       const candidates = new Set<number>();
       const nearby = new Triangle(), triangle = new Triangle();
@@ -118,9 +150,28 @@ export function bakeRepairTextures(source: MeshData, samples?: RepairMaterialSam
       const region = bounds(decal).expandByScalar(limit);
       const decalGeometry = indexedGeometry(decal);
       const decalTree = new MeshBVH(decalGeometry, { indirect: true });
-      const ray = new Ray(), position = new Vector3(), weights = new Vector3(), hostWeights = new Vector3(), texel = new Vector2();
+      const position = new Vector3(), hostWeights = new Vector3();
       const samplePoint = new Vector3(), uvTriangle = new Triangle(), faceBox = new Box3(), corners = [new Vector3(), new Vector3(), new Vector3()];
       const textures = new Map<number, RepairTexture>(), changed = new Set<number>();
+      const project = decalProjector(source, faces, decal, decalTree, uvs, sample, region, limit);
+      let painted = false;
+      const paint: Paint = (point, normal, rgb) => {
+        if (!project(point, normal, rgb)) return false;
+        if (!painted) {
+          faces.forEach(face => removed.add(face));
+          painted = true;
+        }
+        return true;
+      };
+      const charted = [...candidates].filter(base => samples[base].unlit && hosts.get(base)!.length <= 40_000);
+      for (const base of charted) {
+        const layers = chartLayers.get(base) ?? [];
+        layers.push(paint);
+        chartLayers.set(base, layers);
+        candidates.delete(base);
+      }
+      if (charted.length) chartGeometries.push(decalGeometry);
+      const rgb = [0, 0, 0], tint = [1, 1, 1];
       try {
         for (const host of opaqueFaces) {
           const base = appearance.materials[host];
@@ -130,7 +181,7 @@ export function bakeRepairTextures(source: MeshData, samples?: RepairMaterialSam
           if (!region.intersectsBox(faceBox)) continue;
           const baseSample = samples[base], baseMap = baseSample.map!;
           const uv = mapUV(source, host, baseMap, new Matrix3().fromArray(baseMap.matrix));
-          if (!uv) continue;
+          if (!uv || uv.some(({ x, y }) => x < -1e-5 || x > 1 + 1e-5 || y < -1e-5 || y > 1 + 1e-5)) continue;
           triangle.getNormal(normal);
           const previous = patches.get(base);
           const output = textures.get(base) ?? (previous ? { ...previous, pixels: previous.pixels.slice() } : expandedTexture(base, baseMap));
@@ -147,41 +198,44 @@ export function bakeRepairTextures(source: MeshData, samples?: RepairMaterialSam
                 Math.min(hostWeights.x, hostWeights.y, hostWeights.z) < 0) continue;
             position.copy(triangle.a).multiplyScalar(hostWeights.x).addScaledVector(triangle.b, hostWeights.y).addScaledVector(triangle.c, hostWeights.z);
             if (!region.containsPoint(position)) continue;
-            ray.set(position, normal);
-            const front = decalTree.raycastFirst(ray, DoubleSide, 0, limit);
-            ray.direction.copy(normal).negate();
-            const back = decalTree.raycastFirst(ray, DoubleSide, 0, limit);
-            const closest = !front || (back && back.distance < front.distance) ? back : front;
-            if (closest?.faceIndex == null || !faceAt(decal, closest.faceIndex, nearby).getBarycoord(closest.point, weights)) continue;
-            const [a, b, c] = uvs[closest.faceIndex]!;
-            texel.copy(a).multiplyScalar(weights.x).addScaledVector(b, weights.y).addScaledVector(c, weights.z);
-            const from = pixelAt(map, texel.x, texel.y);
-            const decalFace = faces[closest.faceIndex];
-            const vertexAlpha = colors && sample.vertexColors && colors.itemSize === 4 ? interpolatedAttribute(colors, decalFace, 3, weights) : 1;
-            const alpha = map.pixels[from + 3] / 255 * sample.opacity * vertexAlpha;
-            if (!alpha || (sample.alphaCutoff !== undefined && alpha < sample.alphaCutoff)) continue;
-            const opacity = sample.alphaCutoff === undefined ? alpha : 1;
             const to = (y * width + x) * 4;
             for (let channel = 0; channel < 3; channel++) {
-              const over = map.pixels[from + channel] / 255, under = pixels[to + channel] / 255;
-              const vertexTint = colors && baseSample.vertexColors ? interpolatedAttribute(colors, host, channel, hostWeights) : 1;
-              const decalTint = colors && sample.vertexColors ? interpolatedAttribute(colors, decalFace, channel, weights) : 1;
-              const tint = baseSample.color[channel] * vertexTint;
-              if (!tint) continue;
-              const painted = (map.srgb ? SRGBToLinear(over) : over) * sample.color[channel] * decalTint / tint;
-              const mixed = (baseMap.srgb ? SRGBToLinear(under) : under) * (1 - opacity) + painted * opacity;
-              pixels[to + channel] = 255 * (baseMap.srgb ? LinearToSRGB(mixed) : mixed);
+              const under = pixels[to + channel] / 255;
+              tint[channel] = baseSample.color[channel] * (colors && baseSample.vertexColors ? interpolatedAttribute(colors, host, channel, hostWeights) : 1);
+              rgb[channel] = (baseMap.srgb ? SRGBToLinear(under) : under) * tint[channel];
+            }
+            if (!paint(position, normal, rgb)) continue;
+            for (let channel = 0; channel < 3; channel++) {
+              if (!tint[channel]) continue;
+              const value = rgb[channel] / tint[channel];
+              pixels[to + channel] = 255 * (baseMap.srgb ? LinearToSRGB(value) : value);
             }
             changed.add(base);
           }
         }
         if (!changed.size) continue;
         for (const target of changed) patches.set(target, textures.get(target)!);
-        for (const face of faces) removed.add(face);
-      } finally { decalGeometry.dispose(); }
+      } finally { if (!charted.length) decalGeometry.dispose(); }
     }
-  } finally { opaque.dispose(); }
+    // The host can reuse or clamp its skin UVs across both eyes. Paint unlit
+    // hosts onto independent triangle charts, including the filtering gutters.
+    const coord = appearance.attributes.uv;
+    for (const [base, layers] of chartLayers) {
+      const faces = hosts.get(base)!;
+      const host = keepMeshFaces(source, source, faces);
+      let hit = false;
+      const atlas = bakeSurfaceAtlas(host, host, samples, [], base, undefined, (point, normal, rgb) => {
+        for (const paint of layers) if (paint(point, normal, rgb)) hit = true;
+      });
+      if (!atlas || !hit) continue;
+      if (outputAppearance === appearance) outputAppearance = { ...appearance, attributes: { ...appearance.attributes,
+        uv: { itemSize: 2, array: coord?.array.slice() ?? new Float32Array(source.indices.length * 2) } } };
+      const uv = atlas.mesh.appearance.attributes.uv.array;
+      faces.forEach((face, i) => outputAppearance.attributes.uv.array.set(uv.subarray(i * 6, i * 6 + 6), face * 6));
+      patches.set(base, atlas.texture);
+    }
+  } finally { opaque.dispose(); for (const geometry of chartGeometries) geometry.dispose(); }
   if (!removed.size) return { mesh: source, patches: [] };
   const remaining = Array.from({ length: source.indices.length / 3 }, (_, face) => face).filter(face => !removed.has(face));
-  return { mesh: keepMeshFaces(source, source, remaining), patches: [...patches.values()] };
+  return { mesh: keepMeshFaces({ ...source, appearance: outputAppearance }, source, remaining), patches: [...patches.values()] };
 }

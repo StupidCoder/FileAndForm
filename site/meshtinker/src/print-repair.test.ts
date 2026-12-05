@@ -1,4 +1,4 @@
-import { BoxGeometry, ExtrudeGeometry, PlaneGeometry, Shape, Vector3 } from 'three';
+import { BoxGeometry, ExtrudeGeometry, PlaneGeometry, Shape, Triangle, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { bounds, fromGeometry, weld, type MeshData } from './mesh';
 import { followsVisibleSurface } from './repair-fidelity';
@@ -7,6 +7,7 @@ import type { WorkProgress } from './mesh-progress';
 import { operate } from './operations';
 import { bakeRepairAtlas } from './repair-atlas';
 import { bakeRepairTextures, type RepairMaterialSample } from './repair-textures';
+import { faceAt, interpolatedAttribute, pixelAt } from './texture-sampling';
 import { surfaceAppearance } from './surface-geometry';
 
 describe('Repair for printing', () => {
@@ -98,6 +99,43 @@ describe('Repair for printing', () => {
     const unsupported = bakeRepairTextures(combineMeshParts(host, plane(4, 3, 1)), samples);
     expect(unsupported.patches).toHaveLength(0);
     expect(unsupported.mesh.indices).toHaveLength(host.indices.length + decal.indices.length);
+  });
+
+  it('keeps two decals distinct when the skin samples the same clamped texel everywhere', () => {
+    function square(size: number, x: number, z: number, material: number) {
+      const geometry = new PlaneGeometry(size, size).translate(x, 0, z);
+      const mesh = fromGeometry(geometry), appearance = surfaceAppearance(geometry, mesh.indices);
+      appearance.materials.fill(material);
+      geometry.dispose();
+      return { ...mesh, appearance };
+    }
+    const host = square(10, 0, 0, 0);
+    host.appearance.attributes.uv.array.fill(1.25);
+    const eyes = combineMeshParts(square(2, -2, .05, 1), square(2, 2, .05, 1));
+    const map = { pixels: Uint8ClampedArray.of(255, 255, 255, 255), width: 1, height: 1, channel: 0,
+      matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], wrapS: 1001, wrapT: 1001, flipY: false, srgb: true };
+    const result = bakeRepairTextures(combineMeshParts(host, eyes), [
+      { color: [1, 1, 1], transparent: false, unlit: true, vertexColors: false, opacity: 1, map },
+      { color: [1, 1, 1], transparent: true, unlit: true, vertexColors: false, opacity: 1,
+        map: { ...map, width: 3, pixels: Uint8ClampedArray.of(0,0,0,0, 0,0,0,255, 0,0,0,0) } },
+    ]);
+    expect(result.mesh.indices.length).toBe(host.indices.length);
+    const patch = result.patches[0];
+    expect(patch.atlas).toBe(true);
+    function brightnessAt(x: number) {
+      const triangle = new Triangle(), weights = new Vector3();
+      for (let face = 0; face < 2; face++) {
+        faceAt(result.mesh, face, triangle).getBarycoord(new Vector3(x, 0, 0), weights);
+        if (Math.min(weights.x, weights.y, weights.z) < 0) continue;
+        const uv = result.mesh.appearance!.attributes.uv;
+        return patch.pixels[pixelAt(patch, interpolatedAttribute(uv, face, 0, weights), interpolatedAttribute(uv, face, 1, weights))];
+      }
+      throw Error('Point missed the face');
+    }
+    expect(brightnessAt(-2)).toBeLessThan(80);
+    expect(brightnessAt(2)).toBeLessThan(80);
+    expect(brightnessAt(0)).toBe(255);
+    expect(host.appearance.attributes.uv.array.every(v => v === 1.25)).toBe(true);
   });
 
   it('keeps both colors inside a reconstructed triangle crossing a material seam', () => {

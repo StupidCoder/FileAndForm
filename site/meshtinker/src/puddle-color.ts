@@ -1,7 +1,8 @@
 import { Color, Triangle, Vector3 } from 'three';
 import { sampleSurfaceColors, type BrickMaterialSample } from './brickify';
 import { bounds, type MeshData } from './mesh';
-import { faceAt, type RepairTexture } from './repair-textures';
+import type { RepairTexture } from './repair-textures';
+import { faceAt } from './texture-sampling';
 
 // Blend the colours of the submerged faces in the plane of the plate. A
 // continuous texture also covers large new triangles across former air gaps.

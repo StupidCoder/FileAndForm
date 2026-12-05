@@ -2,7 +2,7 @@ import { MathUtils, Triangle, Vector3 } from 'three';
 import type { ManifoldToplevel } from 'manifold-3d';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import { bounds, compact, type MeshData } from './mesh';
-import { faceAt } from './repair-textures';
+import { faceAt } from './texture-sampling';
 import { voxelField } from './voxel';
 import { relaxReconstruction } from './print-repair';
 

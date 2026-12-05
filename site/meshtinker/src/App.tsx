@@ -783,6 +783,14 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           </> : stats && <p className="mesh-warning">{t('Prepare a closed mesh before inflating it.')}</p>}
         </Section>}
         {stage === 'tinker' && <Section title="Melt">
+          <label>{t('Melt style')}
+            <select value={melt.mode ?? 'plate'} disabled={!data || (!!pending && pending !== 'melt')}
+              onChange={event => changeMelt({ ...melt, mode: event.currentTarget.value === 'overhangs' ? 'overhangs' : 'plate' })}>
+              <option value="plate">{t('Hot plate')}</option>
+              <option value="overhangs">{t('Drooping wax')}</option>
+            </select>
+          </label>
+          {melt.mode === 'overhangs' && <p>{t('Overhangs sag first. Pooling begins above 25% melt.')}</p>}
           <Range label="Melt amount (%)" min={0} max={100} value={melt.amount} disabled={!data || (!!pending && pending !== 'melt')}
             onChange={amount => changeMelt({ ...melt, amount })}/>
           <Range label="Puddle spread (%)" min={0} max={100} value={melt.spread} disabled={!data || (!!pending && pending !== 'melt')}

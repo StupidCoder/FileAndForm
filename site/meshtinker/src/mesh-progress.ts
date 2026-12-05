@@ -14,5 +14,5 @@ export const fusedMeltPhases = ['Preparing puddle footprint', 'Sampling cross-se
   'Transferring surface colours', 'Checking the melted mesh', 'Finishing preview'] as const;
 export const surfaceMeltPhases = ['Preparing melt surface', 'Moving vertices', 'Checking the melted mesh', 'Finishing preview'] as const;
 
-export type MeltPhase = typeof fusedMeltPhases[number] | typeof surfaceMeltPhases[number];
+export type MeltPhase = typeof fusedMeltPhases[number] | typeof surfaceMeltPhases[number] | 'Softening overhangs';
 export type ReportMelt = (label: MeltPhase, fraction?: number) => void;

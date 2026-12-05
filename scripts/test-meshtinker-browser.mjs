@@ -172,6 +172,9 @@ try {
     await expect(panelHeader(page, style)).toBeVisible();
   await expect(page.locator('.mesh-sidebar details[open]')).toHaveCount(0);
   await openPanels(page, 'Melt');
+  const meltStyle = page.getByRole('combobox', { name: 'Melt style' });
+  await expect(meltStyle).toHaveValue('plate');
+  await meltStyle.selectOption({ label: 'Drooping wax' });
   const meltAmount = page.getByRole('slider', { name: 'Melt amount (%)' });
   // Observe even previews that finish between two Playwright polls.
   await page.evaluate(() => {
@@ -188,6 +191,7 @@ try {
   await expect(button('Apply melt')).toBeEnabled({ timeout: 30000 });
   await button('Reset preview').click();
   await expect(meltAmount).toHaveValue('0');
+  await meltStyle.selectOption({ label: 'Hot plate' });
   await setRange(meltAmount, 90);
   await button('Apply melt').click({ timeout: 30000 });
   await expect(meltAmount).toHaveValue('0');

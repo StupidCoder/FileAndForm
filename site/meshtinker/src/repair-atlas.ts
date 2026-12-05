@@ -1,31 +1,10 @@
-import { MathUtils, Matrix3, MirroredRepeatWrapping, RepeatWrapping, Triangle, Vector2, Vector3 } from 'three';
-import { LinearToSRGB, SRGBToLinear } from 'three/src/math/ColorManagement.js';
+import { ClampToEdgeWrapping, MathUtils, Matrix3, Triangle, Vector2, Vector3 } from 'three';
+import { LinearToSRGB } from 'three/src/math/ColorManagement.js';
 import { MeshBVH, type HitPointInfo } from 'three-mesh-bvh';
 import type { BrickMaterialSample } from './brickify';
 import { bounds, indexedGeometry, type MeshData } from './mesh';
-import { faceAt, interpolatedAttribute, pixelAt, texelUV, type RepairMaterialSample, type RepairTexture } from './repair-textures';
-
-function wrapCoordinate(value: number, mode: number) {
-  if (mode === RepeatWrapping) return value - Math.floor(value);
-  if (mode === MirroredRepeatWrapping) return 1 - Math.abs(MathUtils.euclideanModulo(value, 2) - 1);
-  return MathUtils.clamp(value, 0, 1);
-}
-
-const linearValues = Float32Array.from({ length: 256 }, (_, value) => SRGBToLinear(value / 255));
-
-function texels(map: NonNullable<RepairMaterialSample['map']>, uv: Vector2, offsets: Int32Array, weights: Float32Array) {
-  const u = uv.x * map.width - .5, v = uv.y * map.height - .5;
-  const x = Math.floor(u), y = Math.floor(v);
-  const fx = u - x, fy = v - y;
-  for (let i = 0; i < 4; i++) {
-    offsets[i] = pixelAt(map, wrapCoordinate((x + .5 + i % 2) / map.width, map.wrapS),
-      wrapCoordinate((y + .5 + Math.floor(i / 2)) / map.height, map.wrapT));
-  }
-  weights[0] = (1 - fx) * (1 - fy);
-  weights[1] = fx * (1 - fy);
-  weights[2] = (1 - fx) * fy;
-  weights[3] = fx * fy;
-}
+import type { RepairMaterialSample, RepairTexture } from './repair-textures';
+import { faceAt, interpolatedAttribute, linearValues, texels, texelUV } from './texture-sampling';
 
 // Reconstructed triangles cross the original material boundaries. Bake those
 // boundaries inside the triangles of unlit models, where base color is the
@@ -39,11 +18,14 @@ export function bakeRepairAtlas(source: MeshData, mesh: MeshData, samples: Repai
   return bakeSurfaceAtlas(source, mesh, samples, patches, material, progress);
 }
 
-export function bakeSurfaceAtlas(source: MeshData, mesh: MeshData, samples: BrickMaterialSample[], patches: RepairTexture[], material: number, progress?: (fraction: number) => void) {
+export function bakeSurfaceAtlas(source: MeshData, mesh: MeshData, samples: BrickMaterialSample[], patches: RepairTexture[], material: number, progress?: (fraction: number) => void,
+    paint?: (point: Vector3, normal: Vector3, rgb: number[]) => void) {
   const { materials, attributes } = source.appearance!;
-  const bakedMaps = new Map(patches.filter(patch => !patch.atlas).map(patch => [patch.material, patch]));
+  const bakedMaps = new Map(patches.map(patch => [patch.material, patch]));
   const surfaces = samples.map((sample, index) => {
     const baked = bakedMaps.get(index);
+    if (baked?.atlas) return { color: [1, 1, 1], vertexColors: false, matrix: new Matrix3(),
+      map: { ...baked, srgb: true, flipY: false, channel: 0, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, matrix: new Matrix3().toArray() } };
     const map = sample.map && baked ? { ...sample.map, ...baked } : sample.map;
     return { ...sample, map, matrix: map && new Matrix3().fromArray(map.matrix) };
   });
@@ -88,15 +70,17 @@ export function bakeSurfaceAtlas(source: MeshData, mesh: MeshData, samples: Bric
 
   const pixels = new Uint8ClampedArray(width * height * 4);
   const uvs = new Float32Array(mesh.indices.length * 2);
-  const sourceGeometry = indexedGeometry(source);
-  const tree = new MeshBVH(sourceGeometry, { indirect: true });
+  const sourceGeometry = source === mesh ? undefined : indexedGeometry(source);
+  const tree = sourceGeometry && new MeshBVH(sourceGeometry, { indirect: true });
   const closest: HitPointInfo = { point: new Vector3(), distance: 0, faceIndex: 0 };
   const point = new Vector3(), weights = new Vector3(), donor = new Triangle(), uv = new Vector2();
+  const normal = new Vector3(), rgb = [0, 0, 0];
   const offsets = new Int32Array(4), blend = new Float32Array(4);
   try {
     for (const [index, tile] of tiles.entries()) {
       if (index % 16 === 0) progress?.(index / tiles.length);
       faceAt(mesh, tile.face, triangle);
+      triangle.getNormal(normal);
       const vertices = [triangle.a, triangle.b, triangle.c];
       const a = vertices[tile.base], b = vertices[(tile.base + 1) % 3], c = vertices[(tile.base + 2) % 3];
       const u = tile.x + margin, v = tile.y + margin, peak = tile.width * tile.along;
@@ -126,9 +110,12 @@ export function bakeSurfaceAtlas(source: MeshData, mesh: MeshData, samples: Bric
             }
           }
         }
-        const hit = tree.closestPointToPoint(point, closest);
-        if (!hit || !faceAt(source, hit.faceIndex, donor).getBarycoord(hit.point, weights)) continue;
-        const { faceIndex } = hit;
+        let faceIndex = tile.face;
+        if (tree) {
+          const hit = tree.closestPointToPoint(point, closest);
+          if (!hit || !faceAt(source, hit.faceIndex, donor).getBarycoord(hit.point, weights)) continue;
+          faceIndex = hit.faceIndex;
+        } else if (!triangle.getBarycoord(point, weights)) continue;
         const { map, matrix, color, vertexColors } = surfaces[materials[faceIndex]];
         const coord = map && attributes[map.channel ? `uv${map.channel}` : 'uv'];
         if (map && matrix && coord) {
@@ -147,12 +134,14 @@ export function bakeSurfaceAtlas(source: MeshData, mesh: MeshData, samples: Bric
             }
           }
           const tint = vertexColors && attributes.color ? interpolatedAttribute(attributes.color, faceIndex, channel, weights) : 1;
-          pixels[target + channel] = 255 * LinearToSRGB(sample * tint * color[channel]);
+          rgb[channel] = sample * tint * color[channel];
         }
+        paint?.(point, normal, rgb);
+        for (let channel = 0; channel < 3; channel++) pixels[target + channel] = 255 * LinearToSRGB(rgb[channel]);
         pixels[target + 3] = 255;
       }
     }
-  } finally { sourceGeometry.dispose(); }
+  } finally { sourceGeometry?.dispose(); }
   const painted = { ...mesh, appearance: { attributes: { uv: { array: uvs, itemSize: 2 } },
     materials: new Int32Array(mesh.indices.length / 3).fill(material) } };
   return { mesh: painted, texture: { material, pixels, width, height, atlas: true } satisfies RepairTexture };

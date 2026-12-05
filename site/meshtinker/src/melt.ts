@@ -3,11 +3,12 @@ import { Box3, Vector3 } from 'three';
 import { bounds, type MeshData } from './mesh';
 import { defaultSubdivision, subdivide, subdivideAppearance } from './subdivision';
 import { crossingFaces, selfIntersectionRegions, hasSelfIntersections } from './mesh-intersections';
+import { overhangClearance } from './melt-overhangs';
 import { meltFootprint } from './melt-footprint';
 import { refineCrossingFaces } from './refine-crossings';
 import { recalculateNormals } from './recalculate-normals';
 
-export type MeltSettings = { amount: number; spread: number; fusePuddle?: boolean };
+export type MeltSettings = { amount: number; spread: number; mode?: 'plate' | 'overhangs'; fusePuddle?: boolean };
 export const defaultMelt: MeltSettings = { amount: 0, spread: 65, fusePuddle: true };
 
 // A rounded hinge with slope zero below the transition and one above it.
@@ -32,6 +33,32 @@ function refineLongFaces(input: MeshData, span: number) {
     const refined = subdivide(mesh, { ...defaultSubdivision, strength: 0 }, false).mesh;
     const appearance = mesh.appearance && subdivideAppearance(mesh.appearance, mesh.indices.length / 3);
     mesh = { ...refined, appearance };
+  }
+  return mesh;
+}
+
+export function softenForMelt(input: MeshData, settings: MeltSettings, accepts?: (mesh: MeshData) => boolean) {
+  if (settings.mode !== 'overhangs' || settings.amount <= 0) return input;
+  const box = bounds(input);
+  const span = Math.max(...box.getSize(new Vector3()).toArray());
+  const mesh = input.indices.length <= 512 * 3 ? refineLongFaces(input, span) : input;
+  const clearance = overhangClearance(input);
+  // Thick upper masses still share the load with the core. Bound the bend
+  // smoothly so a wide cap cannot collapse the entire empty column below it.
+  const bendLength = (box.max.y - box.min.y) * .14;
+  if (!bendLength) return mesh;
+  const atBed = new Vector3();
+  const bedHeight = box.min.y + bendLength * .25;
+  let strength = .9 * (1 - Math.exp(-3.2 * settings.amount / 100));
+  for (let attempt = 0; attempt < 5; attempt++, strength *= .65) {
+    const softened = deformMeltMesh(mesh, span, box.min.y, 0, (point, out) => {
+      if (point.y <= bedHeight) return out.copy(point);
+      const air = clearance(point) - clearance(atBed.set(point.x, bedHeight, point.z));
+      const fall = strength * bendLength * Math.tanh(air / bendLength);
+
+      return out.set(point.x, Math.max(box.min.y, point.y - fall), point.z);
+    });
+    if (softened && (!accepts || accepts(softened))) return softened;
   }
   return mesh;
 }
@@ -106,6 +133,15 @@ export function meltSurface(input: MeshData, settings: MeltSettings, report?: Re
     return out;
   }
 
+  const span = Math.max(height, width);
+  const mesh = refineLongFaces(input, span);
+  const melted = deformMeltMesh(mesh, span, min.y, drop, meltPoint, report, input);
+  if (!melted) throw Error('This melt folds the surface through itself. Reduce the melt amount or puddle spread.');
+  return recalculateNormals(melted, 65);
+}
+
+function deformMeltMesh(mesh: MeshData, span: number, floor: number, drop: number,
+    meltPoint: (point: Vector3, out: Vector3) => Vector3, report?: ReportMelt, original = mesh) {
   function deform(mesh: MeshData, showProgress = false) {
     const positions = new Float32Array(mesh.positions.length);
     const p = new Vector3();
@@ -115,13 +151,11 @@ export function meltSurface(input: MeshData, settings: MeltSettings, report?: Re
     }
     return { ...mesh, positions };
   }
-  const span = Math.max(height, width);
-  const mesh = refineLongFaces(input, span);
   const melted = deform(mesh, true);
   report?.('Checking the melted mesh');
   const maxFacesPerPass = 3000;
   let faces = crossingFaces(melted, maxFacesPerPass);
-  if (!faces.size || hasSelfIntersections(input)) return recalculateNormals(melted, 65);
+  if (!faces.size || hasSelfIntersections(original)) return melted;
   // The straight edges of a large triangle can cut across a bend in the melt
   // field. Split those faces in rest space and sample the field at the new
   // midpoints. Neighbours share the split edges to keep the surface closed.
@@ -132,11 +166,9 @@ export function meltSurface(input: MeshData, settings: MeltSettings, report?: Re
     rest = refineCrossingFaces(rest, faces);
     const candidate = deform(rest);
     faces = crossingFaces(candidate, maxFacesPerPass);
-    if (!faces.size) return recalculateNormals(candidate, 65);
+    if (!faces.size) return candidate;
   }
   // Very thin facets can reach floating-point precision before refinement
   // separates them. Start from the original tessellation for the local fit.
-  const fitted = meltTightRegions(mesh, melted, span, min.y, drop, meltPoint);
-  if (fitted) return recalculateNormals(fitted, 65);
-  throw Error('This melt folds the surface through itself. Reduce the melt amount or puddle spread.');
+  return meltTightRegions(mesh, melted, span, floor, drop, meltPoint);
 }

@@ -130,7 +130,9 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    the simulation mesh can help when narrow seams or uneven triangles block
    movement. It can soften small details and reprojects the original textures.
    The target volume is relative to the rebuilt mesh when this option is enabled.
-   **Melt** lowers the model onto a hot plate. **Fuse into a puddle** replaces
+   **Melt** starts in **Hot plate** mode. Choose **Drooping wax** to let overhangs bend into
+   the air beneath them while nearby supported areas hold their shape. The first 25% softens the
+   model. Above that, the feet begin to pool. **Fuse into a puddle** replaces
    submerged geometry with a flat-bottomed pool and rounds the join where the
    model emerges. Puddle spread controls how far the liquid spreads and when
    nearby pools meet. Turn off fusion to keep the separate surfaces of the
