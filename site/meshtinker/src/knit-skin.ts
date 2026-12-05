@@ -1,12 +1,10 @@
 import { CatmullRomCurve3, MathUtils, Vector3 } from 'three';
 import { MeshBVH, type HitPointInfo } from 'three-mesh-bvh';
 import type { ManifoldToplevel, Vec3 } from 'manifold-3d';
-import { bounds, compact, edgeKey, indexedGeometry, weld, type MeshData } from './mesh';
+import { bounds, edgeKey, indexedGeometry, type MeshData } from './mesh';
 import { meshComponents } from './mesh-inspection';
 import { relaxReconstruction } from './print-repair';
 import { knitIsosurface } from './knit-isosurface';
-import { MeshoptSimplifier } from 'meshoptimizer';
-import { selfIntersectionRegions } from './mesh-intersections';
 import { voxelField } from './voxel';
 
 import type { KnitSettings } from './tinker-settings';
@@ -205,43 +203,4 @@ export function knitSkin(module: ManifoldToplevel, mesh: MeshData, settings: Kni
       return knitIsosurface(field, nx, ny, nz, min, cell);
     } finally { geometry.dispose(); }
   } finally { proxy.delete(); }
-}
-
-
-// Decimate the fabric while pinning tight yarn contacts where a previous
-// collapse joined two sheets or pushed one through another.
-export async function simplifyFabric(mesh: MeshData, tolerance: number, valid: (mesh: MeshData) => boolean) {
-  await MeshoptSimplifier.ready;
-  const count = mesh.positions.length / 3;
-  const lock = new Uint8Array(count);
-  if (MeshoptSimplifier.supported) for (let pass = 0; pass < 5; pass++) {
-    const [indices] = MeshoptSimplifier.simplifyWithAttributes(mesh.indices, mesh.positions, 3,
-      new Float32Array(0), 0, [], lock, Math.floor(mesh.indices.length / 27) * 3, tolerance, ['ErrorAbsolute']);
-    const surface = { positions: mesh.positions, indices };
-    const candidate = weld(compact(surface));
-    if (valid(candidate)) return candidate;
-    const previous = lock.slice();
-    const counts = new Map<number, number>();
-    for (let i = 0; i < indices.length; i += 3) for (let k = 0; k < 3; k++) {
-      const key = edgeKey(indices[i + k], indices[i + (k + 1) % 3], count);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    for (const [key, degree] of counts) if (degree !== 2) {
-      lock[Math.floor(key / count)] = 1;
-      lock[key % count] = 1;
-    }
-    for (const { faces } of selfIntersectionRegions(surface)) for (const face of faces)
-      for (let k = 0; k < 3; k++) lock[indices[3 * face + k]] = 1;
-    if (lock.every((v, i) => v === previous[i])) break;
-    for (let ring = 0; ring < 2; ring++) {
-      const prior = lock.slice();
-      for (let i = 0; i < mesh.indices.length; i += 3) {
-        const a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
-        if (prior[a] || prior[b] || prior[c]) lock[a] = lock[b] = lock[c] = 1;
-      }
-    }
-  }
-  const original = weld(mesh);
-  if (valid(original)) return original;
-  throw Error('Could not make a closed knit surface. Try a different stitch size.');
 }

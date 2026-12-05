@@ -161,6 +161,17 @@ try {
   await expect(page.locator('.mesh-sidebar details[open]')).toHaveCount(0);
   await openPanels(page, 'Melt');
   const meltAmount = page.getByRole('slider', { name: 'Melt amount (%)' });
+  // Observe even previews that finish between two Playwright polls.
+  await page.evaluate(() => {
+    window.seenPreviewBars = new Set();
+    const observer = new MutationObserver(() => {
+      const current = document.querySelector('progress[aria-label="Current step progress"]');
+      const overall = current?.previousElementSibling?.previousElementSibling;
+      if (overall?.matches('progress')) window.seenPreviewBars.add(overall.getAttribute('aria-label'));
+      if (window.seenPreviewBars.size === 2) observer.disconnect();
+    });
+    observer.observe(document.querySelector('.mesh-preview'), { childList: true, subtree: true, attributes: true });
+  });
   await setRange(meltAmount, 75);
   await expect(button('Apply melt')).toBeEnabled({ timeout: 30000 });
   await button('Reset preview').click();
@@ -200,6 +211,7 @@ try {
   await setRange(stiffening, 60);
   await setRange(volume, 500);
   await button('Apply deformation').click({ timeout: 30000 });
+  assert.deepEqual(await page.evaluate(() => [...window.seenPreviewBars].sort()), ['Melt preview progress', 'Volume preview progress']);
   await expect(volume).toHaveValue('100');
   await button('Undo mesh operation').click();
   await expect(button('Undo mesh operation')).toBeHidden();
@@ -537,6 +549,26 @@ try {
   assert.ok(repairedRobot.materials.some(material => material.pbrMetallicRoughness?.baseColorTexture));
   await wrapControls.tab('Prepare').click();
   await openPanels(wrapped, 'Mesh condition');
+  console.log('Simplifying the repaired Toy Robot at 45% and 86%');
+  const triangles = wrapped.locator('dt').filter({ hasText: /^Triangles$/ }).locator('+ dd');
+  const originalCount = Number((await triangles.innerText()).replace(/[^0-9]/g, ''));
+  for (const percent of [45, 86]) {
+    await openPanels(wrapped, 'Simplify');
+    await setRange(wrapped.getByRole('slider', { name: 'Target triangles (%)' }), percent);
+    await wrapControls.button('Simplify').click();
+    await expect.poll(async () => Number((await triangles.innerText()).replace(/[^0-9]/g, '')),
+      { timeout: 90000 }).toBeLessThan(originalCount * (percent + 1) / 100);
+    await expect(wrapped.getByText('2 separate closed solids', { exact: true })).toBeVisible();
+    for (const label of ['Open edges', 'Branching edges'])
+      await expect(wrapped.getByText(label, { exact: true }).locator('+ dd')).toHaveText('0');
+    await wrapControls.tab('Export').click();
+    const simplified = glbContents((await download(wrapped, 'Download GLB')).data).json;
+    assert.ok(simplified.materials.some(material => material.pbrMetallicRoughness?.baseColorTexture));
+    await wrapControls.tab('Prepare').click();
+    await openPanels(wrapped, 'Mesh condition');
+    await wrapControls.button('Undo mesh operation').click();
+    await expect.poll(async () => Number((await triangles.innerText()).replace(/[^0-9]/g, ''))).toBe(originalCount);
+  }
   await wrapControls.button('Undo mesh operation').click();
   await openPanels(wrapped, 'Rebuild solid');
   await wrapped.getByRole('checkbox', { name: 'Wrap open surfaces', exact: true }).check();

@@ -1,3 +1,4 @@
+import type { ReportMelt } from './mesh-progress';
 import { Box3, Vector3 } from 'three';
 import { bounds, type MeshData } from './mesh';
 import { defaultSubdivision, subdivide, subdivideAppearance } from './subdivision';
@@ -78,7 +79,7 @@ function meltTightRegions(mesh: MeshData, melted: MeshData, span: number, floor:
   }
 }
 
-export function meltSurface(input: MeshData, settings: MeltSettings): MeshData {
+export function meltSurface(input: MeshData, settings: MeltSettings, report?: ReportMelt): MeshData {
   const amount = Math.max(0, Math.min(1, settings.amount / 100));
   const spread = Math.max(0, Math.min(1, settings.spread / 100));
   if (!amount) return input;
@@ -105,15 +106,19 @@ export function meltSurface(input: MeshData, settings: MeltSettings): MeshData {
     return out;
   }
 
-  function deform(mesh: MeshData) {
+  function deform(mesh: MeshData, showProgress = false) {
     const positions = new Float32Array(mesh.positions.length);
     const p = new Vector3();
-    for (let i = 0; i < positions.length; i += 3) meltPoint(p.fromArray(mesh.positions, i), p).toArray(positions, i);
+    for (let i = 0; i < positions.length; i += 3) {
+      if (showProgress && i % 3072 === 0) report?.('Moving vertices', i / positions.length);
+      meltPoint(p.fromArray(mesh.positions, i), p).toArray(positions, i);
+    }
     return { ...mesh, positions };
   }
   const span = Math.max(height, width);
   const mesh = refineLongFaces(input, span);
-  const melted = deform(mesh);
+  const melted = deform(mesh, true);
+  report?.('Checking the melted mesh');
   const maxFacesPerPass = 3000;
   let faces = crossingFaces(melted, maxFacesPerPass);
   if (!faces.size || hasSelfIntersections(input)) return recalculateNormals(melted, 65);

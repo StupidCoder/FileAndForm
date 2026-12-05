@@ -1,3 +1,4 @@
+import type { WorkProgress } from './mesh-progress';
 import { describe, expect, it } from 'vitest';
 import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, LatheGeometry, Shape, SphereGeometry, Triangle, Ray, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -149,8 +150,11 @@ describe('MeshTinker geometry', () => {
       const corners = input.indices.subarray(face * 3, face * 3 + 3);
       materials[face] = corners.every(id => input.positions[3 * id + 1] >= 20) ? 1 : 0;
     });
+    const work: WorkProgress[] = [];
     const result = await operate(input, { kind: 'melt', settings: { amount: 50, spread: 75 },
-      materials: [{ color: [0, 0, 1], vertexColors: false }, { color: [1, 0, 0], vertexColors: false }] });
+      materials: [{ color: [0, 0, 1], vertexColors: false }, { color: [1, 0, 0], vertexColors: false }] }, undefined, event => work.push(event));
+    expect(new Set(work.map(event => event.phase))).toEqual(new Set([1, 2, 3, 4, 5, 6]));
+    expect(work.some(event => event.phase === 2 && event.fraction! > 0 && event.fraction! < 1)).toBe(true);
     if (result.kind !== 'mesh') throw Error('Expected molten geometry');
     expect(result.diagnostics).toMatchObject({ open: 0, branching: 0, solids: 1 });
     const { indices, positions, appearance } = result.mesh;
@@ -251,8 +255,11 @@ describe('MeshTinker geometry', () => {
     const input = fromGeometry(geometry);
     const appearance = surfaceAppearance(geometry, input.indices);
     const frames: InflationProgress[] = [];
+    const work: WorkProgress[] = [];
     const result = await operate({ ...input, appearance }, { kind: 'inflate', settings: { ...defaultInflation, volume: 125 } },
-      frame => frames.push(frame));
+      frame => frames.push(frame), event => work.push(event));
+    expect(work.filter(event => event.fraction === 1)).toHaveLength(5);
+    expect(work.some(event => event.label === 'Solving pressure step' && event.fraction! > 0 && event.fraction! < 1)).toBe(true);
     if (result.kind !== 'mesh') throw Error('Expected the deformed mesh');
     expect(frames).toHaveLength(5);
     expect(frames[0].volume).toBeCloseTo(105, 0);

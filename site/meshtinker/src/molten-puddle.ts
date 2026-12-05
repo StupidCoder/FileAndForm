@@ -1,3 +1,4 @@
+import type { ReportMelt } from './mesh-progress';
 import type { CrossSection, Manifold, ManifoldToplevel, SimplePolygon } from 'manifold-3d';
 import { Box3, Color, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
@@ -76,7 +77,8 @@ function smoothstep(value: number) {
 }
 
 export function moltenPuddle(module: ManifoldToplevel, solid: Manifold, mesh: MeshData, sourceId: number | undefined, settings: MeltSettings,
-  color: ReturnType<typeof puddleColor>, resolution: number | undefined) {
+  color: ReturnType<typeof puddleColor>, resolution: number | undefined, report?: ReportMelt) {
+  report?.('Preparing puddle footprint');
   const amount = Math.max(0, Math.min(1, settings.amount / 100));
   if (!amount) return mesh;
   const box = bounds(mesh), size = box.getSize(new Vector3()), center = box.getCenter(new Vector3());
@@ -129,12 +131,15 @@ export function moltenPuddle(module: ManifoldToplevel, solid: Manifold, mesh: Me
     const zAt = (layer: number) => layer <= levels ? layer * step : top + (layer - levels) * cell;
     const last = whole ? levels + Math.max(1, Math.ceil((bodyBox.max[2] - top) / cell) + 2) : levels;
     const sections = Array.from({ length: last + 1 }, (_, layer) => {
+      report?.('Sampling cross-sections', layer / (last + 1));
       const section = body.slice(zAt(layer));
       try {
         const field = sectionField(section.toPolygons(), grid, shoulderWidth + 4 * cell);
         return softenSection(field, grid, shoulderWidth * .32 * smoothstep(1 - layer / levels));
       } finally { section.delete(); }
     });
+    report?.('Sampling cross-sections', 1);
+    report?.('Building puddle surface');
     const field = own(module.Manifold.levelSet(([x, y, z]) => {
       const gx = Math.max(0, Math.min(grid.nx - 1.00001, (x - grid.x) / cell));
       const gy = Math.max(0, Math.min(grid.ny - 1.00001, (y - grid.y) / cell));
@@ -171,13 +176,14 @@ export function moltenPuddle(module: ManifoldToplevel, solid: Manifold, mesh: Me
     const joined = whole ? wax : own(own(body.trimByPlane([0, 0, 1], .45 * poolHeight)).add(wax));
     const result = own(own(own(joined.scale(1 / scale)).rotate([-90, 0, 0])).translate([center.x, box.min.y, center.z]));
     const lowered = { ...mesh, positions: mesh.positions.map((p, i) => i % 3 === 1 ? p - drop / scale : p) };
-    return paintSolid(result, lowered, sourceId, color && { color, level: box.min.y + poolHeight / scale, height: shoulderHeight / scale });
+    report?.('Transferring surface colours');
+    return paintSolid(result, lowered, sourceId, color && { color, level: box.min.y + poolHeight / scale, height: shoulderHeight / scale }, report);
   } finally { for (const item of owned.reverse()) item.delete(); }
 }
 
 type LiquidPaint = { color: NonNullable<ReturnType<typeof puddleColor>>; level: number; height: number };
 
-function paintSolid(result: Manifold, lowered: MeshData, sourceId: number | undefined, liquid?: LiquidPaint): MeshData {
+function paintSolid(result: Manifold, lowered: MeshData, sourceId: number | undefined, liquid?: LiquidPaint, report?: ReportMelt): MeshData {
   const raw = result.getMesh();
   let output: MeshData = { positions: raw.vertProperties, indices: raw.triVerts };
   if (!lowered.appearance) return output;
@@ -222,7 +228,8 @@ function paintSolid(result: Manifold, lowered: MeshData, sourceId: number | unde
       const tint = attributes.color ??= { array: new Float32Array(indices.length * 3).fill(1), itemSize: 3 };
       const sampleSource = sampleSurfaceColors(lowered, color.materials);
       const sourceColor = new Color(), mixed = new Color();
-      for (const face of waxFaces) {
+      for (const [i, face] of waxFaces.entries()) {
+        if (i % 256 === 0) report?.('Transferring surface colours', i / waxFaces.length);
         const start = face * 3;
         materials[face] = color.texture.material;
         const collar = [0, 1, 2].some(k => positions[indices[start + k] * 3 + 1] > level);

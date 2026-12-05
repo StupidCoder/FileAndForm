@@ -16,11 +16,13 @@ import { printRepairGroups, relaxReconstruction, repairPart, simplifyRebuild, ve
 import { bakeRepairTextures, type RepairMaterialSample, type RepairTexture } from './repair-textures';
 import { bakeRepairAtlas } from './repair-atlas';
 import { followsVisibleSurface } from './repair-fidelity';
+import { fusedMeltPhases, surfaceMeltPhases, type MeltPhase, type ReportWork } from './mesh-progress';
 import { meltSurface, type MeltSettings } from './melt';
 import { puddleColor } from './puddle-color';
 import { patchPrintFolds, spliceRebuiltRegions } from './local-surface-repair';
 import { moltenPuddle, printablePuddle, resolvePuddleSeam } from './molten-puddle';
-import { knitSkin, simplifyFabric } from './knit-skin';
+import { knitSkin } from './knit-skin';
+import { simplifyWithLocks } from './simplify-surface';
 import type { KnitSettings } from './tinker-settings';
 import { paperPanels } from './papercraft';
 import { tinkerFinish } from './tinker-finish';
@@ -171,7 +173,7 @@ async function restoreMaterials(source: MeshData, operation: Extract<Operation, 
   }
 }
 
-export async function operate(input: MeshData, operation: Operation, onProgress?: (progress: InflationProgress) => void): Promise<Result> {
+export async function operate(input: MeshData, operation: Operation, onProgress?: (progress: InflationProgress) => void, onWork?: ReportWork): Promise<Result> {
   if (operation.kind === 'restore') return restoreMaterials(input, operation);
   if (operation.kind === 'brickify') return { kind: 'brickify', layout: brickify(input, operation.settings, operation.materials) };
   const module = await loadKernel();
@@ -403,12 +405,20 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         const settings = operation.settings;
         const fabric = knitSkin(module, mesh, settings);
         const span = Math.max(...bounds(mesh).getSize(new Vector3()).toArray());
-        styled = await simplifyFabric(fabric, span * settings.size / 100 * .022, valid);
+        const target = Math.floor(fabric.indices.length / 27) * 3;
+        const reduced = await simplifyWithLocks(fabric, target, span * settings.size / 100 * .022, candidate => valid(weld(candidate)));
+        styled = weld(reduced?.candidate ?? fabric);
+        if (!reduced && !valid(styled)) throw Error('Could not make a closed knit surface. Try a different stitch size.');
       }
       const painted = tinkerFinish(input, styled, operation.materials, operation.kind === 'papercraft' ? 'paper' : 'yarn');
       return { kind: 'mesh', ...painted, diagnostics: inspect(styled) };
     }
     if (operation.kind === 'melt') {
+      const phases: readonly MeltPhase[] = operation.settings.fusePuddle === false ? surfaceMeltPhases : fusedMeltPhases;
+      let attempt = 1;
+      const report = onWork && ((label: MeltPhase, fraction?: number) =>
+        onWork({ label, fraction, phase: phases.indexOf(label) + 1, phases: phases.length, attempt }));
+      report?.(phases[0]);
       const painted = sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces) : mesh;
       if (operation.settings.fusePuddle !== false && operation.settings.amount > 0) {
         let source = painted;
@@ -421,25 +431,31 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         // Retry grazing contacts on a different lattice, then reconstruct the
         // continuous liquid and body together if their Boolean seam fails.
         for (const resolution of [160, 200, 192, undefined]) {
-          const puddle = moltenPuddle(module, body, source, id, operation.settings, color, resolution);
+          const puddle = moltenPuddle(module, body, source, id, operation.settings, color, resolution, report);
+          report?.('Checking the melted mesh');
           const result = await printablePuddle(module, puddle, make, isSolid);
-          if (result) return { kind: 'mesh', mesh: recalculateNormals(result, 65),
-            diagnostics: inspect(result), repairTextures: color && [color.texture] };
+          if (result) {
+            report?.('Finishing preview');
+            return { kind: 'mesh', mesh: recalculateNormals(result, 65), diagnostics: inspect(result), repairTextures: color && [color.texture] };
+          }
           if (resolution === 160 && hasSelfIntersections(source)) {
             const repaired = await resolvePuddleSeam(module, source, make, isSolid);
             const repairedSolid = repaired && make(repaired, id);
             if (repaired && usable(repairedSolid)) { source = repaired; body = repairedSolid; }
           }
+          attempt++;
         }
         throw Error('Could not join the puddle cleanly. Try adjusting the melt amount or puddle spread.');
       }
-      const melted = meltSurface(painted, operation.settings);
+      const melted = meltSurface(painted, operation.settings, report);
+      report?.('Finishing preview');
       const diagnostics = inspect(melted);
       if (diagnostics.solids === null && usable(solid ?? make(mesh)))
         throw Error('This melt folds the surface through itself. Reduce the melt amount or puddle spread.');
       return { kind: 'mesh', mesh: melted, diagnostics };
     }
     if (operation.kind === 'inflate') {
+      onWork?.({ label: 'Preparing pressure solver' });
       if (!usable(solid ?? make(mesh))) throw Error('Prepare a closed mesh before inflating it.');
       const { settings } = operation;
       const rebuild = settings.rebuild && settings.volume !== 100;
@@ -456,7 +472,8 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       const result = inflateSurface(mesh, settings, onProgress && (frame => {
         onProgress(topology ? { ...frame, topology } : frame);
         topology = undefined;
-      }));
+      }), onWork);
+      onWork?.({ label: 'Finishing preview' });
       const diagnostics = inspect(result.mesh);
       if (diagnostics.solids === null) throw Error('The inflation solver did not converge. Try a smaller volume change.');
       const textured = { ...result.mesh, appearance: restAppearance };
@@ -635,10 +652,29 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       await MeshoptSimplifier.ready;
       const count = Math.max(12, Math.floor(mesh.indices.length * operation.percent / 300) * 3);
       if (count < mesh.indices.length) {
-        const wasClosed = !!solid || usable(make(mesh));
+        const before = inspect(mesh, solid);
+        if (before.solids && !before.open && !before.branching) {
+          const clean = !hasSelfIntersections(mesh);
+          const accepts = (candidate: MeshData) => {
+            const after = inspect(candidate);
+            return !after.open && !after.branching && after.solids === before.solids && (!clean || !hasSelfIntersections(candidate));
+          };
+          const parents: number[] = [];
+          const packed = weld(mesh, parents);
+          let source = sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces) : mesh;
+          // Use the same topology an STL reader sees when it is also a valid
+          // solid. Keep distinct indexed vertices when welding would tear it.
+          if (packed.positions.length !== mesh.positions.length && accepts(packed))
+            source = keepMeshFaces(source, packed, parents.map((_, face) => face), parents);
+          const reduced = await simplifyWithLocks(source, count, operation.error, accepts);
+          if (!reduced || reduced.indices.length >= mesh.indices.length)
+            throw Error('No safe reduction was found at these settings.');
+          const { appearance } = transferLocalRepair(source, reduced.indices);
+          return { kind: 'mesh', mesh: { ...reduced.candidate, appearance }, diagnostics: inspect(reduced.candidate) };
+        }
         const [indices] = MeshoptSimplifier.simplify(mesh.indices, mesh.positions, 3, count, operation.error, ['LockBorder', 'ErrorAbsolute']);
         const reduced = compact({ positions: mesh.positions, indices });
-        if (wasClosed && !usable(make(reduced))) throw Error('Simplification would open the solid. Increase the target triangle percentage.');
+        if (before.solids && !usable(make(reduced))) throw Error('No safe reduction was found at these settings.');
         return { kind: 'mesh', mesh: transferAppearance(input, reduced), diagnostics: inspect(reduced) };
       }
     }

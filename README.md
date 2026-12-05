@@ -95,7 +95,8 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    sheet to overlapping closed solids. A patch can overlap a separate closed
    shell while keeping the parts separate. **Rebuild solid** is available for
    more extensive repairs. Prepare also offers simplification and four-way subdivision.
-   Compare the result with the source geometry in the original materials.
+   When a simplification would damage a closed solid, the simplifier pins nearby vertices
+   and retries on the rest of the model. Compare the result with the source geometry in the original materials.
    Rebuilding and simplification project the textures from the closest
    original surfaces, so fine details near texture seams can shift. For open
    surfaces, wrapping adds thickness based on the chosen detail and can leave
@@ -111,7 +112,8 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    closed meshes, smoothing backs off where it would introduce a surface crossing.
 3. **Tinker** inflates or deflates the posed, closed mesh. Adjust target volume,
    stretch resistance, and bending resistance. The preview shows the shape
-   and measured volume as the solver accepts steps. Contact constrains the local
+   and measured volume as the solver accepts steps. A second bar tracks the current pressure step.
+   Contact constrains the local
    deformation while surfaces can still slide. If a crossing persists, the
    solver shortens the affected triangles' motion first. If it still cannot
    resolve an overlap, the preview shows the last accepted volume. Apply the result
@@ -124,7 +126,8 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    submerged geometry with a flat-bottomed pool and rounds the join where the
    model emerges. Puddle spread controls how far the liquid spreads and when
    nearby pools meet. Turn off fusion to keep the separate surfaces of the
-   original mesh. Apply the preview to use it in Cut & Connect or Export.
+   original mesh. Melt computes the selected amount directly. Its progress bars show the
+   current stage and the work completed within it. Apply the preview to use it in Cut & Connect or Export.
    **Papercraft** turns the model into coloured, flat-shaded panels. Panel size controls the level of detail.
    **Knit Skin** wraps the surface in rows of raised stitches. Stitch width and yarn diameter control the knitted texture. Both effects create geometry that carries through to STL and GLB export.
 4. **Cut & Connect** caps both sides of an adjustable plane. An optional pin

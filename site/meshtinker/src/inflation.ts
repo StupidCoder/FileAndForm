@@ -1,3 +1,4 @@
+import type { ReportWork } from './mesh-progress';
 import { MathUtils, Vector3 } from 'three';
 import { bounds, type MeshData } from './mesh';
 import { inflationCollisions } from './inflation-collisions';
@@ -186,7 +187,7 @@ function volumeSolver(positions: Float64Array, indices: Uint32Array, mass: Float
   };
 }
 
-export function inflateSurface(mesh: MeshData, settings: InflationSettings, onStep?: (step: InflationStep) => void) {
+export function inflateSurface(mesh: MeshData, settings: InflationSettings, onStep?: (step: InflationStep) => void, onWork?: ReportWork) {
   if (!Number.isFinite(settings.volume) || settings.volume < inflationVolumeRange.min || settings.volume > inflationVolumeRange.max)
     throw Error('Set the target volume between 25% and 500%.');
   if (settings.volume === 100) return { mesh, volume: 100, limited: false };
@@ -234,6 +235,7 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
   let reach = 1, actual = 1, step = increment;
   const snapshot = () => Float32Array.from(positions, (value, i) => value * meanEdge * span + center[i % 3]);
   try {
+    onWork?.({ label: 'Checking the starting surface' });
     if (collision.intersects()) throw Error('The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.');
     while (direction * (goal - reach) > 1e-7 && step >= increment / 32) {
       const next = reach + direction * Math.min(step, Math.abs(goal - reach));
@@ -242,6 +244,7 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
       // increment so the same fold is not forced through itself again.
       const relaxation = step / increment;
       for (let iteration = 0; iteration < 8; iteration++) {
+        onWork?.({ label: 'Solving pressure step', fraction: iteration / 9 });
         strain?.fill(0);
         for (const edge of edges) stretchEdge(positions, inverseMass, edge, stretch, relaxation, stiffening, strain);
         for (const edge of edges) hinge.project(edge, bend, relaxation);
@@ -256,6 +259,7 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
         for (const shell of shells) volume.project(shell, next);
         if (iteration === 3 || iteration === 7) collision.separate(previous, inverseMass, .14);
       }
+      onWork?.({ label: 'Checking surface contact', fraction: 8 / 9 });
       const resolved = collision.resolveCrossings(previous, inverseMass);
       const measured = resolved ? measureVolume() : NaN;
       // Contact corrections can change volume too. Retry if they send the
@@ -268,6 +272,7 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
       previous.set(positions);
       reach = next;
       actual = measured;
+      onWork?.({ label: 'Pressure step complete', fraction: 1 });
       onStep?.({ positions: snapshot(), volume: actual * 100 });
       step = Math.min(increment, step * 1.3);
     }
@@ -277,6 +282,7 @@ export function inflateSurface(mesh: MeshData, settings: InflationSettings, onSt
     if (Math.abs(goal - reach) < 1e-7) {
       let increment = .01;
       for (let pass = 0; pass < 24 && Math.abs(goal - actual) > .00005; pass++) {
+        onWork?.({ label: 'Settling volume' });
         const target = actual + MathUtils.clamp(goal - actual, -increment, increment);
         for (const shell of shells) volume.project(shell, target);
         const measured = collision.resolveCrossings(previous, inverseMass) ? measureVolume() : NaN;

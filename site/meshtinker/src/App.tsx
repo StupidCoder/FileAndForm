@@ -8,6 +8,7 @@ import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
 import { useLanguage } from '../../shared/locale';
 import { loadModelSelection, modelSourceName, type PreparedModel } from '../../shared/model-selection';
 import { bounds, type CutSettings, type MeshData } from './mesh';
+import type { WorkProgress } from './mesh-progress';
 import { runMeshOperation } from './mesh-client';
 import { t } from './messages';
 import type { Diagnostics, IssueReport, Operation, Result, SolidPart, SurfaceStyle } from './operations';
@@ -80,6 +81,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [meltPreview, setMeltPreview] = useState<{ settings: MeltSettings; result: WorkingMesh }>();
   const [inflation, setInflation] = useState(defaultInflation);
   const [inflationPreview, setInflationPreview] = useState<{ settings: InflationSettings; result: WorkingMesh }>();
+  const [workProgress, setWorkProgress] = useState<WorkProgress>();
   const [inflationProgress, setInflationProgress] = useState<{ mesh: MeshData; positions: Float32Array; volume: number }>();
   const [brickSettings, setBrickSettings] = useState(defaultBrickSettings);
   const [bricks, setBricks] = useState<BrickLayout>();
@@ -127,6 +129,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     request.current?.cancel();
     request.current = undefined;
     setPending(undefined);
+    setWorkProgress(undefined);
     setInflationProgress(undefined);
   }
   function invalidateGeometry() {
@@ -290,6 +293,8 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       const { topology, positions, volume } = progress;
       if (topology) progressMesh = { ...topology, positions };
       if (progressMesh) setInflationProgress({ mesh: progressMesh, positions, volume });
+    }, work => {
+      if (request.current === running) setWorkProgress(work);
     });
     request.current = running;
     void running.result.then((result: Result) => {
@@ -337,6 +342,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
       }
     }).finally(() => {
       if (request.current === running) {
+        setWorkProgress(undefined);
         setInflationProgress(undefined);
         setPending(undefined);
         request.current = undefined;
@@ -485,6 +491,14 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const renderSource = stage === 'pose' || !data;
   const disabled = !!pending || !data;
   const number = new Intl.NumberFormat(language);
+  const showSteps = pending === 'melt' || pending === 'inflate';
+  const meltProgress = workProgress?.phase && workProgress.phases
+    ? (workProgress.phase - 1 + (workProgress.fraction ?? 0)) / workProgress.phases : undefined;
+  const meltStatus = [
+    t('Melt preview {amount}%', { amount: melt.amount }),
+    workProgress?.phase && workProgress.phases && t('Stage {step}/{total}', { step: workProgress.phase, total: workProgress.phases }),
+    workProgress?.attempt && workProgress.attempt > 1 && t('Pass {pass}', { pass: workProgress.attempt }),
+  ].filter(Boolean).join(' · ');
   const measuredVolume = inflationProgress?.volume ?? 100;
   const volumeProgress = pending === 'inflate' && inflation.volume !== 100 ?
     Math.max(0, Math.min(1, (measuredVolume - 100) / (inflation.volume - 100))) : undefined;
@@ -853,11 +867,16 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           <h2>{t(restoring ? 'Getting your model back…' : 'Start with a 3D model')}</h2>
           {!restoring && <p>{t('Open a file, choose a sample, or create a procedural model.')}</p>}
         </div>}
-        {pending && pending !== 'inspect' && <div className={pending === 'inflate' ? 'mesh-progress mesh-progress-inflation' : 'mesh-progress'} role="status">
-          {pending === 'inflate' && <span className="mesh-progress-volume" aria-live="off">
-            {t('Preview volume {volume}%', { volume: formatVolume(measuredVolume) })}
+        {pending && pending !== 'inspect' && <div className={showSteps ? 'mesh-progress mesh-progress-steps' : 'mesh-progress'} role="status">
+          {showSteps && <span aria-live="off">{pending === 'inflate'
+            ? t('Preview volume {volume}%', { volume: formatVolume(measuredVolume) })
+            : meltStatus}
           </span>}
-          <progress value={volumeProgress} aria-label={t(pending === 'inflate' ? 'Volume preview progress' : 'Processing mesh…')}/>
+          <progress value={pending === 'inflate' ? volumeProgress : meltProgress} aria-label={t(pending === 'inflate' ? 'Volume preview progress' : pending === 'melt' ? 'Melt preview progress' : 'Processing mesh…')}/>
+          {showSteps && <>
+            <span aria-live="off">{t(workProgress?.label ?? 'Processing mesh…')}{workProgress?.fraction !== undefined && ` · ${Math.round(workProgress.fraction * 100)}%`}</span>
+            <progress value={workProgress?.fraction} aria-label={t('Current step progress')}/>
+          </>}
           <Action label="Cancel operation" onClick={() => {
             if (pending === 'inflate') changeInflation({ ...inflation, volume: 100 });
             else if (pending === 'melt') changeMelt({ ...melt, amount: 0 });

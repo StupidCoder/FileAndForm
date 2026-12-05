@@ -3,8 +3,18 @@ import { operate, type Operation } from './operations';
 
 self.onmessage = async ({ data }: MessageEvent<{ mesh: MeshData; operation: Operation }>) => {
   try {
+    let lastUpdate = -Infinity;
+    let lastPhase: number | undefined;
+    let lastLabel = '';
     const result = await operate(data.mesh, data.operation, progress => {
       self.postMessage({ progress }, { transfer: [progress.positions.buffer as ArrayBuffer] });
+    }, work => {
+      const now = performance.now();
+      if (now - lastUpdate < 32 && work.phase === lastPhase && (work.fraction !== undefined || work.label === lastLabel)) return;
+      lastLabel = work.label;
+      lastPhase = work.phase;
+      lastUpdate = now;
+      self.postMessage({ work });
     });
     const meshes: MeshData[] = [];
     if (result.kind === 'solids') for (const part of result.solids) meshes.push(...part.surfaces);
