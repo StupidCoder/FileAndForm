@@ -33,11 +33,6 @@
 .studio input[type=checkbox], .studio input[type=range] { accent-color: var(--pine); }
 .studio button.primary { background: var(--pine); border-color: var(--pine); color: var(--control-hover-ink); }
 .studio button.primary:hover:not(:disabled) { filter: brightness(.9); }
-.exit-dialog { width: min(25rem, calc(100% - 1.5rem)); }
-.studio .exit-dialog h2 { font: 700 2rem / 1 var(--display); }
-.exit-dialog p { margin-block: .75rem 1.25rem; }
-.exit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
-.exit-actions button { min-height: 2.5rem; }
 .workspace {
     --sidebar-width: clamp(256px, 24vw, 320px);
     display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); flex: 1; min-height: 0;

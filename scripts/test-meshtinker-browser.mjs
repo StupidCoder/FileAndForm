@@ -146,6 +146,11 @@ try {
     await dialog.getByRole('tab', { name: 'Procedural', exact: true }).click();
     await dialog.getByRole('button', { name: 'Cube', exact: true }).click();
   });
+  await button('Leave MeshTinker').click();
+  const exitDialog = page.getByRole('dialog', { name: 'Leave MeshTinker?' });
+  await expect(exitDialog.getByRole('button', { name: 'Stay in MeshTinker' })).toBeFocused();
+  await exitDialog.getByRole('button', { name: 'Stay in MeshTinker' }).click();
+  await expect(button('Leave MeshTinker')).toBeFocused();
   await expect(field('Largest dimension (mm)')).toHaveValue('100');
   await tab('Prepare').click();
   await expect(page.getByText('One closed solid', { exact: true })).toBeVisible({ timeout: 30000 });

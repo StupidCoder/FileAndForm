@@ -147,6 +147,12 @@ try {
 
   await page.getByRole('textbox', { name: 'Project name' }).fill('Recovered inlay');
   await button('Exit InlayFit').click();
+  const exitDialog = page.getByRole('dialog', { name: 'Leave InlayFit?' });
+  await expect(exitDialog.getByRole('button', { name: 'Stay in InlayFit' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(button('Exit InlayFit')).toBeFocused();
+  await button('Exit InlayFit').click();
+  await exitDialog.getByRole('button', { name: 'Leave InlayFit', exact: true }).click();
   await expect(page).toHaveURL(new URL('/', origin).href);
   await page.getByRole('link', { name: 'InlayFit', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('Recovered inlay');

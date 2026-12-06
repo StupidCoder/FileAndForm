@@ -1,8 +1,9 @@
 import type { MouseEventHandler } from 'react';
 import { ProjectButton } from '../../shared/ProjectButton';
+import { ToolExit } from '../../shared/ToolExit';
 import { t } from './i18n';
 
-export function ProjectToolbar({ onGuide, onNew, onOpen, onSave, onExport, onUndo, onRedo, onExit, canUndo, canRedo }: {
+export function ProjectToolbar({ onGuide, onNew, onOpen, onSave, onExport, onUndo, onRedo, needsExitConfirmation, canUndo, canRedo }: {
     onGuide: MouseEventHandler<HTMLButtonElement>;
     onNew: () => void;
     onOpen: () => void;
@@ -10,7 +11,7 @@ export function ProjectToolbar({ onGuide, onNew, onOpen, onSave, onExport, onUnd
     onExport: () => void;
     onUndo: () => void;
     onRedo: () => void;
-    onExit: () => void;
+    needsExitConfirmation: () => boolean;
     canUndo: boolean;
     canRedo: boolean;
 }) {
@@ -27,7 +28,8 @@ export function ProjectToolbar({ onGuide, onNew, onOpen, onSave, onExport, onUnd
         </div>
         <div className="project-tools project-exit">
             <ProjectButton icon="help" label={t("First ornament tutorial")} onClick={onGuide}/>
-            <ProjectButton icon="exit" label={t("Exit CutCharm")} onClick={onExit}/>
+            <ToolExit tool="CutCharm" label={t("Exit CutCharm")} needsConfirmation={needsExitConfirmation}
+                message="You have unsaved changes in this project."/>
         </div>
     </div>;
 }

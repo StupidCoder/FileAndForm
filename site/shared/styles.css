@@ -264,6 +264,12 @@ button, select {
   background: rgba(15, 34, 29, .72);
 }
 
+.tool-exit-dialog { width: min(25rem, calc(100% - 1.5rem)); }
+.tool-exit-dialog h2 { font: 700 2rem / 1 var(--display); }
+.tool-exit-dialog p { margin-block: .75rem 1.25rem; }
+.tool-exit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.tool-exit-actions .tool-exit-stay { background: var(--control-hover); color: var(--control-hover-ink); }
+
 .dialog-heading {
   display: flex;
   align-items: center;

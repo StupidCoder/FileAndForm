@@ -18,7 +18,6 @@ const de: Record<string, string> = {
   'The working copy could not be restored.': 'Die Arbeitskopie konnte nicht wiederhergestellt werden.',
   'Some source files could not be restored. Reopen them to complete the working copy.': 'Einige Quelldateien konnten nicht wiederhergestellt werden. Öffne sie erneut, um die Arbeitskopie zu vervollständigen.',
   'Browser storage could not save your working copy. Use Save project to keep your settings.': 'Die Arbeitskopie konnte im Browser nicht gespeichert werden. Nutze „Projekt speichern“, um deine Einstellungen zu sichern.',
-  'The latest changes could not be kept in this browser.': 'Die letzten Änderungen konnten nicht im Browser gespeichert werden.',
   'Design': 'Entwurf',
   'Drag to orbit. Scroll or pinch to zoom.': 'Zum Drehen ziehen. Mit Mausrad oder zwei Fingern zoomen.',
   'Export PNG maps': 'Ausgabebilder exportieren',

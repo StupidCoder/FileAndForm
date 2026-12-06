@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Vector3 } from 'three';
 import { modelSourceName } from '../../shared/model-selection';
-import { ProjectButton } from '../../shared/ProjectButton';
+import { ToolExit } from '../../shared/ToolExit';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
 import { useLanguage } from '../../shared/locale';
 import type { ModelAsset } from '../../shared/posed-model';
@@ -87,8 +87,8 @@ export default function SlicesApp({ toolbar }: { toolbar: Element }) {
   return <>
     {createPortal(<div className="project-toolbar" role="group" aria-label={t('Project controls')}>
       <div className="project-tools project-exit">
-        <ProjectButton icon="exit" label={t('Exit SliceStack')}
-          onClick={() => void finishSavingSlices().then(() => window.location.assign('/'))}/>
+        <ToolExit tool="SliceStack" label={t('Exit SliceStack')} needsConfirmation={() => !!document}
+          finishSaving={finishSavingSlices}/>
       </div>
     </div>, toolbar)}
     <div className="slice-workbench">

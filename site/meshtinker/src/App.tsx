@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { DisclosurePanel, type DisclosurePanelProps } from '../../shared/DisclosurePanel';
 import { NumberField } from '../../shared/NumberField';
+import { ToolExit } from '../../shared/ToolExit';
 import { ProjectButton } from '../../shared/ProjectButton';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
 import { useLanguage } from '../../shared/locale';
@@ -105,6 +106,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
   const [mergeError, setMergeError] = useState('');
+  const pendingSave = useRef<Promise<boolean>>(undefined);
   const [saveError, setSaveError] = useState('');
   const data = working?.mesh ?? baked;
   const exportingBricks = !!bricks && exportBricks;
@@ -221,9 +223,19 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     if (!pose) return;
     const { recipe, files } = pose.prepared;
     // Save edits together with their source and dependent geometry in one transaction.
-    void saveProject({ selection: { recipe, files }, edits, size, working, cut, cutSettings, cutOutdated, bricks })
-      .then(() => setSaveError(''), () => setSaveError('The browser could not save this working copy.'));
+    pendingSave.current = saveProject({ selection: { recipe, files }, edits, size, working, cut, cutSettings, cutOutdated, bricks })
+      .then(() => { setSaveError(''); return true; }, () => { setSaveError('The browser could not save this working copy.'); return false; });
   }, [pose, edits, size, working, cut, cutSettings, cutOutdated, bricks]);
+
+  async function finishSaving() {
+    let save: typeof pendingSave.current;
+    let saved: boolean | undefined;
+    do {
+      save = pendingSave.current;
+      saved = await save;
+    } while (save !== pendingSave.current);
+    return saved ?? true;
+  }
 
   function confirmDiscard() {
     return (!working && !cut && !bricks) || window.confirm(t('Changing the pose, size, or source resets the derived models. Continue?'));
@@ -533,7 +545,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   return <>
     {createPortal(<div className="project-toolbar">
       <ProjectButton icon="export" label={t('Export')} disabled={!pose} onClick={() => go('export')}/>
-      <ProjectButton icon="exit" label={t('Leave MeshTinker')} onClick={() => { location.href = '/'; }}/>
+      <ToolExit tool="MeshTinker" label={t('Leave MeshTinker')} needsConfirmation={() => !!pose} finishSaving={finishSaving}/>
     </div>, toolbar)}
     <WorkspaceTabs tabs={stages.map(([id, label]) => ({ id, label: t(label), disabled: id !== 'pose' && !pose }))}
       active={stage} onSelect={go} label={t('MeshTinker workflow')} prefix="mesh"/>

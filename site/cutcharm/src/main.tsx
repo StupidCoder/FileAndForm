@@ -92,7 +92,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [recovery] = useState(load);
     const [p, setP] = useState(recovery.project);
     const checkpoint = useRef(recovery.checkpoint);
-    const exitDialog = useRef<HTMLDialogElement>(null);
     const [woodId, setWoodId] = useState(() => p.woods.at(-1)!.id);
     const [selected, setSelected] = useState<string | null>(() => p.woods.at(-1)!.layers.at(-1)?.id ?? null);
     const [selectedBridge, setSelectedBridge] = useState<string | null>(null);
@@ -343,7 +342,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             const editing = event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable],dialog[open],.ornament-guide');
-            if (event.defaultPrevented || editing || pickerMaterial || modelImport || exitDialog.current?.open) return;
+            if (event.defaultPrevented || editing || pickerMaterial || modelImport || document.querySelector('dialog[open]')) return;
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
                 event.preventDefault();
                 applyHistory(!event.shiftKey);
@@ -844,16 +843,6 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         saveRecovery();
     }
 
-    function leave() {
-        exitDialog.current?.close();
-        window.location.assign('/');
-    }
-
-    function requestExit() {
-        if (JSON.stringify(p) === checkpoint.current) leave();
-        else exitDialog.current?.showModal();
-    }
-
     const inspectorFields = chosenBridge
         ? <BridgeControls key={chosenBridge.id} bridge={chosenBridge} index={activeWood.bridges.indexOf(chosenBridge)}
             onChange={next => patchWood({ bridges: activeWood.bridges.map(item => item.id === next.id ? next : item) })}
@@ -875,16 +864,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
             guideTo(0);
         }} onNew={() => newProject(initial([]))} onOpen={() => projectFile.current?.click()}
             onSave={saveProject} onExport={() => selectView('cut')} onUndo={() => applyHistory(true)} onRedo={() => applyHistory(false)}
-            onExit={requestExit} canUndo={!!undo.current.length} canRedo={!!redo.current.length}/>, toolbar)}
+            needsExitConfirmation={() => JSON.stringify(p) !== checkpoint.current} canUndo={!!undo.current.length} canRedo={!!redo.current.length}/>, toolbar)}
         {guide !== null && <FirstOrnamentGuide index={guide} onStep={guideTo} onClose={closeGuide}/>}
-        <dialog ref={exitDialog} className="suite-dialog exit-dialog" aria-labelledby="exit-title" aria-describedby="exit-description">
-            <h2 id="exit-title">{t("Leave CutCharm?")}</h2>
-            <p id="exit-description">{t("You have unsaved changes in this project.")}</p>
-            <form method="dialog" className="exit-actions">
-                <button type="submit" className="primary" autoFocus>{t("Stay in CutCharm")}</button>
-                <button type="button" onClick={leave}>{t("Leave CutCharm")}</button>
-            </form>
-        </dialog>
         <input hidden type="file" accept=".json" ref={projectFile} onChange={e => void openProject(e.currentTarget)}/>
         {pickerMaterial && <Suspense><ShapePicker t={t} slots={40 - layerCount} output="scoring"
             destination={t("Add to {name}", { name: pickerMaterial.name || t("Material layer") })}

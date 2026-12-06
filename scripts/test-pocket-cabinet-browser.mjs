@@ -189,6 +189,11 @@ try {
 
     assert.deepEqual(unexpected, [], 'Cartridge operations stay local and produce no uncaught errors');
     await page.getByRole('button', { name: 'Back to File & Form' }).click();
+    if (cases.some(({ file }) => file)) {
+        const exitDialog = page.getByRole('dialog', { name: 'Leave Pocket Cabinet?' });
+        await expect(exitDialog.getByRole('button', { name: 'Stay in Pocket Cabinet' })).toBeFocused();
+        await exitDialog.getByRole('button', { name: 'Leave Pocket Cabinet', exact: true }).click();
+    }
     await expect(secret).toBeVisible();
 
     const mobile = await browser.newPage({ ...devices['iPhone 13'], reducedMotion: 'reduce' });

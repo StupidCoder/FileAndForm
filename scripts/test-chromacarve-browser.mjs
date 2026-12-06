@@ -291,6 +291,12 @@ try {
 
   console.log('Reopening the working copy from the landing page with its model and bitmap');
   await button('Exit ChromaCarve').click();
+  const exitDialog = page.getByRole('dialog', { name: 'Leave ChromaCarve?' });
+  await expect(exitDialog.getByRole('button', { name: 'Stay in ChromaCarve' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(button('Exit ChromaCarve')).toBeFocused();
+  await button('Exit ChromaCarve').click();
+  await exitDialog.getByRole('button', { name: 'Leave ChromaCarve', exact: true }).click();
   await expect(page).toHaveURL(new URL('/', origin).href);
   await page.getByRole('link', { name: 'ChromaCarve', exact: true }).click();
   await expect(page.getByText('animated.glb', { exact: true })).toBeVisible({ timeout: 20000 });

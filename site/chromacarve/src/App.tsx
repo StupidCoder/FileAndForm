@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLanguage } from '../../shared/locale';
+import { ToolExit } from '../../shared/ToolExit';
 import { ProjectButton } from '../../shared/ProjectButton';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
 import { restorePreparedModel, setAssetLoadedCallback } from './assets/assetStore';
@@ -42,7 +43,7 @@ export default function App({ toolbar }: { toolbar: Element }) {
   const [restoring, setRestoring] = useState(true);
   const [saved, setSaved] = useState(project);
   const localSave = useRef<{ project: Project; promise: Promise<boolean> }>(undefined);
-  const [pendingAction, setPendingAction] = useState<'new' | 'open' | 'exit'>();
+  const [pendingAction, setPendingAction] = useState<'new' | 'open'>();
   const confirmDialog = useRef<HTMLDialogElement>(null);
   const { foreground, background, border } = project;
   const hasArtwork = border.enabled || (foreground.enabled && hasModel(foreground.model)) ||
@@ -121,10 +122,9 @@ export default function App({ toolbar }: { toolbar: Element }) {
     go('design');
   }
 
-  function run(action: 'new' | 'open' | 'exit') {
+  function run(action: 'new' | 'open') {
     confirmDialog.current?.close();
     setPendingAction(undefined);
-    if (action === 'exit') window.location.assign('/');
     if (action === 'open') fileInput.current?.click();
     if (action === 'new') {
       useProjectStore.getState().reset();
@@ -133,26 +133,19 @@ export default function App({ toolbar }: { toolbar: Element }) {
     }
   }
 
-  function request(action: 'new' | 'open' | 'exit') {
-    if (action === 'exit') {
-      void leave();
-      return;
-    }
+  function request(action: 'new' | 'open') {
     if (changed) setPendingAction(action);
     else run(action);
   }
 
-  async function leave() {
-    if (restoring) { run('exit'); return; }
+  async function finishSaving() {
+    if (restoring) return true;
     let latest: Project;
     do {
       latest = useProjectStore.getState().project;
-      if (!await saveLocal(latest)) {
-        setPendingAction('exit');
-        return;
-      }
+      if (!await saveLocal(latest)) return false;
     } while (latest !== useProjectStore.getState().project);
-    run('exit');
+    return true;
   }
 
   async function open(file: File) {
@@ -178,7 +171,8 @@ export default function App({ toolbar }: { toolbar: Element }) {
         <ProjectButton icon="export" label={t('Export options')} disabled={restoring} onClick={() => go('output')}/>
       </div>
       <div className="project-tools project-exit">
-        <ProjectButton icon="exit" label={t('Exit ChromaCarve')} onClick={() => request('exit')}/>
+        <ToolExit tool="ChromaCarve" label={t('Exit ChromaCarve')} needsConfirmation={() => changed}
+          message="You have unsaved changes in this project." finishSaving={finishSaving}/>
       </div>
     </div>, toolbar)}
     <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={event => {
@@ -240,8 +234,7 @@ export default function App({ toolbar }: { toolbar: Element }) {
     <dialog ref={confirmDialog} className="suite-dialog relief-confirm" aria-labelledby="discard-title"
       onCancel={event => { event.preventDefault(); setPendingAction(undefined); }}>
       <h2 id="discard-title">{t('Discard changes?')}</h2>
-      <p>{t(pendingAction === 'exit' ? 'The latest changes could not be kept in this browser.' :
-        'Changes since the last save will be lost.')}</p>
+      <p>{t('Changes since the last save will be lost.')}</p>
       <div className="confirm-buttons">
         <button type="button" className="suite-button" autoFocus onClick={() => setPendingAction(undefined)}>{t('Cancel')}</button>
         <button type="button" className="suite-button" onClick={() => pendingAction && run(pendingAction)}>{t('Discard changes')}</button>

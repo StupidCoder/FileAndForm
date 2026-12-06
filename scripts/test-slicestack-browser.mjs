@@ -145,6 +145,12 @@ try {
   await tab('Model').click();
   await field('Longest side (mm)').fill('62');
   await button('Exit SliceStack').click();
+  const exitDialog = page.getByRole('dialog', { name: 'Leave SliceStack?' });
+  await expect(exitDialog.getByRole('button', { name: 'Stay in SliceStack' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(button('Exit SliceStack')).toBeFocused();
+  await button('Exit SliceStack').click();
+  await exitDialog.getByRole('button', { name: 'Leave SliceStack', exact: true }).click();
   await expect(page).toHaveURL(new URL('/', origin).href);
   await page.getByRole('link', { name: 'SliceStack', exact: true }).click();
   await expect(field('Longest side (mm)')).toHaveValue('62');

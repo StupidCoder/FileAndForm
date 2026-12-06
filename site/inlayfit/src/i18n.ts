@@ -87,8 +87,6 @@ const de: Record<string, string> = {
   "Start empty": "Leer beginnen",
   "Open sample design": "Beispielentwurf öffnen",
   "Start with an empty board or reopen the sample design.": "Beginne mit einer leeren Grundplatte oder öffne den Beispielentwurf.",
-  "Leave InlayFit?": "InlayFit verlassen?",
-  "The latest changes could not be kept in this browser.": "Die letzten Änderungen konnten nicht im Browser gespeichert werden.",
   "Import artwork": "Vorlage importieren",
   "Procedural shapes": "Prozedurale Formen",
   "TrueType font (TTF)": "TrueType-Schrift (TTF)",

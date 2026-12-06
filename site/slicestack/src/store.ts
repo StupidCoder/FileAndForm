@@ -41,6 +41,7 @@ export async function finishSavingSlices() {
     saving = pendingSave;
     await saving;
   } while (saving !== pendingSave);
+  return useSlicesStore.getState().saveStatus !== 'unavailable';
 }
 
 function sample(model: PosedModel, pose: SlicePose, smoothing: SlicesDocument['smoothing']): ModelAsset {

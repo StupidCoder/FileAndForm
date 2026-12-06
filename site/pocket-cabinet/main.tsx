@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import ModelPreview from '../shared/ModelPreview';
 import { useLanguage } from '../shared/locale';
 import { mountHeader } from '../shared/header.js';
-import { ProjectButton } from '../shared/ProjectButton';
+import { ToolExit } from '../shared/ToolExit';
 import { mountFooter } from '../shared/footer.js';
 import { games, randomHint, type Artwork, type ArtworkId, type GameId } from './games';
 import type { ExtractionReply, ExtractionRequest } from './extraction.worker';
@@ -175,8 +175,8 @@ function PocketCabinet({ toolbar }: { toolbar: HTMLElement }) {
     </button>;
 
     return <div className="page-width cabinet-workspace">
-        {createPortal(<div className="project-toolbar"><ProjectButton icon="exit" label={t('Back to File & Form')}
-            onClick={() => window.location.assign('/')}/></div>, toolbar)}
+        {createPortal(<div className="project-toolbar"><ToolExit tool="Pocket Cabinet" label={t('Back to File & Form')}
+            needsConfirmation={() => stage !== 'empty' || !!collection} message="Leaving closes the current game image."/></div>, toolbar)}
         <input ref={picker} type="file" hidden
             onChange={event => {
                 const file = event.currentTarget.files?.[0];

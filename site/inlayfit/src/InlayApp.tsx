@@ -4,6 +4,7 @@ import { ProceduralShapeFields } from '../../cutcharm/src/EditorControls';
 import { bounds, components } from '../../cutcharm/src/geometry';
 import { label, shapeLayer, type ShapeLayer } from '../../cutcharm/src/model';
 import { NumberField } from '../../shared/NumberField';
+import { ToolExit } from '../../shared/ToolExit';
 import { ProjectButton } from '../../shared/ProjectButton';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
 import type { TracedArtwork } from '../../shared/TraceDialog';
@@ -25,7 +26,7 @@ const accepted = {
 };
 type ImportKind = keyof typeof accepted;
 type History = { project: InlayProject; undo: InlayProject[]; redo: InlayProject[] };
-type Modal = 'shapes' | 'new' | 'exit';
+type Modal = 'shapes' | 'new';
 const clamp = (n: number, min: number, max: number) => +Math.min(max, Math.max(min, n)).toFixed(2);
 const startup = () => ({ project: arrange(newProject(true)), undo: [], redo: [] });
 
@@ -54,6 +55,7 @@ function StockList({ project, active, onStock, onNew }: {
 export default function InlayApp({ toolbar }: { toolbar: Element }) {
   useLanguage();
   const [history, setHistory] = useState<History>(startup);
+  const checkpoint = useRef(history.project);
   const [profiles, setProfiles] = useState<FitProfile[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState('');
@@ -100,6 +102,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     let cancelled = false;
     void restoreInlay().then(data => {
       if (cancelled) return;
+      checkpoint.current = data.project ?? working.current.project;
       if (data.project) setHistory({ project: data.project, undo: [], redo: [] });
       setProfiles(data.profiles);
       localSave.current = { project: data.project ?? working.current.project, profiles: data.profiles, promise: Promise.resolve(true) };
@@ -118,7 +121,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   }, [loaded, history.project, profiles, saveLocal]);
   useEffect(() => {
     const dialog = confirmation.current;
-    if (dialog && (modal === 'new' || modal === 'exit')) dialog.showModal();
+    if (dialog && modal === 'new') dialog.showModal();
     return () => dialog?.close();
   }, [modal]);
 
@@ -206,7 +209,9 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     try {
       if (kind === 'project') {
         if (file.size > 18e6) throw Error('Inlay project is larger than 18 MB.');
-        commit(parseInlayProject(await file.text())); setSelection(undefined); setStockId(undefined); go('design');
+        const opened = parseInlayProject(await file.text());
+        checkpoint.current = opened;
+        commit(opened); setSelection(undefined); setStockId(undefined); go('design');
       } else setPhoto({ file, stock: active });
     } catch (error) { setMessage((error as Error).message); }
   }
@@ -260,18 +265,15 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     [regions[index], regions[index + delta]] = [regions[index + delta], regions[index]];
     commit({ ...project, regions });
   }
-  async function requestExit() {
+  async function finishSaving() {
     if (loaded) {
       let copy: typeof working.current;
       do {
         copy = working.current;
-        if (!await saveLocal(copy.project, copy.profiles)) {
-          setModal('exit');
-          return;
-        }
+        if (!await saveLocal(copy.project, copy.profiles)) return false;
       } while (copy.project !== working.current.project || copy.profiles !== working.current.profiles);
     }
-    window.location.assign('/');
+    return true;
   }
 
   return <>
@@ -281,6 +283,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
         <ProjectButton icon="open" label={t('Open project')} disabled={!loaded} onClick={() => openFile('project')}/>
         <ProjectButton icon="save" label={t('Save project')} disabled={!loaded} onClick={() => {
           downloadFile(JSON.stringify(history.project, null, 2), 'inlay-project.json', 'application/json');
+          checkpoint.current = history.project;
         }}/>
         <ProjectButton icon="export" label={t('Export inlay')} disabled={!loaded} onClick={() => go('cut')}/>
       </div>
@@ -288,7 +291,8 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
         <ProjectButton icon="undo" label={t('Undo')} disabled={!history.undo.length} onClick={() => undo()}/>
         <ProjectButton icon="redo" label={t('Redo')} disabled={!history.redo.length} onClick={() => undo(true)}/>
       </div>
-      <div className="project-tools project-exit"><ProjectButton icon="exit" label={t('Exit InlayFit')} onClick={requestExit}/></div>
+      <div className="project-tools project-exit"><ToolExit tool="InlayFit" label={t('Exit InlayFit')}
+        needsConfirmation={() => history.project !== checkpoint.current} message="You have unsaved changes in this project." finishSaving={finishSaving}/></div>
     </div>, toolbar)}
     <input type="file" ref={fileInput} hidden onChange={event => void filesPicked(event)}/>
     <div className="inlay-workbench">
@@ -434,16 +438,15 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
       }}/></Suspense>}
     {photo && <StockPhotoDialog file={photo.file} stock={photo.stock} max={photo.stock.id === project.base.id ? 400 : 1000}
       onClose={() => setPhoto(undefined)} onUse={patch => { updateStock(photo.stock.id, patch); setPhoto(undefined); }}/>}
-    {(modal === 'new' || modal === 'exit') && <dialog className="suite-dialog inlay-confirm" ref={confirmation}
+    {modal === 'new' && <dialog className="suite-dialog inlay-confirm" ref={confirmation}
       aria-labelledby="inlay-confirm-title" onCancel={() => setModal(undefined)}>
-      <h2 id="inlay-confirm-title">{t(modal === 'new' ? 'New inlay project' : 'Leave InlayFit?')}</h2>
-      <p>{t(modal === 'new' ? 'Start with an empty board or reopen the sample design.' : 'The latest changes could not be kept in this browser.')}</p>
+      <h2 id="inlay-confirm-title">{t('New inlay project')}</h2>
+      <p>{t('Start with an empty board or reopen the sample design.')}</p>
       <div className="inlay-inline">
         <button type="button" className="suite-button" onClick={() => setModal(undefined)}>{t('Cancel')}</button>
-        {modal === 'new' ? [false, true].map(example => <button type="button" key={String(example)} className="suite-button"
+        {[false, true].map(example => <button type="button" key={String(example)} className="suite-button"
           onClick={() => { commit(example ? arrange(newProject(true)) : newProject()); setSelection(undefined); setStockId(undefined); setModal(undefined); go('design'); }}>
-          {t(example ? 'Open sample design' : 'Start empty')}</button>) :
-          <button type="button" className="suite-button" onClick={() => window.location.assign('/')}>{t('Exit InlayFit')}</button>}
+          {t(example ? 'Open sample design' : 'Start empty')}</button>)}
       </div>
     </dialog>}
   </>;
