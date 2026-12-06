@@ -12,7 +12,7 @@ import {
     DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
-    DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, type Layer, type ShapeLayer, type WoodLayer,
+    DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, type FillOptions, type Layer, type ShapeLayer, type WoodLayer,
 } from './model';
 import { gearProfile } from './geometry';
 
@@ -408,6 +408,126 @@ export function ProceduralShapeFields({ layer, onChange }: { layer: ShapeLayer; 
     </div>;
 }
 
+type FillFieldsProps = { layer: ShapeLayer; onChange: (patch: FillOptions) => void };
+
+function PatternParameters({ layer, onChange }: FillFieldsProps) {
+    const pattern = layerFillPattern(layer);
+    return pattern && <>
+        {pattern === 'maze' ? <>
+            <label className="field"><span>{t("Maze style")}</span><select value={layer.mazeStyle ?? 'circular'}
+                onChange={e => onChange({ mazeStyle: e.currentTarget.value as typeof layer.mazeStyle })}>
+                {MAZE_STYLES.map(style => <option key={style} value={style}>{style === 'rectangular' ? t("Right-angle") : t("Circular")}</option>)}
+            </select></label>
+            <Num label={t("Maze density")} min={1} max={24} value={layer.mazeDensity ?? DEFAULT_MAZE_DENSITY}
+                onChange={density => onChange({ mazeDensity: Math.round(density) })}/>
+        </> : pattern === 'twisted-shapes' ? <>
+            <label className="field"><span>{t("Base shape")}</span><select value={layer.twistShape ?? 'square'}
+                onChange={e => onChange({ twistShape: e.currentTarget.value as 'square' | 'star' })}>
+                <option value="square">{t("Square")}</option><option value="star">{t("Star")}</option>
+            </select></label>
+            <Num label={t("Copies")} min={1} max={24} value={layer.twistCount ?? DEFAULT_TWIST_COUNT}
+                onChange={count => onChange({ twistCount: Math.round(count) })}/>
+            {layer.twistShape === 'star' ? <>
+                <Num label={t("Star points")} min={3} max={24} value={layer.twistPoints ?? DEFAULT_TWIST_POINTS}
+                    onChange={points => onChange({ twistPoints: Math.round(points) })}/>
+                <Num label={t("Star inner radius ratio")} min={.2} max={.9} step={.05} value={layer.twistDepth ?? DEFAULT_TWIST_DEPTH}
+                    onChange={twistDepth => onChange({ twistDepth })}/>
+                <Num key="star-twist" label={t("Twist per copy (°)")} min={.5} max={180 / Math.round(layer.twistPoints ?? DEFAULT_TWIST_POINTS)} step={.5}
+                    value={Math.min(layer.starTwist ?? DEFAULT_STAR_TWIST, 180 / Math.round(layer.twistPoints ?? DEFAULT_TWIST_POINTS))}
+                    onChange={starTwist => onChange({ starTwist })}/>
+            </> : <Num key="square-twist" label={t("Twist per copy (°)")} min={5} max={45} value={layer.squareTwist ?? DEFAULT_SQUARE_TWIST}
+                onChange={squareTwist => onChange({ squareTwist })}/>}
+        </> : pattern === 'packed-shapes' ? <>
+            <label className="field"><span>{t("Base shape")}</span><select value={layer.packedShape ?? 'star'}
+                onChange={e => onChange({ packedShape: e.currentTarget.value as NonNullable<typeof layer.packedShape> })}>
+                {PACKED_SHAPES.map(shape => <option key={shape} value={shape}>{t(label(shape))}</option>)}
+            </select></label>
+            <Num label={t("Minimum size (mm)")} min={1} max={layer.maxMotifSize ?? DEFAULT_MAX_MOTIF_SIZE} step={.5}
+                value={layer.minMotifSize ?? DEFAULT_MIN_MOTIF_SIZE} onChange={minMotifSize => onChange({ minMotifSize })}/>
+            <Num label={t("Maximum size (mm)")} min={layer.minMotifSize ?? DEFAULT_MIN_MOTIF_SIZE} max={400} step={.5}
+                value={layer.maxMotifSize ?? DEFAULT_MAX_MOTIF_SIZE} onChange={maxMotifSize => onChange({ maxMotifSize })}/>
+        </> : pattern === 'voronoi' ? <Num label={t("Cell density")} min={4} max={80} value={layer.voronoiDensity ?? DEFAULT_VORONOI_DENSITY}
+            onChange={density => onChange({ voronoiDensity: Math.round(density) })}/> :
+            pattern === 'branching-scrollwork' ? <>
+                <Num label={t("Maximum curls")} min={1} max={36} value={layer.scrollCount ?? DEFAULT_SCROLL_COUNT}
+                    onChange={count => onChange({ scrollCount: Math.round(count) })}/>
+                <Num label={t("Minimum feature (mm)")} min={.1} max={12} step={.1} value={layer.scrollMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE}
+                    onChange={scrollMinFeature => onChange({ scrollMinFeature })}/>
+            </> :
+            pattern === 'floral-filigree' ? <>
+                <Num label={t("Symmetry axes")} min={MIN_FILIGREE_AXES} max={MAX_FILIGREE_AXES}
+                    value={layer.filigreeAxes ?? DEFAULT_FILIGREE_AXES}
+                    onChange={axes => onChange({ filigreeAxes: Math.round(axes) })}/>
+                <Num label={t("Minimum feature (mm)")} min={.1} max={12} step={.1}
+                    value={layer.filigreeMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE}
+                    onChange={filigreeMinFeature => onChange({ filigreeMinFeature })}/>
+            </> :
+            pattern === 'flowering-vines' ? <>
+                <Num label={t("Cell density")} min={6} max={80}
+                    value={layer.foliageDensity ?? DEFAULT_FOLIAGE_DENSITY}
+                    onChange={density => onChange({ foliageDensity: Math.round(density) })}/>
+                <Num label={t("Flowers (%)")} min={0} max={100}
+                    value={layer.foliageFlowers ?? DEFAULT_FOLIAGE_FLOWERS}
+                    onChange={foliageFlowers => onChange({ foliageFlowers })}/>
+                <Num label={t("Minimum feature (mm)")} min={.1} max={12} step={.1}
+                    value={layer.foliageMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE}
+                    onChange={foliageMinFeature => onChange({ foliageMinFeature })}/>
+            </> :
+            pattern === 'hexagon-grid' || pattern === 'star-and-cross' || pattern === 'truchet'
+                ? <Num label={t("Tile size (mm)")} min={4} max={120} step={.5}
+                value={layer.tileSize ?? {
+                    'hexagon-grid': DEFAULT_HEXAGON_TILE, 'star-and-cross': DEFAULT_LATTICE_TILE, truchet: DEFAULT_TRUCHET_TILE,
+                }[pattern]}
+                onChange={tileSize => onChange({ tileSize })}/> :
+            pattern === 'leaf-veins' ? <>
+                <Num label={t("Vein density")} min={2} max={16} value={layer.veinPairs ?? DEFAULT_VEIN_PAIRS}
+                    onChange={count => onChange({ veinPairs: Math.round(count) })}/>
+                <Num label={t("Minimum feature (mm)")} min={.1} max={12} step={.1} value={layer.veinMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE}
+                    onChange={veinMinFeature => onChange({ veinMinFeature })}/>
+            </> : pattern === 'guilloche' ? <>
+                <Num label={t("Lobes")} min={3} max={24} value={layer.guillocheLobes ?? DEFAULT_GUILLOCHE_LOBES}
+                    onChange={count => onChange({ guillocheLobes: Math.round(count) })}/>
+                <Num label={t("Band spacing (mm)")} min={2} max={60} step={.5} value={layer.guillocheSpacing ?? DEFAULT_GUILLOCHE_SPACING}
+                    onChange={guillocheSpacing => onChange({ guillocheSpacing })}/>
+                <Num label={t("Overlap (%)")} min={0} max={90} value={layer.guillocheOverlap ?? DEFAULT_GUILLOCHE_OVERLAP}
+                    onChange={guillocheOverlap => onChange({ guillocheOverlap })}/>
+            </> :
+            <Num label={t({ rays: 'Rays', spiral: 'Spiral arms', grid: 'Grid divisions', 'easter-egg': 'Zigzags' }[pattern])} min={1} max={24}
+            value={layer.count} onChange={count => onChange({ count: Math.round(count) })}/>}
+        <Num label={t("Pattern width (mm)")} min={.4} max={12} step={.1} value={layer.width} onChange={width => onChange({ width })}/>
+        {pattern === 'spiral' && <Num label={t("Turns")} min={.15} max={3} step={.05} value={layer.turns} onChange={turns => onChange({ turns })}/>}
+        {(pattern === 'maze' || pattern === 'packed-shapes' || pattern === 'voronoi' || pattern === 'branching-scrollwork' ||
+            pattern === 'floral-filigree' || pattern === 'flowering-vines' || pattern === 'truchet') && <SeedControl value={layer.patternSeed ?? 0}
+            onChange={patternSeed => onChange({ patternSeed })}/>}
+        {layer.glyphPathCounts && layer.glyphPathCounts.length > 1 && <label className="field">{t("Pattern origin")}
+            <select aria-label={t('Pattern origin')} value={layer.patternOriginMode ?? 'word'} onChange={event => onChange({ patternOriginMode: event.target.value as 'word' | 'letter' })}>
+                <option value="word">{t("Whole text")}</option><option value="letter">{t("Each letter")}</option>
+            </select></label>}
+        <Num label={t("Pattern center X (mm)")} min={-400} max={400} step={.5} value={layer.patternX ?? 0} onChange={patternX => onChange({ patternX })}/>
+        <Num label={t("Pattern center Y (mm)")} min={-400} max={400} step={.5} value={layer.patternY ?? 0} onChange={patternY => onChange({ patternY })}/>
+        <Num label={t("Pattern rotation (°)")} min={-360} max={360} value={layer.patternRotation ?? 0} onChange={patternRotation => onChange({ patternRotation })}/>
+    </>;
+}
+
+export function ShapeFillFields({ layer, onChange, outlined, inlays }: FillFieldsProps & { outlined?: boolean; inlays?: boolean }) {
+    const active = layer.pattern !== 'none';
+    return <>
+        <label className="field"><span>{t("Fill pattern")}</span><select className="pattern-select" aria-label={t("Fill pattern")} value={layer.pattern}
+            onChange={event => {
+                const pattern = event.target.value as ShapeLayer['pattern'];
+                onChange({ pattern, design: outlined || pattern !== 'none' ? 'outlined' : 'solid' });
+            }}>
+            {PATTERNS.map(pattern => <option key={pattern} value={pattern}>{t(label(pattern))}</option>)}
+        </select></label>
+        {(active || outlined) && <Num label={t("Outline width (mm)")} min={.5} max={20} step={.1} value={layer.border} onChange={border => onChange({ border })}/>}
+        {active && inlays && <label className="field">{t("Insert material fills")}
+            <select aria-label={t('Insert material fills')} value={layer.inlayBackground ? 'background' : 'pattern'} onChange={event => onChange({ inlayBackground: event.target.value === 'background' })}>
+                <option value="pattern">{t("Pattern")}</option><option value="background">{t("Background")}</option>
+            </select></label>}
+        {active && <PatternParameters layer={layer} onChange={onChange}/>}
+    </>;
+}
+
 export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove, onEditModel }: {
     layer: Layer;
     woods: WoodLayer[];
@@ -432,12 +552,7 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                 <label className="field" data-guide="mode"><span>{t("Mode")}</span><select value={layer.design} onChange={e => onChange({ ...layer, design: e.currentTarget.value as typeof layer.design })}>
                     {MODES.map(mode => <option key={mode} value={mode}>{t(label(mode))}</option>)}
                 </select></label>
-                {layer.design === 'outlined' && <>
-                    <Num label={t("Outline width (mm)")} min={.5} max={20} step={.1} value={layer.border} onChange={border => onChange({ ...layer, border })}/>
-                    <label className="field"><span>{t("Fill pattern")}</span><select className="pattern-select" value={layer.pattern} onChange={e => onChange({ ...layer, pattern: e.currentTarget.value as typeof layer.pattern })}>
-                        {PATTERNS.map(pattern => <option key={pattern} value={pattern}>{t(label(pattern))}</option>)}
-                    </select></label>
-                </>}
+                {layer.design === 'outlined' && <ShapeFillFields layer={layer} outlined onChange={patch => onChange({ ...layer, ...patch })}/>}
                 {layer.design === 'scoring' && <>
                     <label className="field"><span>{t("Score pattern")}</span><select className="pattern-select" value={layer.scoreStyle} onChange={e => onChange({ ...layer, scoreStyle: e.currentTarget.value as typeof layer.scoreStyle })}>
                         {SCORE_STYLES.map(style => <option key={style} value={style}>{t(label(style))}</option>)}
@@ -447,97 +562,7 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                         <Num label={t("Pattern angle (°)")} min={-180} max={180} value={layer.scoreAngle} onChange={scoreAngle => onChange({ ...layer, scoreAngle })}/>
                     </>}
                 </>}
-                {pattern && <>
-                    {pattern === 'maze' ? <>
-                        <label className="field"><span>{t("Maze style")}</span><select value={layer.mazeStyle ?? 'circular'}
-                            onChange={e => onChange({ ...layer, mazeStyle: e.currentTarget.value as typeof layer.mazeStyle })}>
-                            {MAZE_STYLES.map(style => <option key={style} value={style}>{style === 'rectangular' ? t("Right-angle") : t("Circular")}</option>)}
-                        </select></label>
-                        <Num label={t("Maze density")} min={1} max={24} value={layer.mazeDensity ?? DEFAULT_MAZE_DENSITY}
-                            onChange={density => onChange({ ...layer, mazeDensity: Math.round(density) })}/>
-                    </> : pattern === 'twisted-shapes' ? <>
-                        <label className="field"><span>{t("Base shape")}</span><select value={layer.twistShape ?? 'square'}
-                            onChange={e => onChange({ ...layer, twistShape: e.currentTarget.value as 'square' | 'star' })}>
-                            <option value="square">{t("Square")}</option><option value="star">{t("Star")}</option>
-                        </select></label>
-                        <Num label={t("Copies")} min={1} max={24} value={layer.twistCount ?? DEFAULT_TWIST_COUNT}
-                            onChange={count => onChange({ ...layer, twistCount: Math.round(count) })}/>
-                        {layer.twistShape === 'star' ? <>
-                            <Num label={t("Star points")} min={3} max={24} value={layer.twistPoints ?? DEFAULT_TWIST_POINTS}
-                                onChange={points => onChange({ ...layer, twistPoints: Math.round(points) })}/>
-                            <Num label={t("Star inner radius ratio")} min={.2} max={.9} step={.05} value={layer.twistDepth ?? DEFAULT_TWIST_DEPTH}
-                                onChange={twistDepth => onChange({ ...layer, twistDepth })}/>
-                            <Num key="star-twist" label={t("Twist per copy (°)")} min={.5} max={180 / Math.round(layer.twistPoints ?? DEFAULT_TWIST_POINTS)} step={.5}
-                                value={Math.min(layer.starTwist ?? DEFAULT_STAR_TWIST, 180 / Math.round(layer.twistPoints ?? DEFAULT_TWIST_POINTS))}
-                                onChange={starTwist => onChange({ ...layer, starTwist })}/>
-                        </> : <Num key="square-twist" label={t("Twist per copy (°)")} min={5} max={45} value={layer.squareTwist ?? DEFAULT_SQUARE_TWIST}
-                            onChange={squareTwist => onChange({ ...layer, squareTwist })}/>}
-                    </> : pattern === 'packed-shapes' ? <>
-                        <label className="field"><span>{t("Base shape")}</span><select value={layer.packedShape ?? 'star'}
-                            onChange={e => onChange({ ...layer, packedShape: e.currentTarget.value as NonNullable<typeof layer.packedShape> })}>
-                            {PACKED_SHAPES.map(shape => <option key={shape} value={shape}>{t(label(shape))}</option>)}
-                        </select></label>
-                        <Num label={t("Minimum size (mm)")} min={1} max={layer.maxMotifSize ?? DEFAULT_MAX_MOTIF_SIZE} step={.5}
-                            value={layer.minMotifSize ?? DEFAULT_MIN_MOTIF_SIZE} onChange={minMotifSize => onChange({ ...layer, minMotifSize })}/>
-                        <Num label={t("Maximum size (mm)")} min={layer.minMotifSize ?? DEFAULT_MIN_MOTIF_SIZE} max={400} step={.5}
-                            value={layer.maxMotifSize ?? DEFAULT_MAX_MOTIF_SIZE} onChange={maxMotifSize => onChange({ ...layer, maxMotifSize })}/>
-                    </> : pattern === 'voronoi' ? <Num label={t("Cell density")} min={4} max={80} value={layer.voronoiDensity ?? DEFAULT_VORONOI_DENSITY}
-                        onChange={density => onChange({ ...layer, voronoiDensity: Math.round(density) })}/> :
-                        pattern === 'branching-scrollwork' ? <>
-                            <Num label={t("Maximum curls")} min={1} max={36} value={layer.scrollCount ?? DEFAULT_SCROLL_COUNT}
-                                onChange={count => onChange({ ...layer, scrollCount: Math.round(count) })}/>
-                            <Num label={t("Minimum feature (mm)")} min={.1} max={12} step={.1} value={layer.scrollMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE}
-                                onChange={scrollMinFeature => onChange({ ...layer, scrollMinFeature })}/>
-                        </> :
-                        pattern === 'floral-filigree' ? <>
-                            <Num label={t("Symmetry axes")} min={MIN_FILIGREE_AXES} max={MAX_FILIGREE_AXES}
-                                value={layer.filigreeAxes ?? DEFAULT_FILIGREE_AXES}
-                                onChange={axes => onChange({ ...layer, filigreeAxes: Math.round(axes) })}/>
-                            <Num label={t("Minimum feature (mm)")} min={.1} max={12} step={.1}
-                                value={layer.filigreeMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE}
-                                onChange={filigreeMinFeature => onChange({ ...layer, filigreeMinFeature })}/>
-                        </> :
-                        pattern === 'flowering-vines' ? <>
-                            <Num label={t("Cell density")} min={6} max={80}
-                                value={layer.foliageDensity ?? DEFAULT_FOLIAGE_DENSITY}
-                                onChange={density => onChange({ ...layer, foliageDensity: Math.round(density) })}/>
-                            <Num label={t("Flowers (%)")} min={0} max={100}
-                                value={layer.foliageFlowers ?? DEFAULT_FOLIAGE_FLOWERS}
-                                onChange={foliageFlowers => onChange({ ...layer, foliageFlowers })}/>
-                            <Num label={t("Minimum feature (mm)")} min={.1} max={12} step={.1}
-                                value={layer.foliageMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE}
-                                onChange={foliageMinFeature => onChange({ ...layer, foliageMinFeature })}/>
-                        </> :
-                        pattern === 'hexagon-grid' || pattern === 'star-and-cross' || pattern === 'truchet'
-                            ? <Num label={t("Tile size (mm)")} min={4} max={120} step={.5}
-                            value={layer.tileSize ?? {
-                                'hexagon-grid': DEFAULT_HEXAGON_TILE, 'star-and-cross': DEFAULT_LATTICE_TILE, truchet: DEFAULT_TRUCHET_TILE,
-                            }[pattern]}
-                            onChange={tileSize => onChange({ ...layer, tileSize })}/> :
-                        pattern === 'leaf-veins' ? <>
-                            <Num label={t("Vein density")} min={2} max={16} value={layer.veinPairs ?? DEFAULT_VEIN_PAIRS}
-                                onChange={count => onChange({ ...layer, veinPairs: Math.round(count) })}/>
-                            <Num label={t("Minimum feature (mm)")} min={.1} max={12} step={.1} value={layer.veinMinFeature ?? DEFAULT_MIN_PATTERN_FEATURE}
-                                onChange={veinMinFeature => onChange({ ...layer, veinMinFeature })}/>
-                        </> : pattern === 'guilloche' ? <>
-                            <Num label={t("Lobes")} min={3} max={24} value={layer.guillocheLobes ?? DEFAULT_GUILLOCHE_LOBES}
-                                onChange={count => onChange({ ...layer, guillocheLobes: Math.round(count) })}/>
-                            <Num label={t("Band spacing (mm)")} min={2} max={60} step={.5} value={layer.guillocheSpacing ?? DEFAULT_GUILLOCHE_SPACING}
-                                onChange={guillocheSpacing => onChange({ ...layer, guillocheSpacing })}/>
-                            <Num label={t("Overlap (%)")} min={0} max={90} value={layer.guillocheOverlap ?? DEFAULT_GUILLOCHE_OVERLAP}
-                                onChange={guillocheOverlap => onChange({ ...layer, guillocheOverlap })}/>
-                        </> :
-                        <Num label={t({ rays: 'Rays', spiral: 'Spiral arms', grid: 'Grid divisions', 'easter-egg': 'Zigzags' }[pattern])} min={1} max={24}
-                        value={layer.count} onChange={count => onChange({ ...layer, count: Math.round(count) })}/>}
-                    <Num label={t("Pattern width (mm)")} min={.4} max={12} step={.1} value={layer.width} onChange={width => onChange({ ...layer, width })}/>
-                    {pattern === 'spiral' && <Num label={t("Turns")} min={.15} max={3} step={.05} value={layer.turns} onChange={turns => onChange({ ...layer, turns })}/>}
-                    {(pattern === 'maze' || pattern === 'packed-shapes' || pattern === 'voronoi' || pattern === 'branching-scrollwork' ||
-                        pattern === 'floral-filigree' || pattern === 'flowering-vines' || pattern === 'truchet') && <SeedControl value={layer.patternSeed ?? 0}
-                        onChange={patternSeed => onChange({ ...layer, patternSeed })}/>}
-                    <Num label={t("Pattern center X (mm)")} min={-400} max={400} step={.5} value={layer.patternX ?? 0} onChange={patternX => onChange({ ...layer, patternX })}/>
-                    <Num label={t("Pattern center Y (mm)")} min={-400} max={400} step={.5} value={layer.patternY ?? 0} onChange={patternY => onChange({ ...layer, patternY })}/>
-                    <Num label={t("Pattern rotation (°)")} min={-360} max={360} value={layer.patternRotation ?? 0} onChange={patternRotation => onChange({ ...layer, patternRotation })}/>
-                </>}
+                {layer.design === 'scoring' && pattern && <PatternParameters layer={layer} onChange={patch => onChange({ ...layer, ...patch })}/>}
             </div>
         </>}
         {layer.type === 'score' && layer.source === 'text' && <>

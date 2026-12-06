@@ -1,8 +1,9 @@
 import { lazy, Suspense, useId, useMemo, useRef, useState, type ChangeEvent, type ComponentProps } from 'react';
-import { ProceduralShapeFields } from '../cutcharm/src/EditorControls';
-import { bounds, layerOutline, pathData } from '../cutcharm/src/geometry';
+import { ProceduralShapeFields, ShapeFillFields } from '../cutcharm/src/EditorControls';
+import { bounds, filledShapeOutline, layerOutline, pathData } from '../cutcharm/src/geometry';
 import { importSVG, importSvgRegions } from '../cutcharm/src/import';
-import { label, shapeLayer, SHAPES, type Paths, type ShapeLayer } from '../cutcharm/src/model';
+import { label, shapeLayer, SHAPES, type FillOptions, type Paths, type ShapeLayer } from '../cutcharm/src/model';
+import { artworkShape, type FillColors } from './artwork-shape';
 import { ImportDialog } from './ImportDialog';
 import type { createTranslator } from './locale';
 import type { ModelSelection } from './model-recipe';
@@ -28,24 +29,26 @@ type Source = { kind: 'bitmap'; file: File } | {
   kind: 'svg' | 'scoring'; file: File; artwork: TracedArtwork;
 };
 
-function OutlinePreview({ regions, scoring, title, hint }: { regions: Paths[]; scoring: boolean; title: string; hint: string }) {
-  const paths = regions.flat();
+function OutlinePreview({ regions, scoring, title, hint, colors, framePaths }: { regions: Paths[]; scoring: boolean; title: string; hint: string; colors?: FillColors; framePaths?: Paths }) {
+  const paths = framePaths ?? regions.flat();
   const frame = paths.length ? bounds(paths) : undefined;
   const pad = frame ? Math.max(frame.w, frame.h, 1) * .075 : 0;
-  return <figure><figcaption>{title}</figcaption><div className="bitmap-sheet vector-sheet shape-outline">
+  return <figure><figcaption>{title}</figcaption><div className="bitmap-sheet vector-sheet shape-outline" style={{ backgroundColor: colors?.base }}>
     {frame ? <svg role="img" aria-label={title} viewBox={`${frame.x - pad} ${frame.y - pad} ${frame.w + 2 * pad} ${frame.h + 2 * pad}`}>
       {regions.map((region, index) => <path key={index} d={pathData(region, !scoring)}
-        data-scoring={scoring} fillRule="evenodd" vectorEffect="non-scaling-stroke"/>)}
+        style={!scoring && colors ? { fill: colors.insert } : undefined} data-scoring={scoring} fillRule="evenodd" vectorEffect="non-scaling-stroke"/>)}
     </svg> : <p className="hint">{hint}</p>}
   </div></figure>;
 }
 
-export default function ShapePicker({ t, destination, output, slots, shapeSize = 65, onClose, onShape, onArtwork, onSingleLine, onModel }: {
+export default function ShapePicker({ t, destination, output, slots, shapeSize = 65, maxImportSize = 400, colors, onClose, onShape, onArtwork, onSingleLine, onModel }: {
   t: ReturnType<typeof createTranslator>;
   destination?: string;
   output: 'scoring' | 'inlays';
   slots: number;
   shapeSize?: number;
+  maxImportSize?: number;
+  colors?: FillColors;
   onClose: () => void;
   onShape: (layer: ShapeLayer) => void;
   onArtwork: (artwork: TracedArtwork) => void;
@@ -54,6 +57,9 @@ export default function ShapePicker({ t, destination, output, slots, shapeSize =
 }) {
   const prefix = useId();
   const [tab, setTab] = useState<ShapeChoice>('procedural');
+  const [fill, setFill] = useState<FillOptions>({});
+  const [textFill, setTextFill] = useState<FillOptions>({ border: .5, width: .6 });
+  const [svgTemplate] = useState(() => shapeLayer('svg'));
   const [shape, setShape] = useState<ShapeLayer>();
   const [source, setSource] = useState<Source>();
   const [fileError, setFileError] = useState('');
@@ -72,12 +78,12 @@ export default function ShapePicker({ t, destination, output, slots, shapeSize =
   const scoringAllowed = output === 'scoring';
   const glyphs = useShapeFont(tab === 'text' ? font : undefined, customFont, text);
   const bitmap = useBitmapSource(source?.kind === 'bitmap' ? source.file : undefined);
-  const shapePaths = useMemo(() => shape ? layerOutline(shape) : [], [shape]);
+  const shapePaths = useMemo(() => shape ? filledShapeOutline({ ...shape, ...fill }) : [], [shape, fill]);
   const artwork = source?.kind !== 'bitmap' ? source?.artwork : undefined;
   const name = source?.file.name.replace(/\.[^.]+$/, '').slice(0, 62) || t('Bitmap');
   const trace = useTraceControls({
     image: tab === 'file' ? bitmap?.loaded?.pixels : undefined, model: false, name, slots, output, t,
-    readError: bitmap?.error, onClose, onImport: onArtwork,
+    readError: bitmap?.error, onClose, onImport: onArtwork, maxImportSize, colors,
   });
   const tracing = tab === 'file' && source?.kind === 'bitmap';
   const addLabel = t(scoringAllowed ? 'Add shape' : 'Add region');
@@ -140,9 +146,6 @@ export default function ShapePicker({ t, destination, output, slots, shapeSize =
   fontChoices.push({ id: 'custom', label: t('Load font (TTF)'), select: () => fontInput.current!.click(),
     preview: <span className="shape-font-sample shape-upload-font" aria-hidden="true">+Aa</span> });
 
-  if (model) return <Suspense><ModelSelector t={t} onClose={onClose}
-    vector={{ slots, output, onApply: onModel }}/></Suspense>;
-
   const picks = tab === 'file' ? {
     selected: source?.kind, choices: [...fileChoices, { id: 'model', label: t('Vector from 3D model'),
       select: () => setModel(true), preview: <svg className="shape-card-icon" viewBox="0 0 24 24" aria-hidden="true">{shapeIcons.model}</svg> }],
@@ -158,8 +161,24 @@ export default function ShapePicker({ t, destination, output, slots, shapeSize =
       onChange={value => { if (value >= 8 && value <= 400) change(value); }}/>;
   const glyphPaths = glyphs.paths ?? [];
   const textIsScoring = font === 'single' || (scoringAllowed && textScoring);
-  const preview = <OutlinePreview title={vectorTitle}
-    regions={tab === 'text' ? [glyphPaths] : tab === 'file' ? artwork?.regions.map(region => region.paths) ?? [] : [shapePaths]}
+  const textShape = useMemo(() => glyphs.glyphContours && ({
+    ...svgTemplate, ...textFill, name: text.trim(), size: Math.min(textSize, maxImportSize),
+    paths: glyphs.glyphContours, glyphPathCounts: glyphs.glyphPathCounts,
+    svgViewBox: bounds(glyphPaths),
+  }), [svgTemplate, textFill, text, textSize, maxImportSize, glyphs.glyphContours, glyphs.glyphPathCounts, glyphPaths]);
+  const previewFrame = useMemo(() => {
+    if (tab === 'procedural' && shape) return layerOutline(shape);
+    if (tab === 'text' && textShape && !textIsScoring) return layerOutline(textShape);
+    if (tab === 'file' && artwork && source?.kind === 'svg')
+      return artwork.regions.flatMap(region => layerOutline(artworkShape({ ...artwork, size: Math.min(artwork.size, maxImportSize) }, region)));
+  }, [tab, shape, textShape, textIsScoring, source, artwork, maxImportSize]);
+  const textRegions = useMemo(() => textShape && !textIsScoring ? [filledShapeOutline(textShape)] : [glyphPaths],
+    [textShape, textIsScoring, glyphPaths]);
+  const svgRegions = useMemo(() => artwork?.regions.map(region => region.kind === 'edges' ? region.paths :
+    filledShapeOutline(artworkShape({ ...artwork, size: Math.min(artwork.size, maxImportSize), fill }, region))) ?? [],
+    [artwork, fill, maxImportSize]);
+  const preview = <OutlinePreview title={vectorTitle} colors={colors} framePaths={previewFrame}
+    regions={tab === 'text' ? textRegions : tab === 'file' ? svgRegions : [shapePaths]}
     scoring={tab === 'text' ? textIsScoring : tab === 'file' && source?.kind === 'scoring'}
     hint={t(tab === 'text' ? (glyphs.loading ? 'Loading font…' : 'Type text to preview it here.') :
       tab === 'file' ? 'Choose a file to preview it here.' : 'Choose a shape to preview it here.')}/>;
@@ -176,22 +195,29 @@ export default function ShapePicker({ t, destination, output, slots, shapeSize =
         onChange={event => setTextScoring(event.currentTarget.checked)}/>{t('Add text as scoring')}</label>}
     </>;
 
-  const count = tab === 'file' ? artwork?.regions.length ?? 0 : tab === 'text' ? Number(glyphPaths.length > 0) : Number(!!shapePaths.length);
+  const count = tab === 'file' ? artwork?.regions.length ?? 0 : tab === 'text' ? Number(glyphPaths.length > 0) : Number(!!shape);
   const problem = tab === 'file' ? fileError || (filePending ? 'Opening vector…' : '') : tab === 'text' ? glyphs.error : undefined;
   const limit = scoringAllowed ? 'This project has room for {count} more layers.' : 'This project has room for {count} more regions.';
   function apply() {
     if (!count || count > slots || problem) return;
-    if (tab === 'procedural' && shape) onShape(shape);
-    if (tab === 'file' && artwork) onArtwork(artwork);
+    if (tab === 'procedural' && shape) onShape({ ...shape, ...fill });
+    if (tab === 'file' && artwork) onArtwork({ ...artwork, fill });
     if (tab === 'text' && glyphPaths.length) {
       if (font === 'single' && onSingleLine) onSingleLine(text, glyphPaths, textSize);
-      else onArtwork({ size: textSize, frame: bounds(glyphPaths), regions: [{
+      else onArtwork({ size: textSize, frame: bounds(glyphPaths), fill: textIsScoring ? undefined : textFill, regions: [{
         key: 'text', kind: textIsScoring ? 'edges' : 'silhouette', name: text.trim(),
-        paths: textIsScoring ? glyphPaths.map(path => [...path, path[0]]) : glyphPaths,
+        paths: textIsScoring ? glyphPaths.map(path => [...path, path[0]]) : glyphs.glyphContours!,
+        glyphPathCounts: textIsScoring ? undefined : glyphs.glyphPathCounts,
       }] });
     }
   }
 
+  if (model) return <Suspense><ModelSelector t={t} onClose={onClose}
+    vector={{ slots, output, onApply: onModel, maxImportSize, colors }}/></Suspense>;
+
+  const fillLayer = tab === 'text' ? !textIsScoring && textShape :
+    tab === 'procedural' ? shape && { ...shape, ...fill } :
+    artwork && source?.kind === 'svg' && { ...svgTemplate, ...fill };
   return <ImportDialog title={t('Add shape')} fileName={[destination, tab === 'file' ? source?.file.name : undefined].filter(Boolean).join(' · ')}
     closeLabel={t('Close')} onClose={onClose} className="model-picker-dialog shape-picker-dialog"
     body={<div className="model-picker-body">
@@ -221,7 +247,12 @@ export default function ShapePicker({ t, destination, output, slots, shapeSize =
           </div></figure></div>
           <div className="model-picker-pane model-picker-vector">{trace.output}</div>
         </> : <div className="model-picker-pane">{preview}</div>}
-        <div className="model-picker-inspector">{settings}</div>
+        <div className="model-picker-inspector">{settings}
+          {fillLayer && <details className="shape-fill-options"><summary>{t('Fill pattern')}</summary>
+            <ShapeFillFields layer={fillLayer} inlays={!scoringAllowed}
+              onChange={patch => (tab === 'text' ? setTextFill : setFill)(current => ({ ...current, ...patch }))}/>
+          </details>}
+        </div>
       </div>
     </div>}
     footer={tracing ? trace.footer : <>

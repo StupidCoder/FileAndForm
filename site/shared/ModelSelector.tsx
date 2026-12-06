@@ -1,3 +1,4 @@
+import type { FillColors } from './artwork-shape';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Quaternion, Vector3 } from 'three';
 import { ImportDialog } from './ImportDialog';
@@ -24,6 +25,8 @@ const sources = [{ id: 'file', label: 'File' }, { id: 'sample', label: 'Samples'
 const primitiveThumbnailRoot = `${import.meta.env.BASE_URL}procedural-models/`;
 
 type VectorTarget = {
+  colors?: FillColors;
+  maxImportSize?: number;
   output?: 'scoring' | 'inlays';
   slots: number;
   replaceSlots?: number;
@@ -190,6 +193,7 @@ export default function ModelSelector({ initial, initialDirection, onClose, t, .
     model: true, name: name.replace(/\.[^.]+$/, '').slice(0, 62),
     slots: (target.vector?.slots ?? 0) + (replace ? target.vector?.replaceSlots ?? 0 : 0),
     output: target.vector?.output ?? 'scoring', t, pending, readError: error, initial: target.vector?.configuration, onClose,
+    allowFill: !!target.vector && !replace, maxImportSize: target.vector?.maxImportSize, colors: target.vector?.colors,
     applyLabel: replace ? 'Update traced layers' : undefined,
     onBack: () => {
       setTracing(false);

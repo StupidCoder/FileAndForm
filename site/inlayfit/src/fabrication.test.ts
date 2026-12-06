@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { bounds, components } from '../../cutcharm/src/geometry';
-import { shapeLayer } from '../../cutcharm/src/model';
+import { area, boolean, bounds, components, filledShapeOutline, layerOutline, patternCenters, rect } from '../../cutcharm/src/geometry';
+import { shapeLayer, type ShapeLayer } from '../../cutcharm/src/model';
 import { arrange, compile, couponClearances, exportJob, jobSheets, makeCoupon, toStock } from './fabrication';
-import { newProject } from './model';
+import { newProject, parseInlayProject } from './model';
 import { stockProjection } from './photo';
 
 function job() {
@@ -18,6 +18,31 @@ function job() {
 }
 
 describe('inlay fabrication', () => {
+  it('uses the same glyph masks for inserts and pockets in both origin modes', () => {
+    const project = job();
+    const region = project.regions[0];
+    // One hollow letter and a dotted letter. Neither the counter nor the dot is a separate glyph.
+    const shape: ShapeLayer = { ...shapeLayer('svg'), x: 52, y: 42, rotation: 17, size: 60,
+      design: 'outlined', pattern: 'rays', border: 1, width: 1, count: 6,
+      paths: [rect(0, 0, 24, 32), rect(8, 8, 8, 16).reverse(), rect(34, 10, 10, 22), rect(34, 0, 10, 6)],
+      glyphPathCounts: [2, 2] };
+    region.shape = shape;
+    const whole = filledShapeOutline(shape);
+    expect(patternCenters(shape)).toHaveLength(1);
+    shape.patternOriginMode = 'letter';
+    const letters = filledShapeOutline(shape);
+    expect(patternCenters(shape)).toHaveLength(2);
+    expect(boolean(letters, whole, 'difference').length).toBeGreaterThan(0);
+    expect(compile(project).openings).toEqual(boolean(letters));
+    shape.inlayBackground = true;
+    const background = compile(project).openings;
+    expect(background.length).toBeGreaterThan(0);
+    const totalArea = (paths: typeof background) => paths.reduce((sum, path) => sum + area(path), 0);
+    expect(totalArea(boolean(background, letters, 'intersection'))).toBeCloseTo(0, 1);
+    expect(totalArea(background) + totalArea(letters)).toBeCloseTo(totalArea(layerOutline(shape)), 1);
+    expect(compile(parseInlayProject(JSON.stringify(project))).baseCut).toEqual(compile(project).baseCut);
+  });
+
   it('keeps finished clearance separate from the kerf used on each stock', () => {
     const project = job();
     const geometry = compile(project);

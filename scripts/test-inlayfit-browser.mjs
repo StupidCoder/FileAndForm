@@ -234,8 +234,26 @@ try {
   await expect(loadFont).toHaveAttribute('aria-pressed', 'true');
   await expect(textBox).toHaveValue('O O');
   await expect(outline).toHaveAttribute('d', customOutline);
+  await picker.locator('.shape-fill-options > summary').click();
+  await picker.getByLabel('Fill pattern', { exact: true }).selectOption('rays');
+  const originField = picker.getByLabel('Pattern origin', { exact: true });
+  await expect(originField).toHaveValue('word');
+  const acrossWord = await outline.getAttribute('d');
+  await originField.selectOption('letter');
+  await expect(outline).not.toHaveAttribute('d', acrossWord);
+  const individual = await outline.getAttribute('d');
+  await picker.getByLabel('Insert material fills').selectOption('background');
+  await expect(outline).not.toHaveAttribute('d', individual);
   await picker.getByRole('button', { name: 'Add region', exact: true }).click();
   await expect(section('Design controls').getByRole('button', { name: /^O O / })).toBeVisible();
+  await page.locator('.shape-fill-options > summary').click();
+  await expect(page.getByLabel('Pattern origin', { exact: true })).toHaveValue('letter');
+  await page.getByLabel('Pattern origin', { exact: true }).selectOption('word');
+  const savedText = JSON.parse(await download(page, button('Save project'))).regions.at(-1).shape;
+  assert.deepEqual(savedText.glyphPathCounts, [2, 2]);
+  assert.equal(savedText.patternOriginMode, 'word');
+  assert.equal(savedText.inlayBackground, true);
+
   await button('Add shape').click();
   await expect(picker).toBeVisible();
   await page.keyboard.press('Escape');

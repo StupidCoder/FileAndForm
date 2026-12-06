@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { pathData } from '../cutcharm/src/geometry';
-import type { Bounds, Paths } from '../cutcharm/src/model';
+import { filledShapeOutline, pathData, transform } from '../cutcharm/src/geometry';
+import { shapeLayer, type Bounds, type FillOptions, type Paths } from '../cutcharm/src/model';
 import type { createTranslator } from './locale';
 import { TRACE_RESOLUTION, type BitmapPixels, type BitmapSettings, type BitmapTrace } from '../cutcharm/src/bitmap';
 import { readPixels, validateImage } from './bitmap-import';
-import { Num } from '../cutcharm/src/EditorControls';
+import type { FillColors } from './artwork-shape';
+import { Num, ShapeFillFields } from '../cutcharm/src/EditorControls';
 
 const defaults: BitmapSettings = {
     background: 'auto', tolerance: 32, threshold: 170, size: 100,
@@ -14,8 +15,8 @@ const backgroundNames = {
     alpha: 'Transparency', border: 'Border colors', dark: 'Dark subject', light: 'Light subject',
 };
 const ink = ['#452d20', '#795031', '#a2734b', '#bd956d', '#d0b18b'];
-export type TraceRegion = { key: string; kind: 'silhouette' | 'tone' | 'edges'; paths: Paths; name: string };
-export type TracedArtwork = { regions: TraceRegion[]; size: number; frame: Bounds };
+export type TraceRegion = { key: string; kind: 'silhouette' | 'tone' | 'edges'; paths: Paths; name: string; glyphPathCounts?: number[] };
+export type TracedArtwork = { regions: TraceRegion[]; size: number; frame: Bounds; fill?: FillOptions };
 export interface VectorizationSettings {
     settings: BitmapSettings;
     includeSilhouette: boolean;
@@ -77,7 +78,7 @@ export function useBitmapSource(file: File | undefined) {
 }
 
 /** Shared vector preview and controls for bitmap imports and the model selector. */
-export function useTraceControls({ image, model, name, slots, output, t, pending, readError, initial, applyLabel, onClose, onBack, onImport }: {
+export function useTraceControls({ image, model, name, slots, output, t, pending, readError, initial, applyLabel, allowFill = true, maxImportSize = 400, colors, onClose, onBack, onImport }: {
     image?: BitmapPixels;
     model: boolean;
     name: string;
@@ -88,6 +89,9 @@ export function useTraceControls({ image, model, name, slots, output, t, pending
     readError?: string;
     initial?: VectorizationSettings;
     applyLabel?: string;
+    allowFill?: boolean;
+    maxImportSize?: number;
+    colors?: FillColors;
     onClose: () => void;
     onBack?: () => void;
     onImport: (artwork: TracedArtwork, configuration: VectorizationSettings) => void;
@@ -106,21 +110,36 @@ export function useTraceControls({ image, model, name, slots, output, t, pending
     const traceError = model && error?.startsWith('No subject found.') ? 'No silhouette at this angle. Rotate the model and try again.' : error;
     const problem = readError || (!busy && traceError) || '';
     const frame = trace?.frame;
+    const [fill, setFill] = useState<FillOptions>({});
+    const [template] = useState(() => shapeLayer('svg'));
+    const fillLayer = { ...template, ...fill };
+    const physicalSize = Math.min(settings.size, maxImportSize);
+    const styledPaths = useMemo(() => {
+        if (!trace || !allowFill || !fill.pattern || fill.pattern === 'none') return undefined;
+        const frame = trace.frame;
+        function style(paths: Paths) {
+            const material = filledShapeOutline({ ...template, ...fill, paths, svgViewBox: frame, size: physicalSize });
+            return transform(material, { scale: Math.max(frame.w, frame.h) / physicalSize,
+                x: frame.x + frame.w / 2, y: frame.y + frame.h / 2, rotation: 0 });
+        }
+        return { silhouette: includeSilhouette ? style(trace.silhouette) : trace.silhouette,
+            tones: inlays ? trace.tones.map(tone => style(tone.paths)) : undefined };
+    }, [trace, template, allowFill, fill, physicalSize, inlays, includeSilhouette]);
     function addLayers() {
         if (!trace || !count || count > slots || busy || problem) return;
         const regions: TraceRegion[] = [];
         if (includeSilhouette) regions.push({ kind: 'silhouette', key: 'silhouette', name: t("{name} silhouette", { name }), paths: trace.silhouette });
         for (const tone of tones) regions.push({ kind: 'tone', key: `tone-${tone.index}`, name: t("{name} tone {number}", { name, number: tone.index + 1 }), paths: tone.paths });
         if (edges.length) regions.push({ kind: 'edges', key: 'edges', name: t("{name} edges", { name }), paths: edges });
-        onImport({ regions, size: settings.size, frame: trace.frame }, { settings, includeSilhouette, selectedTones });
+        onImport({ regions, size: settings.size, frame: trace.frame, fill: allowFill ? fill : undefined }, { settings, includeSilhouette, selectedTones });
     }
 
     return {
-        output: <figure><figcaption>{t("Vector preview")}</figcaption><div className="bitmap-sheet vector-sheet" aria-busy={busy}>
+        output: <figure><figcaption>{t("Vector preview")}</figcaption><div className="bitmap-sheet vector-sheet" style={{ backgroundColor: colors?.base }} aria-busy={busy}>
                 {trace && frame && <svg aria-label={t("Traced paths")} role="img" viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`}>
-                    <path className="bitmap-silhouette" d={pathData(trace.silhouette)} fill={includeSilhouette ? '#d6ad70' : 'none'}
+                    <path className="bitmap-silhouette" d={pathData(styledPaths?.silhouette ?? trace.silhouette)} fill={includeSilhouette ? colors?.insert ?? '#d6ad70' : 'none'}
                         stroke="#846d4c" strokeWidth=".65" vectorEffect="non-scaling-stroke" fillRule="evenodd"/>
-                    {tones.map(tone => <path className="bitmap-tone" key={tone.index} d={pathData(tone.paths)}
+                    {tones.map(tone => <path className="bitmap-tone" key={tone.index} d={pathData(styledPaths?.tones?.[trace.tones.indexOf(tone)] ?? tone.paths)}
                         fill={ink[tone.index]} fillRule="evenodd"/>)}
                     {!!edges.length && <path className="bitmap-edges" d={pathData(edges, false)} fill="none" stroke="#634228"
                         strokeWidth=".65" vectorEffect="non-scaling-stroke"/>}
@@ -165,6 +184,10 @@ export function useTraceControls({ image, model, name, slots, output, t, pending
                 {settings.details === 'edges' && <Num label={t("Edge contrast")} min={8} max={240} value={settings.contrast}
                     onChange={contrast => change({ contrast })}/>}
             </div>
+            {allowFill && trace && (includeSilhouette || (inlays && tones.length > 0)) &&
+                <details className="shape-fill-options"><summary>{t("Fill pattern")}</summary>
+                    <ShapeFillFields layer={fillLayer} inlays={inlays} onChange={patch => setFill(current => ({ ...current, ...patch }))}/>
+                </details>}
         </>,
         footer: <>
             <p role="status">{problem ? t(problem) : (!image && model ? t("Loading model…") : busy || !image ? t(model ? "Tracing model…" : "Tracing bitmap…") :

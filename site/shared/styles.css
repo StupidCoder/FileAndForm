@@ -370,3 +370,10 @@ button, select {
   width: 1rem;
   height: 1rem;
 }
+
+.shape-fill-options {
+    margin-top: .75rem; border-top: 1px solid var(--frame); padding-top: .55rem;
+}
+.shape-fill-options > summary { cursor: pointer; font-weight: 600; }
+.shape-fill-options[open] > summary { margin-bottom: .6rem; }
+.shape-fill-options > label:first-of-type > span:first-child { display: none; }

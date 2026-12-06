@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ProceduralShapeFields } from '../../cutcharm/src/EditorControls';
+import { ShapeFillFields, ProceduralShapeFields } from '../../cutcharm/src/EditorControls';
 import { bounds, components } from '../../cutcharm/src/geometry';
 import { label, shapeLayer, type ShapeLayer } from '../../cutcharm/src/model';
 import { NumberField } from '../../shared/NumberField';
@@ -15,6 +15,7 @@ import { FitTest } from './FitTest';
 import { StockPhotoDialog } from './StockPhotoDialog';
 import { arrange, compile, exportJob, fabricationNotes, jobSheets } from './fabrication';
 import { finishes, newProject, newStock, palette, parseInlayProject, type Finish, type FitProfile, type InlayProject, type Region, type Stock } from './model';
+import { artworkShape } from '../../shared/artwork-shape';
 import { restoreInlay, saveInlay } from './storage';
 import { t } from './i18n';
 
@@ -188,8 +189,8 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   function addArtwork(artwork: TracedArtwork) {
     const size = Math.min(artwork.size, Math.max(8, Math.min(project.base.width, project.base.height) * .8));
     append(artwork.regions.filter(region => region.kind !== 'edges').map(region => ({
-      ...shapeLayer('svg'), x: project.base.width / 2, y: project.base.height / 2, size,
-      name: region.name.slice(0, 80), paths: region.paths, svgViewBox: artwork.frame,
+      ...artworkShape(artwork, region), x: project.base.width / 2, y: project.base.height / 2, size,
+      name: region.name.slice(0, 80),
     })), artwork.regions.length > 1);
     setModal(undefined);
   }
@@ -350,6 +351,10 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
                   {loose.length > 1 && <button type="button" className="suite-button"
                     disabled={project.regions.length + loose.length - 1 > 40} onClick={separatePieces}>{t('Separate loose pieces')}</button>}
                   <ProceduralShapeFields layer={selected.shape} onChange={shape => updateRegion(selected.shape.id, { shape })}/>
+                  <details className="shape-fill-options" key={selected.shape.id}><summary>{t('Fill pattern')}</summary>
+                    <ShapeFillFields layer={selected.shape} inlays onChange={patch =>
+                      updateRegion(selected.shape.id, { shape: { ...selected.shape, ...patch } })}/>
+                  </details>
                 </section>}
                 <p className="inlay-hint" role="status">{t(status)}</p>
               </>}
@@ -429,6 +434,9 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     </div>
 
     {modal === 'shapes' && <Suspense><ShapePicker t={t} slots={40 - project.regions.length} output="inlays"
+      maxImportSize={Math.max(8, Math.min(project.base.width, project.base.height) * .8)}
+      colors={{ base: project.base.color, insert: (project.stocks.find(stock => stock.id === selected?.stockId) ??
+        project.stocks.find(stock => stock.id === active.id) ?? project.stocks[0]).color }}
       shapeSize={Math.max(8, Math.round(Math.min(project.base.width, project.base.height) * .35))}
       onClose={() => setModal(undefined)} onArtwork={addArtwork} onModel={(_selection, artwork) => addArtwork(artwork)}
       onShape={layer => {

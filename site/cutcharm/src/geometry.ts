@@ -168,7 +168,10 @@ function fitProfile(outline: Point[], openings: Paths, size: number): Paths {
 function localOutline(l: ShapeLayer): Paths {
     const r = l.size / 2, n = Math.round(l.points);
     switch (l.shape) {
-        case 'svg': return fit(l.paths ?? [], l.size, l.svgViewBox);
+        case 'svg': {
+            const paths = fit(l.paths ?? [], l.size, l.svgViewBox);
+            return l.glyphPathCounts ? boolean(paths) : paths;
+        }
         case 'rectangle': return [rect(-r, -r * l.aspect, l.size, l.size * l.aspect)];
         case 'circle': return [circle(r).map(point => ({ X: point.X, Y: point.Y * l.aspect }))];
         case 'polygon':
@@ -690,11 +693,42 @@ function patternStrips(l: ShapeLayer, pattern: FillPattern, shape: Paths, rotati
     return boolean(strips);
 }
 
-function fillPattern(l: ShapeLayer, pattern: FillPattern, shape: Paths): Paths {
+function orientedPattern(l: ShapeLayer, pattern: FillPattern, shape: Paths): Paths {
     // Generate against bounds in the fill's orientation so rotated walls still reach the rim.
     const rotation = (l.patternRotation ?? 0) % 360;
     const fill = patternStrips(l, pattern, shape, rotation);
     return rotation ? transform(fill, { x: 0, y: 0, rotation }) : fill;
+}
+
+function letterGroups(layer: ShapeLayer) {
+    if (layer.patternOriginMode !== 'letter' || !layer.glyphPathCounts || !layer.paths) return undefined;
+    const paths = fit(layer.paths, layer.size, layer.svgViewBox);
+    let start = 0;
+    return layer.glyphPathCounts.map(count => {
+        const glyph = paths.slice(start, start + count);
+        start += count;
+        const box = bounds(glyph);
+        return { glyph, x: box.x + box.w / 2, y: box.y + box.h / 2 };
+    });
+}
+
+export function patternCenters(layer: ShapeLayer): Point[] {
+    const origin = patternOrigin(layer);
+    const centers = letterGroups(layer)?.map(({ x, y }) => ({ X: x + origin.X, Y: y + origin.Y })) ?? [origin];
+    return transform([centers], layer)[0];
+}
+
+function fillPattern(layer: ShapeLayer, pattern: FillPattern, outline: Paths): Paths {
+    const groups = letterGroups(layer);
+    if (!groups) return orientedPattern(layer, pattern, outline);
+
+    const marks: Paths = [];
+    for (const { glyph, x, y } of groups) {
+        const local = transform(glyph, { x: -x, y: -y, rotation: 0 });
+        const clipped = boolean(local, orientedPattern(layer, pattern, local), 'intersection');
+        marks.push(...transform(clipped, { x, y, rotation: 0 }));
+    }
+    return boolean(marks);
 }
 
 function shapeScores(l: ShapeLayer, shape: Paths): Paths {
@@ -718,6 +752,14 @@ function outlineCutouts(l: ShapeLayer, shape: Paths): Paths {
     // Drop openings too small to contain even one feature of the requested width.
     const minimum = (pattern === 'flowering-vines' ? l.foliageMinFeature : l.filigreeMinFeature) ?? DEFAULT_MIN_PATTERN_FEATURE;
     return components(cutouts).filter(part => offset(part, -minimum / 2).length).flat();
+}
+
+/** Nominal material before placement, kerf or fit clearance is applied. */
+export function filledShapeOutline(layer: ShapeLayer): Paths {
+    const shape = localOutline(layer);
+    if (layer.design !== 'outlined' || layer.pattern === 'none') return transform(shape, layer);
+    const openings = outlineCutouts(layer, shape);
+    return transform(layer.inlayBackground ? openings : boolean(shape, openings, 'difference'), layer);
 }
 
 export function clipLines(lines: Paths, material: Paths, subtract = false): Paths {

@@ -1,9 +1,11 @@
 import type { TracedArtwork } from '../../shared/TraceDialog';
+import { artworkShape } from '../../shared/artwork-shape';
 import { fit } from './geometry';
-import { scoreLayer, shapeLayer, type Layer } from './model';
+import { scoreLayer, type Layer } from './model';
 
-export function traceLayer({ size, frame }: TracedArtwork, { kind, name, paths }: TracedArtwork['regions'][number]): Layer {
-    if (kind === 'edges') return { ...scoreLayer('svg', fit(paths, size, frame)), name };
-    const layer = { ...shapeLayer('svg'), size, svgViewBox: frame, name, paths };
+export function traceLayer(artwork: TracedArtwork, region: TracedArtwork['regions'][number]): Layer {
+    const { kind, name, paths } = region;
+    if (kind === 'edges') return { ...scoreLayer('svg', fit(paths, artwork.size, artwork.frame)), name };
+    const layer = artworkShape(artwork, region);
     return kind === 'tone' ? { ...layer, design: 'scoring', scoreStyle: 'solid' } : layer;
 }

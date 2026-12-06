@@ -76,7 +76,49 @@ interface LayerBase {
     rotation: number;
 }
 
-export interface ShapeLayer extends LayerBase {
+export interface ShapeFill {
+    design: typeof MODES[number];
+    border: number;
+    pattern: Pattern;
+    count: number;
+    width: number;
+    turns: number;
+    patternX?: number;
+    patternY?: number;
+    patternRotation?: number;
+    patternSeed?: number;
+    mazeStyle?: MazeStyle;
+    mazeDensity?: number;
+    voronoiDensity?: number;
+    scrollCount?: number;
+    scrollMinFeature?: number;
+    filigreeAxes?: number;
+    filigreeMinFeature?: number;
+    foliageDensity?: number;
+    foliageFlowers?: number;
+    foliageMinFeature?: number;
+    tileSize?: number;
+    veinPairs?: number;
+    veinMinFeature?: number;
+    guillocheLobes?: number;
+    guillocheOverlap?: number;
+    guillocheSpacing?: number;
+    twistShape?: 'square' | 'star';
+    twistCount?: number;
+    twistPoints?: number;
+    twistDepth?: number;
+    squareTwist?: number;
+    starTwist?: number;
+    packedShape?: PackedShape;
+    minMotifSize?: number;
+    maxMotifSize?: number;
+    patternOriginMode?: 'word' | 'letter';
+    inlayBackground?: boolean;
+}
+
+export type FillOptions = Partial<ShapeFill>;
+
+export interface ShapeLayer extends LayerBase, ShapeFill {
     type: 'shape';
     shape: Shape;
     size: number;
@@ -115,46 +157,13 @@ export interface ShapeLayer extends LayerBase {
     treeTrunkLength?: number;
     treeLeafless?: boolean;
     treeBranchPairs?: number;
-    design: typeof MODES[number];
-    border: number;
-    pattern: Pattern;
-    count: number;
-    width: number;
-    turns: number;
-    patternX?: number;
-    patternY?: number;
-    patternRotation?: number;
-    patternSeed?: number;
-    mazeStyle?: MazeStyle;
-    mazeDensity?: number;
-    voronoiDensity?: number;
-    scrollCount?: number;
-    scrollMinFeature?: number;
-    filigreeAxes?: number;
-    filigreeMinFeature?: number;
-    foliageDensity?: number;
-    foliageFlowers?: number;
-    foliageMinFeature?: number;
-    tileSize?: number;
-    veinPairs?: number;
-    veinMinFeature?: number;
-    guillocheLobes?: number;
-    guillocheOverlap?: number;
-    guillocheSpacing?: number;
-    twistShape?: 'square' | 'star';
-    twistCount?: number;
-    twistPoints?: number;
-    twistDepth?: number;
-    squareTwist?: number;
-    starTwist?: number;
-    packedShape?: PackedShape;
-    minMotifSize?: number;
-    maxMotifSize?: number;
     scoreStyle: typeof SCORE_STYLES[number];
     scoreSpacing: number;
     scoreAngle: number;
     paths?: Paths;
     svgViewBox?: Bounds;
+    // Contiguous runs of contours from the font, one run per positioned glyph.
+    glyphPathCounts?: number[];
 }
 
 export interface ScoreLayer extends LayerBase {
@@ -432,8 +441,17 @@ export function validateProject(saved: Project | SingleWoodProject): Project {
             if (l.maxMotifSize !== undefined) finite(l.maxMotifSize, l.minMotifSize ?? DEFAULT_MIN_MOTIF_SIZE, 400);
             finite(l.scoreSpacing, .25, 12);
             finite(l.scoreAngle, -180, 180);
+            if (l.patternOriginMode !== undefined && !['word', 'letter'].includes(l.patternOriginMode))
+                throw Error('Invalid pattern origin.');
+            if (l.inlayBackground !== undefined && typeof l.inlayBackground !== 'boolean')
+                throw Error('Invalid inlay fill.');
             if (l.shape === 'svg') {
                 validatePaths(l.paths!);
+                if (l.glyphPathCounts !== undefined && (!Array.isArray(l.glyphPathCounts) ||
+                    !l.glyphPathCounts.length || l.glyphPathCounts.length > 80 ||
+                    !l.glyphPathCounts.every(n => Number.isInteger(n) && n > 0) ||
+                    l.glyphPathCounts.reduce((sum, n) => sum + n, 0) !== l.paths!.length))
+                    throw Error('Invalid text contours.');
                 if (!l.paths!.some(path => path.length >= 3 && path.some(point => point.X !== path[0].X || point.Y !== path[0].Y)))
                     throw Error('The SVG shape needs a closed outline.');
                 if (l.svgViewBox !== undefined) {

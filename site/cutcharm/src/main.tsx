@@ -8,7 +8,7 @@ import {
     MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, WOOD_LIMIT, DEFAULT_WASTE_RELIEF,
     type Project, type Layer, type ShapeLayer, type WoodLayer, type Bridge, type Point, type WasteRelief,
 } from './model';
-import { pathData, svgExport, cutLayout, layerOutline, bounds, patternOrigin, transform } from './geometry';
+import { pathData, svgExport, cutLayout, layerOutline, bounds, patternOrigin, patternCenters, transform } from './geometry';
 import { textPaths } from './import';
 import { Preview } from './Preview';
 import { perimeter } from './perimeter';
@@ -187,7 +187,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         ? { x: -chosen.size / 2, y: -chosen.size * chosen.aspect / 2, w: chosen.size, h: chosen.size * chosen.aspect }
         : bounds(selectedOutline) : undefined;
     const patterned = selectedOutline && chosen?.type === 'shape' && layerFillPattern(chosen) ? chosen : null;
-    const patternCenter = patterned && transform([[patternOrigin(patterned)]], patterned)[0][0];
+    const centers = useMemo(() => patterned ? patternCenters(patterned) : [], [patterned]);
 
     function remember(previous: Project) {
         undo.current.push(previous);
@@ -1021,11 +1021,11 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                                     r={span * .012} vectorEffect="non-scaling-stroke" onPointerDown={e => startTransform(e, 'rotate')}><title>{t("Rotate shape")}</title></circle>
                             </g>
                         </g>}
-                        {view === 'material' && patternCenter && !drawingBridge && <g className="pattern-origin" transform={`translate(${patternCenter.X} ${patternCenter.Y})`}>
+                        {view === 'material' && !drawingBridge && centers.map((patternCenter, index) => <g key={index} className="pattern-origin" transform={`translate(${patternCenter.X} ${patternCenter.Y})`}>
                             <circle className="pattern-center-mark" r={span * .015} vectorEffect="non-scaling-stroke"/>
                             <path d={`M${-span * .01},0H${span * .01}M0,${-span * .01}V${span * .01}`} vectorEffect="non-scaling-stroke"/>
                             <circle className="pattern-center-handle" r={span * .03} fill="transparent" onPointerDown={startPatternDrag}><title>{t("Move pattern center")}</title></circle>
-                        </g>}
+                        </g>)}
                         {guides.X !== undefined && <line className="snap-guide" x1={guides.X} x2={guides.X} y1={top} y2={top + span} vectorEffect="non-scaling-stroke"/>}
                         {guides.Y !== undefined && <line className="snap-guide" y1={guides.Y} y2={guides.Y} x1={left} x2={left + span} vectorEffect="non-scaling-stroke"/>}
                         {showLoop && hanging && loopPoint && <g>

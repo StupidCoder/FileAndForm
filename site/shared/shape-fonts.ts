@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Font, PathCommand } from 'opentype.js';
 import { Path } from 'three';
-import { boolean, fit } from '../cutcharm/src/geometry';
+import { boolean, bounds, fit } from '../cutcharm/src/geometry';
 import type { Paths } from '../cutcharm/src/model';
 import { singleText } from '../cutcharm/src/single-line-text';
 
@@ -86,11 +86,13 @@ export function useShapeFont(choice: FontChoice | undefined, custom: File | unde
         return { error: 'This font is missing a character in your text. Choose another font or edit the text.' };
       // Resolve each glyph's winding first, then join overlaps between glyphs.
       const contours = font.getPaths(normalized, 0, 0, 100, { kerning: true })
-        .flatMap(path => boolean(glyphContours(path.commands)));
-      const paths = boolean(contours);
+        .map(path => boolean(glyphContours(path.commands))).filter(paths => paths.length);
+      const paths = contours.flat();
       if (!paths.length || paths.reduce((total, path) => total + path.length, 0) > 20_000)
         return { error: 'This text could not be outlined. Try shorter text or another font.' };
-      return { paths: fit(paths, 100) };
+      const frame = bounds(paths);
+      return { paths: fit(boolean(paths), 100, frame), glyphContours: fit(paths, 100, frame),
+        glyphPathCounts: contours.map(group => group.length) };
     } catch {
       return { error: 'This text could not be outlined. Try shorter text or another font.' };
     }

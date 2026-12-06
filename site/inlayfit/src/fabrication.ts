@@ -1,4 +1,4 @@
-import { boolean, bounds, components, layerOutline, offset, pathData, rect, transform } from '../../cutcharm/src/geometry';
+import { boolean, bounds, components, filledShapeOutline, offset, pathData, rect, transform } from '../../cutcharm/src/geometry';
 import { singleText } from '../../cutcharm/src/single-line-text';
 import type { Paths } from '../../cutcharm/src/model';
 import type { InlayProject, Region, Stock } from './model';
@@ -35,7 +35,7 @@ export function compile(project: InlayProject): InlayGeometry {
   let openings: Paths = [];
   const parts: InlayPart[] = [];
   for (const region of [...project.regions].reverse()) {
-    const source = layerOutline(region.shape);
+    const source = filledShapeOutline(region.shape);
     const visible = boolean(source, openings, 'difference');
     if (!visible.length) continue;
     const stock = project.stocks.find(material => material.id === region.stockId)!;
