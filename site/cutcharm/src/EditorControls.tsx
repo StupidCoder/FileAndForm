@@ -66,7 +66,7 @@ export type LayerDrop = { woodId: string; layerId?: string; after: boolean };
 
 function AddMaterialButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
     const label = t("Add material");
-    return <button type="button" className="layer-action" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+    return <button type="button" className="layer-action" data-guide="material" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </button>;
 }
@@ -133,7 +133,9 @@ function LayerMenu({ name, onAddShape, onDuplicate, onDelete, canDelete }: {
     </>;
 }
 
-export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility, onDrop, onDuplicate, onDelete, onAddWood, onAddShape }: {
+export function LayerStack({ expanded, setExpanded, woods, activeWood, selected, onSelect, onVisibility, onDrop, onDuplicate, onDelete, onAddWood, onAddShape }: {
+    expanded: boolean;
+    setExpanded: (expanded: boolean) => void;
     woods: WoodLayer[];
     activeWood: WoodLayer;
     selected: string | null;
@@ -146,7 +148,6 @@ export function LayerStack({ woods, activeWood, selected, onSelect, onVisibility
     onAddShape: (materialId: string) => void;
 }) {
     const list = useRef<HTMLUListElement>(null);
-    const [expanded, setExpanded] = useState(true);
     const [contextRow, setContextRow] = useState<string | null>(null);
     const [drop, setDrop] = useState<(LayerDrop & { wood: boolean }) | null>(null);
     const drag = useRef<{ id: string; wood: boolean; drop: typeof drop } | null>(null);
@@ -428,7 +429,7 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
         {layer.type === 'shape' && <>
             <ProceduralShapeFields layer={layer} onChange={onChange}/>
             <div className="property-section">
-                <label className="field"><span>{t("Mode")}</span><select value={layer.design} onChange={e => onChange({ ...layer, design: e.currentTarget.value as typeof layer.design })}>
+                <label className="field" data-guide="mode"><span>{t("Mode")}</span><select value={layer.design} onChange={e => onChange({ ...layer, design: e.currentTarget.value as typeof layer.design })}>
                     {MODES.map(mode => <option key={mode} value={mode}>{t(label(mode))}</option>)}
                 </select></label>
                 {layer.design === 'outlined' && <>

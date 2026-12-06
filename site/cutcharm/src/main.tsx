@@ -18,6 +18,7 @@ import { traceLayer } from './TraceImport';
 import type { ModelFiles, ModelSelection } from '../../shared/model-recipe';
 import type { TracedArtwork, VectorizationSettings } from '../../shared/TraceDialog';
 import type { ModelTrace } from './ModelTrace';
+import { FirstOrnamentGuide, guideSteps } from './FirstOrnamentGuide';
 import { ProjectToolbar } from './ProjectToolbar';
 import { ConnectionIssues, CutLayoutControls } from './WorkflowControls';
 import { WorkspaceTabs } from '../../shared/WorkspaceTabs';
@@ -99,6 +100,20 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     const [compact, setCompact] = useState(() => matchMedia(compactWorkspace).matches);
     const [deferInspector, setDeferInspector] = useState(false);
     const [view, setView] = useState<View>('material');
+    const [guide, setGuide] = useState<number | null>(null);
+    const [layersExpanded, setLayersExpanded] = useState(true);
+    const guideTrigger = useRef<HTMLElement | null>(null);
+    const closeGuide = useCallback(() => {
+        setGuide(null);
+        guideTrigger.current?.focus({ preventScroll: true });
+    }, []);
+    function guideTo(index: number) {
+        const step = guideSteps[index];
+        selectView(step.view);
+        setShowPreview(false);
+        if (step.id === 'stack' || step.id === 'fill') setLayersExpanded(true);
+        setGuide(index);
+    }
     const [showPreview, setShowPreview] = useState(false);
     const [selectedIssue, setSelectedIssue] = useState<number>();
     const [previewUnavailable, setPreviewUnavailable] = useState(false);
@@ -327,7 +342,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
-            const editing = event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable],dialog[open]');
+            const editing = event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable],dialog[open],.ornament-guide');
             if (event.defaultPrevented || editing || pickerMaterial || modelImport || exitDialog.current?.open) return;
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
                 event.preventDefault();
@@ -366,7 +381,8 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
     });
 
     useLayoutEffect(() => {
-        workspace.current?.scrollTo(0, 0);
+        // The guide scrolls its highlighted control into view when switching tabs.
+        if (guide === null) workspace.current?.scrollTo(0, 0);
     }, [view]);
 
     useEffect(() => {
@@ -382,6 +398,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
 
     function selectView(next: View) {
         if (next === view) return;
+        if (guide !== null) setGuide(guideSteps.findIndex(step => step.view === next));
         setView(next);
         setShowPreview(false);
         setEditingBridge(false);
@@ -852,9 +869,14 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         : chosenWood && <WoodProperties key={chosenWood.id} wood={chosenWood} onChange={patchWood}/>;
 
     return <div className="studio">
-        {createPortal(<ProjectToolbar onNew={() => newProject(initial([]))} onOpen={() => projectFile.current?.click()}
+        {createPortal(<ProjectToolbar onGuide={event => {
+            if (guide !== null) { closeGuide(); return; }
+            guideTrigger.current = event.currentTarget;
+            guideTo(0);
+        }} onNew={() => newProject(initial([]))} onOpen={() => projectFile.current?.click()}
             onSave={saveProject} onExport={() => selectView('cut')} onUndo={() => applyHistory(true)} onRedo={() => applyHistory(false)}
             onExit={requestExit} canUndo={!!undo.current.length} canRedo={!!redo.current.length}/>, toolbar)}
+        {guide !== null && <FirstOrnamentGuide index={guide} onStep={guideTo} onClose={closeGuide}/>}
         <dialog ref={exitDialog} className="suite-dialog exit-dialog" aria-labelledby="exit-title" aria-describedby="exit-description">
             <h2 id="exit-title">{t("Leave CutCharm?")}</h2>
             <p id="exit-description">{t("You have unsaved changes in this project.")}</p>
@@ -899,12 +921,12 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         <div ref={workspace} className={`workspace${showInspector && !compact ? ' with-inspector' : ''}`}
             id="cutcharm-panel" role="tabpanel" aria-labelledby={`cutcharm-tab-${view}`}>
             <aside className="workbench-sidebar" aria-label={t("Design controls")} hidden={view !== 'material'}>
-                <LayerStack woods={p.woods} activeWood={activeWood} selected={chosen?.id ?? chosenWood?.id ?? null} onSelect={selectLayer}
+                <LayerStack expanded={layersExpanded} setExpanded={setLayersExpanded} woods={p.woods} activeWood={activeWood} selected={chosen?.id ?? chosenWood?.id ?? null} onSelect={selectLayer}
                     onVisibility={setVisibility} onDrop={placeLayer} onAddWood={addWood} onAddShape={setPickerMaterialId}
                     onDuplicate={() => chosen && act(() => append({ ...chosen, id: uid(), name: t("{name} copy", { name: chosen.name }).slice(0, 80) }))}
                     onDelete={deleteSelection}/>
                 <details className="project-controls">
-                    <summary>{t("Hanging loop")}</summary>
+                    <summary data-guide="loop">{t("Hanging loop")}</summary>
                     <label className="check"><input type="checkbox" checked={p.hanger} onChange={e => patch({ hanger: e.currentTarget.checked })}/>{t("Add hanging loop")}</label>
                     {p.hanger && <>
                         <label className="field"><span>{t("Loop placement")}</span><select value={p.hangerMode} onChange={e => {
@@ -928,7 +950,7 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
                     </>}
                 </details>
                 <details className="project-controls" ref={connections}>
-                    <summary>{t("Connections")} <span className={`connection-status ${connected ? 'good' : ''}`}>{connected ? t("Connected") : pieceCount ? t("{count} pieces", { count: pieceCount }) : ''}</span></summary>
+                    <summary data-guide="connections">{t("Connections")} <span className={`connection-status ${connected ? 'good' : ''}`}>{connected ? t("Connected") : pieceCount ? t("{count} pieces", { count: pieceCount }) : ''}</span></summary>
                     <ConnectionIssues assembly={r?.assembly ?? []} woods={p.woods} pending={pending} selected={selectedIssue}
                         onSelect={index => index === selectedIssue ? setSelectedIssue(undefined) : locateIssue(index)}/>
                     {separateMaterialIssue && <p className="hint">{t("Move a shape so this piece overlaps its neighboring material.")}</p>}

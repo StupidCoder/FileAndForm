@@ -1,7 +1,9 @@
+import type { MouseEventHandler } from 'react';
 import { ProjectButton } from '../../shared/ProjectButton';
 import { t } from './i18n';
 
-export function ProjectToolbar({ onNew, onOpen, onSave, onExport, onUndo, onRedo, onExit, canUndo, canRedo }: {
+export function ProjectToolbar({ onGuide, onNew, onOpen, onSave, onExport, onUndo, onRedo, onExit, canUndo, canRedo }: {
+    onGuide: MouseEventHandler<HTMLButtonElement>;
     onNew: () => void;
     onOpen: () => void;
     onSave: () => void;
@@ -24,6 +26,7 @@ export function ProjectToolbar({ onNew, onOpen, onSave, onExport, onUndo, onRedo
             <ProjectButton icon="redo" label={t("Redo")} disabled={!canRedo} onClick={onRedo}/>
         </div>
         <div className="project-tools project-exit">
+            <ProjectButton icon="help" label={t("First ornament tutorial")} onClick={onGuide}/>
             <ProjectButton icon="exit" label={t("Exit CutCharm")} onClick={onExit}/>
         </div>
     </div>;

@@ -245,3 +245,24 @@
 .bitmap-bands { display: grid; gap: 7px; margin: 9px 0 2px; }
 .bitmap-bands small { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .bitmap-swatch { width: 12px; height: 12px; border-radius: 3px; }
+
+.ornament-guide {
+    position: fixed; z-index: 20; width: min(340px, calc(100vw - 16px)); box-sizing: border-box;
+    max-height: calc(100dvh - 16px); overflow: auto; overscroll-behavior: contain;
+    padding: 14px 18px 16px; border: 1px solid var(--accent); border-radius: 10px;
+    background: var(--surface); color: var(--ink); box-shadow: 0 6px 28px #102e2450;
+}
+.ornament-guide:focus { outline: none; }
+.guide-heading, .guide-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.guide-heading { color: var(--accent); font-weight: 650; font-size: .85rem; }
+.ornament-guide h2 { font: 700 1.4rem/1.12 var(--display); margin: 4px 0 8px; }
+.ornament-guide p { font-size: 1rem; line-height: 1.4; margin: 0 0 16px; }
+.studio .guide-close { background: transparent; border: 0; font-size: 1.4rem; line-height: 1; padding: 0 6px; min-width: 32px; }
+.studio .guide-shortcut { color: var(--accent); background: transparent; border-color: transparent; padding-inline: 0; text-decoration: underline; }
+.studio .guide-target { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 375px) {
+    .cutcharm .project-toolbar .header-button { width: 2.1rem; }
+}
+@media (pointer: coarse) {
+    .studio .ornament-guide button { min-height: 40px; }
+}

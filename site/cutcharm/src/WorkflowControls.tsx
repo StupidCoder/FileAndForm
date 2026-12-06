@@ -52,7 +52,7 @@ export function CutLayoutControls({ project, waste, layout, pending, connected, 
         </section>
         <section>
             <h2>{t("Waste relief")}</h2>
-            <label className="check"><input type="checkbox" checked={waste.enabled}
+            <label className="check" data-guide="waste"><input type="checkbox" checked={waste.enabled}
                 onChange={event => onWasteChange({ enabled: event.currentTarget.checked })}/>{t("Add waste grid")}</label>
             {waste.enabled && <>
                 <Num label={t("Grid spacing (mm)")} value={waste.spacing} min={MIN_WASTE_GRID_SPACING}
@@ -65,7 +65,7 @@ export function CutLayoutControls({ project, waste, layout, pending, connected, 
             </>}
         </section>
         <section>
-            <button type="button" className="suite-button primary" disabled={!canExport} onClick={onExport}>{t("Export SVG")}</button>
+            <button type="button" className="suite-button primary" data-guide="export" disabled={!canExport} onClick={onExport}>{t("Export SVG")}</button>
             {!pending && !geometryError && !canExport && (layout?.bounds ? <>
                 <p className="issue-text">{t("Connect all retained pieces before exporting.")}</p>
                 <button type="button" className="suite-button" onClick={onConnections}>{t("Go to Connections")}</button>

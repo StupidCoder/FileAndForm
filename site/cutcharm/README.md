@@ -27,6 +27,11 @@ Use **Open** to load a project file exported from Ornament Studio.
   opens this tab. If a loose piece blocks export, **Go to Connections** opens
   its controls and highlights the first loose piece in Design.
 
+The **?** button in the top bar opens the first ornament tutorial. Follow the
+highlighted controls in your current design, or choose **Jump to waste grid**
+for the relief-cut settings. You can try each control while the guide is open
+and leave at any step with **×** or **Escape**.
+
 ## Draw and arrange
 
 - Use **Add material** in the Layers list to add a sheet. Select its row to set its

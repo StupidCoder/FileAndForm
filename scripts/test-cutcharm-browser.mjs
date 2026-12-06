@@ -111,7 +111,63 @@ async function checkWoodPixels(page, screenshot) {
   return { width, height };
 }
 
+async function checkFirstOrnamentGuide(mobile) {
+  const page = await browser.newPage(mobile
+    ? { viewport: { width: 360, height: 720 }, isMobile: true, hasTouch: true, locale: 'de-DE', colorScheme: 'dark' }
+    : { viewport: { width: 1280, height: 800 }, locale: 'en-US' });
+  await page.goto(new URL(route, origin).href);
+  const help = page.getByRole('button', { name: mobile ? 'Anleitung für den ersten Anhänger' : 'First ornament tutorial' });
+  const guide = page.locator('.ornament-guide');
+  const next = guide.getByRole('button', { name: mobile ? 'Weiter' : 'Next step' });
+  const project = () => page.evaluate(key => localStorage.getItem(key), recoveryKey);
+  await expect.poll(project).not.toBeNull();
+  const original = await project();
+  await help.click();
+  await guide.getByRole('button', { name: mobile ? 'Zum Abfallraster' : 'Jump to waste grid' }).click();
+  const grid = page.getByRole('checkbox', { name: mobile ? 'Abfallraster hinzufügen' : 'Add waste grid' });
+  await expect(grid).toBeInViewport();
+  await expect.poll(() => grid.evaluate(input => {
+    const r = input.getBoundingClientRect();
+    return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === input;
+  })).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(help).toBeFocused();
+  assert.equal(await project(), original);
+
+  await help.click();
+  if (!mobile) {
+    await page.locator('.add-shape').click();
+    const picker = page.getByRole('dialog', { name: 'Add shape', exact: true });
+    await picker.getByRole('tab', { name: 'Procedural' }).click();
+    await picker.getByRole('button', { name: 'Star', exact: true }).click();
+    await picker.getByRole('button', { name: 'Add shape', exact: true }).click();
+    await expect(picker).toHaveCount(0);
+  }
+  await next.click();
+  await next.click();
+  await page.locator('[data-guide="material"]').click();
+  await next.click();
+  await expect(page.locator('.guide-target [data-wood-row]')).toHaveCount(2);
+  await next.click();
+  await next.click();
+  await expect(page.locator('details[open] [data-guide="connections"]')).toBeVisible();
+  await next.click();
+  await next.click();
+  await grid.check();
+  await guide.getByRole('button', { name: mobile ? 'Zurück' : 'Previous step' }).click();
+  await next.click();
+  await expect(grid).toBeChecked();
+  await next.click();
+  await guide.getByRole('button', { name: mobile ? 'Anleitung beenden' : 'Finish tutorial' }).click();
+  await expect(guide).toHaveCount(0);
+  await expect.poll(async () => JSON.parse(await project())?.wasteRelief?.enabled).toBe(true);
+  await page.close();
+}
+
 try {
+  console.log('Following the first ornament guide and finding the waste grid');
+  await checkFirstOrnamentGuide(false);
+  await checkFirstOrnamentGuide(true);
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce', locale: 'en-US' });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
