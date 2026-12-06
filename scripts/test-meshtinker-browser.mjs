@@ -442,6 +442,38 @@ try {
   await expect(sheetControls.button('Inspect problems')).toBeVisible();
   await sheet.close();
 
+  console.log('Checking visible crease-angle shading on the Cat Sculpture');
+  const cat = await browser.newPage({ viewport: { width: 1200, height: 800 }, locale: 'en-US' });
+  trackErrors(cat);
+  await cat.goto(new URL('/meshtinker/', origin).href);
+  await selectModel(cat, async dialog => {
+    await dialog.getByRole('tab', { name: 'Samples', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Cat Sculpture', exact: true }).click();
+  });
+  const catControls = getControls(cat);
+  await catControls.tab('Prepare').click();
+  await openPanels(cat, 'Surface shading');
+  const angle = cat.getByRole('slider', { name: 'Crease angle (°)', exact: true });
+  const recalculate = catControls.button('Recalculate normals');
+  const catCanvas = cat.locator('.mesh-canvas canvas');
+  async function catShadingAt(degrees) {
+    await setRange(angle, degrees);
+    await recalculate.click();
+    await expect(recalculate).toBeEnabled({ timeout: 30000 });
+    // Wait for the new mesh to be drawn after the worker finishes.
+    await cat.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return decode(await catCanvas.screenshot());
+  }
+  const flat = await catShadingAt(0);
+  const smooth = await catShadingAt(180);
+  assert.equal(smooth.data.length, flat.data.length);
+  let changed = 0;
+  for (let i = 0; i < flat.data.length; i += flat.channels) {
+    if (Math.abs(flat.data[i] - smooth.data[i]) > 1) changed++;
+  }
+  assert.ok(changed / (flat.width * flat.height) > .01, 'The crease angle should visibly change the cat’s shading');
+  await cat.close();
+
   console.log('Posing the animated Toy Robot and repairing the result');
   const rig = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
   trackErrors(rig);

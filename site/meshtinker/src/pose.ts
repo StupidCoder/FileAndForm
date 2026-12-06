@@ -1,4 +1,4 @@
-import { Bone, Box3, Group, Layers, Quaternion, SkinnedMesh, Vector3 } from 'three';
+import { Bone, Box3, Group, Layers, type Material, Quaternion, SkinnedMesh, Vector3 } from 'three';
 import { smoothModel } from '../../shared/model-smoothing';
 import type { ModelQuaternion, PreparedModel } from '../../shared/model-selection';
 import { bakeSurface, surfaceGeometry, surfaceRanges } from '../../shared/posed-surface';
@@ -32,8 +32,23 @@ export function createPose(prepared: PreparedModel, size?: number) {
     frame.updateMatrixWorld(true);
   }
   setSize(size ?? initialSize);
-  const materials = surfaceRanges(model.scene, new Layers()).map(range => range.material);
-  return { prepared, frame, joints, materials, setSize, initialSize };
+  // Baked meshes carry an explicit normal at every corner, including flat faces.
+  // Use those normals for lighting while keeping the original pose materials intact.
+  const copies = new Map<Material, Material>();
+  const materials = surfaceRanges(model.scene, new Layers()).map(({ material }) => {
+    if (!('flatShading' in material && material.flatShading)) return material;
+    let copy = copies.get(material);
+    if (!copy) {
+      copy = Object.assign(material.clone(), { flatShading: false });
+      copies.set(material, copy);
+    }
+    return copy;
+  });
+  function dispose() {
+    for (const copy of copies.values()) copy.dispose();
+    model.dispose();
+  }
+  return { prepared, frame, joints, materials, setSize, initialSize, dispose };
 }
 
 export type ModelPose = ReturnType<typeof createPose>;

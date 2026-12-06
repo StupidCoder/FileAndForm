@@ -186,7 +186,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setCutOutdated(saved?.cutOutdated ?? false);
     setStage('pose');
     setImporting(false);
-    previous?.prepared.model.dispose();
+    previous?.dispose();
   }
 
   useEffect(() => {
@@ -213,7 +213,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     return () => {
       controller.abort();
       stopWorkers();
-      model.current?.prepared.model.dispose();
+      model.current?.dispose();
     };
   }, []);
 

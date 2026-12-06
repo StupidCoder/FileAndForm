@@ -45,9 +45,10 @@ export function bakeSurface(ranges: SurfaceRange[], count: number): SurfaceData 
     const { position: positions, normal: normals, ...surfaceAttributes } = attributes;
     const point = new Vector3(), edgeA = new Vector3(), edgeB = new Vector3();
     let output = 0;
-    ranges.forEach(({ mesh, start, count }, materialIndex) => {
-        if (!normalsByMesh.has(mesh)) normalsByMesh.set(mesh, posedNormals(mesh));
-        const posed = normalsByMesh.get(mesh);
+    ranges.forEach(({ mesh, material, start, count }, materialIndex) => {
+        const flat = 'flatShading' in material && material.flatShading;
+        if (!flat && !normalsByMesh.has(mesh)) normalsByMesh.set(mesh, posedNormals(mesh));
+        const posed = flat ? undefined : normalsByMesh.get(mesh);
         const geometry: BufferGeometry = mesh.geometry;
         const mirrored = mesh.matrixWorld.determinant() < 0;
         const channels = Object.entries(surfaceAttributes).flatMap(([name, output]) => {
