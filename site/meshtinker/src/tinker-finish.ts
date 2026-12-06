@@ -2,7 +2,7 @@ import { Color, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { indexedGeometry, type MeshData } from './mesh';
 import { sampleSurfaceColors, type BrickMaterialSample } from './brickify';
-import { bakeSurfaceAtlas } from './repair-atlas';
+import { bakeSurfaceAtlas } from './surface-atlas';
 import type { RepairTexture } from './repair-textures';
 import { recalculateNormals } from './recalculate-normals';
 

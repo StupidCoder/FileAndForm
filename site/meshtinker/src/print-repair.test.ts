@@ -138,16 +138,16 @@ describe('Repair for printing', () => {
     expect(host.appearance.attributes.uv.array.every(v => v === 1.25)).toBe(true);
   });
 
-  it('keeps both colors inside a reconstructed triangle crossing a material seam', () => {
+  it('keeps both colors inside a reconstructed triangle crossing a material seam', async () => {
     const source: MeshData = {
       positions: Float32Array.of(-1, -1, 0, 0, -1, 0, 0, 1, 0, -1, 1, 0, 1, -1, 0, 1, 1, 0),
       indices: Uint32Array.of(0, 1, 2, 0, 2, 3, 1, 4, 5, 1, 5, 2),
       appearance: { attributes: {}, materials: Int32Array.of(0, 0, 1, 1) },
     };
     const output = { positions: Float32Array.of(-.8, -.8, .01, .8, -.8, .01, 0, .8, .01), indices: Uint32Array.of(0, 1, 2) };
-    const atlas = bakeRepairAtlas(source, output, ([ [1, 0, 0], [0, 1, 0] ] as [number, number, number][]).map(color => ({
+    const atlas = (await bakeRepairAtlas(source, output, ([ [1, 0, 0], [0, 1, 0] ] as [number, number, number][]).map(color => ({
       color, vertexColors: false, transparent: false, opacity: 1, unlit: true,
-    })), [], 2)!;
+    })), [], 2))!;
     expect(atlas.mesh.appearance.materials).toEqual(Int32Array.of(2));
     expect(atlas.texture.pixels.some((value, i) => i % 4 === 0 && value === 255)).toBe(true);
     expect(atlas.texture.pixels.some((value, i) => i % 4 === 1 && value === 255)).toBe(true);

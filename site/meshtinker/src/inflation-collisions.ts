@@ -3,11 +3,11 @@ import { surfaceCrossings } from './surface-crossings';
 
 export function inflationCollisions(positions: Float64Array, indices: Uint32Array, neighbours: Set<number>[]) {
   const epsilon = 1e-5;
-  const { tree, sync, findCrossings, trianglesCross, dispose } = surfaceCrossings(positions, indices, epsilon);
+  const { tree, filter, sync, readTriangle, findCrossings, trianglesCross, dispose } = surfaceCrossings(positions, indices, epsilon);
   const probe = new Vector3(), closest = new Vector3(), weights = new Vector3(), normal = new Vector3();
   const contactNormal = new Vector3(), contactWeights = new Vector3();
   const low = new Vector3(), high = new Vector3();
-  const box = new Box3();
+  const box = new Box3(), triangle = new Triangle();
   const resolveCrossing = crossingSolver(positions, indices, epsilon);
   const firstSample = new Triangle(), secondSample = new Triangle();
   const backtrack = new Map<number, number>();
@@ -105,27 +105,36 @@ export function inflationCollisions(positions: Float64Array, indices: Uint32Arra
         high.fromArray(previous, at).max(probe).addScalar(clearance);
         box.set(low, high);
         let contact = -1, deepest = 0;
+        function consider(face: number) {
+          const a = indices[face * 3], b = indices[face * 3 + 1], c = indices[face * 3 + 2];
+          const adjacent = neighbours[vertex];
+          if (adjacent.has(a) || adjacent.has(b) || adjacent.has(c)) return;
+          readTriangle(face, triangle);
+          triangle.closestPointToPoint(probe, closest);
+          if (closest.distanceToSquared(probe) >= clearance * clearance || !triangle.getBarycoord(closest, weights)) return;
+          triangle.getNormal(normal);
+          const before = (previous[at] - (weights.x * previous[a * 3] + weights.y * previous[b * 3] + weights.z * previous[c * 3])) * normal.x +
+            (previous[at + 1] - (weights.x * previous[a * 3 + 1] + weights.y * previous[b * 3 + 1] + weights.z * previous[c * 3 + 1])) * normal.y +
+            (previous[at + 2] - (weights.x * previous[a * 3 + 2] + weights.y * previous[b * 3 + 2] + weights.z * previous[c * 3 + 2])) * normal.z;
+          if (before < 0) normal.negate();
+          // Existing narrow creases keep the clearance they already have.
+          const gap = Math.min(clearance, Math.abs(before));
+          const penetration = gap - normal.dot(closest.subVectors(probe, closest));
+          if (penetration > deepest) {
+            contact = face;
+            deepest = penetration;
+            contactNormal.copy(normal);
+            contactWeights.copy(weights);
+          }
+        }
         tree.shapecast({
           intersectsBounds: bounds => bounds.intersectsBox(box),
-          intersectsTriangle(triangle, face) {
-            const a = indices[face * 3], b = indices[face * 3 + 1], c = indices[face * 3 + 2];
-            const adjacent = neighbours[vertex];
-            if (adjacent.has(a) || adjacent.has(b) || adjacent.has(c)) return false;
-            triangle.closestPointToPoint(probe, closest);
-            if (closest.distanceToSquared(probe) >= clearance * clearance || !triangle.getBarycoord(closest, weights)) return false;
-            triangle.getNormal(normal);
-            const before = (previous[at] - (weights.x * previous[a * 3] + weights.y * previous[b * 3] + weights.z * previous[c * 3])) * normal.x +
-              (previous[at + 1] - (weights.x * previous[a * 3 + 1] + weights.y * previous[b * 3 + 1] + weights.z * previous[c * 3 + 1])) * normal.y +
-              (previous[at + 2] - (weights.x * previous[a * 3 + 2] + weights.y * previous[b * 3 + 2] + weights.z * previous[c * 3 + 2])) * normal.z;
-            if (before < 0) normal.negate();
-            // Existing narrow creases keep the clearance they already have.
-            const gap = Math.min(clearance, Math.abs(before));
-            const penetration = gap - normal.dot(closest.subVectors(probe, closest));
-            if (penetration > deepest) {
-              contact = face;
-              deepest = penetration;
-              contactNormal.copy(normal);
-              contactWeights.copy(weights);
+          intersectsRange(start, count) {
+            if (filter && count <= filter.faces.length) {
+              const used = filter.near(start, count, probe.x, probe.y, probe.z, clearance);
+              for (let i = 0; i < used; i++) consider(filter.faces[i]);
+            } else {
+              for (let i = start; i < start + count; i++) consider(tree.resolveTriangleIndex(i));
             }
             return false;
           },

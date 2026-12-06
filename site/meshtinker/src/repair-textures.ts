@@ -1,7 +1,7 @@
 import { Box3, DoubleSide, Matrix3, Ray, Triangle, Vector2, Vector3 } from 'three';
 import { LinearToSRGB, SRGBToLinear } from 'three/src/math/ColorManagement.js';
 import { MeshBVH, type HitPointInfo } from 'three-mesh-bvh';
-import { bakeSurfaceAtlas } from './repair-atlas';
+import { bakeSurfaceAtlas } from './surface-atlas';
 import { faceAt, interpolatedAttribute, linearValues, pixelAt, texelUV, texels } from './texture-sampling';
 import { bounds, edgeIssues, indexedGeometry, type MeshData } from './mesh';
 import { faceSubset, keepMeshFaces } from './mesh-inspection';

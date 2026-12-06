@@ -211,9 +211,9 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
   const isSolid = (mesh: MeshData) => usable(make(mesh));
   const valid = (mesh: MeshData) => verifiedSolid(mesh, isSolid);
 
-  function paintReconstruction(source: MeshData, mesh: MeshData, materials: RepairMaterialSample[] | undefined, patches: RepairTexture[], progress?: (fraction: number) => void) {
+  async function paintReconstruction(source: MeshData, mesh: MeshData, materials: RepairMaterialSample[] | undefined, patches: RepairTexture[], progress?: (fraction: number) => void) {
     const id = Math.max(materials?.length ?? 0, ...patches.map(patch => patch.material + 1));
-    const baked = bakeRepairAtlas(source, mesh, materials, patches, id, progress);
+    const baked = await bakeRepairAtlas(source, mesh, materials, patches, id, progress);
     if (baked) patches.push(baked.texture);
     return recalculateNormals(baked?.mesh ?? transferAppearance(source, mesh, undefined, false, progress), 65);
   }
@@ -369,7 +369,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
           if (hybrid) return { mesh: hybrid, method: 'local' as const };
         }
         repairing('Transferring surface colours');
-        return { mesh: paintReconstruction(part, rebuilt.mesh, materials, patches,
+        return { mesh: await paintReconstruction(part, rebuilt.mesh, materials, patches,
           fraction => repairing('Transferring surface colours', fraction)), method: rebuilt.method };
       }
       async function repairGroup(group: ReturnType<typeof printRepairGroups>[number]) {
@@ -689,7 +689,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       const { mesh: rebuildSource, patches } = bakeRepairTextures(painted, operation.kind === 'repair' ? operation.materials : undefined);
       const rebuilt = await reconstruct(rebuildSource, operation.detail, shell);
       if (rebuilt) {
-        const mesh = paintReconstruction(patches.length ? rebuildSource : input, rebuilt.mesh,
+        const mesh = await paintReconstruction(patches.length ? rebuildSource : input, rebuilt.mesh,
           operation.kind === 'repair' ? operation.materials : undefined, patches);
         return { ...finish(mesh, inspect(mesh), 'rebuild'), repairTextures: patches.length ? patches : undefined };
       }

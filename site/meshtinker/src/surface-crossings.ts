@@ -1,16 +1,18 @@
 import { Matrix4, Triangle, Vector3 } from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
+import { contactFilter } from './contact-filter';
 import { indexedGeometry } from './mesh';
 
 export function surfaceCrossings(positions: Float64Array, indices: Uint32Array, epsilon = 1e-5) {
   const snapshot = Float32Array.from(positions);
   const geometry = indexedGeometry({ positions: snapshot, indices });
   const tree = new MeshBVH(geometry, { indirect: true });
+  const filter = contactFilter(tree, snapshot, indices);
   const identity = new Matrix4();
   const axis = new Vector3(), firstNormal = new Vector3(), secondNormal = new Vector3(), line = new Vector3();
   const firstDistances = [0, 0, 0], secondDistances = [0, 0, 0];
   const firstRange = [0, 0], secondRange = [0, 0];
-  const faceBounds = new Float32Array(indices.length * 2);
+  let faceBounds: Float32Array;
   const firstTriangle = new Triangle(), secondTriangle = new Triangle();
   const boundsPadding = 8 * epsilon;
 
@@ -63,9 +65,10 @@ export function surfaceCrossings(positions: Float64Array, indices: Uint32Array, 
     range[1] = max;
   }
 
-  function sync() {
+  function sync(normals = false) {
     snapshot.set(positions);
     tree.refit();
+    filter?.refit(normals);
   }
 
   function trianglesCross(first: Triangle, second: Triangle, i: number, j: number) {
@@ -99,6 +102,7 @@ export function surfaceCrossings(positions: Float64Array, indices: Uint32Array, 
   }
 
   function updateFaceBounds() {
+    faceBounds ??= new Float32Array(indices.length * 2);
     for (let start = 0; start < indices.length; start += 3) {
       const a = indices[start] * 3, b = indices[start + 1] * 3, c = indices[start + 2] * 3;
       for (let axis = 0; axis < 3; axis++) {
@@ -117,12 +121,23 @@ export function surfaceCrossings(positions: Float64Array, indices: Uint32Array, 
   }
 
   function findCrossings(visit: (first: number, second: number) => boolean) {
-    sync();
-    updateFaceBounds();
+    sync(true);
+    let boundsReady = false;
     return tree.bvhcast(tree, identity, {
       // Overlapping leaves still contain many distant face pairs. Check
       // their bounds before loading triangles and computing plane intersections.
       intersectsRanges(firstOffset, firstCount, secondOffset, secondCount) {
+        if (filter && firstCount * secondCount * 2 <= filter.faces.length) {
+          const used = filter.pairs(firstOffset, firstCount, secondOffset, secondCount, epsilon);
+          for (let i = 0; i < used; i += 2) {
+            const first = filter.faces[i], second = filter.faces[i + 1];
+            readTriangle(first, firstTriangle);
+            readTriangle(second, secondTriangle);
+            if (trianglesCross(firstTriangle, secondTriangle, first, second) && visit(first, second)) return true;
+          }
+          return false;
+        }
+        if (!boundsReady) { updateFaceBounds(); boundsReady = true; }
         for (let j = secondOffset; j < secondOffset + secondCount; j++) {
           const second = tree.resolveTriangleIndex(j);
           let secondLoaded = false;
@@ -142,5 +157,5 @@ export function surfaceCrossings(positions: Float64Array, indices: Uint32Array, 
     });
   }
 
-  return { tree, sync, findCrossings, trianglesCross, dispose: () => geometry.dispose() };
+  return { tree, filter, sync, readTriangle, findCrossings, trianglesCross, dispose: () => geometry.dispose() };
 }
