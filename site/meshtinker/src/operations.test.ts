@@ -1,6 +1,6 @@
 import type { WorkProgress } from './mesh-progress';
 import { describe, expect, it } from 'vitest';
-import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, LatheGeometry, Shape, SphereGeometry, Triangle, Ray, Vector2, Vector3 } from 'three';
+import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, LatheGeometry, MeshStandardMaterial, OctahedronGeometry, Shape, SphereGeometry, Triangle, Ray, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bounds, edgeIssues, fromGeometry, weld, type MeshData } from './mesh';
 import { operate, type InflationCache, type InflationProgress } from './operations';
@@ -10,7 +10,7 @@ import { hasSelfIntersections } from './mesh-intersections';
 import { inflationCollisions } from './inflation-collisions';
 import { refineCrossingFaces } from './refine-crossings';
 import { subdivide } from './subdivision';
-import { surfaceAppearance } from './surface-geometry';
+import { animatedSurfaceGeometry, materialGeometry, surfaceAppearance } from './surface-geometry';
 import { transferAppearance } from './transfer-appearance';
 
 const cube = fromGeometry(new BoxGeometry(50, 40, 30));
@@ -24,6 +24,53 @@ function thinSlottedPlate(halfGap: number, thickness: number) {
 }
 
 describe('MeshTinker geometry', () => {
+  it('retains authored smooth shading through print repair and inflation', async () => {
+    const geometry = new OctahedronGeometry(1);
+    geometry.setAttribute('normal', geometry.getAttribute('position').clone());
+    const source = fromGeometry(geometry);
+    source.appearance = surfaceAppearance(geometry, source.indices);
+    const repaired = await operate(source, { kind: 'auto-repair', detail: 96 });
+    if (repaired.kind !== 'mesh') throw Error('Expected repaired solid');
+    expect(repaired.mesh.appearance!.attributes.normal.array).toEqual(source.appearance.attributes.normal.array);
+    for (const volume of [100, 200]) {
+      const result = await operate(repaired.mesh, { kind: 'inflate', settings: { ...defaultInflation, volume, adaptive: false } });
+      if (result.kind !== 'mesh') throw Error('Expected inflated solid');
+      const normals = result.mesh.appearance!.attributes.normal.array;
+      const byVertex = new Map<number, Vector3>();
+      result.mesh.indices.forEach((v, corner) => {
+        const n = new Vector3().fromArray(normals, corner * 3);
+        if (byVertex.has(v)) expect(n.distanceTo(byVertex.get(v)!)).toBeLessThan(1e-5);
+        byVertex.set(v, n);
+        expect(n.length()).toBeCloseTo(1);
+      });
+    }
+  });
+
+  it('keeps hard edges and matches live shading to the applied surface after adaptive inflation', async () => {
+    const geometry = new BoxGeometry(10, 10, 10);
+    const source = fromGeometry(geometry);
+    source.appearance = surfaceAppearance(geometry, source.indices);
+    let rest: MeshData | undefined;
+    const result = await operate(source, { kind: 'inflate', settings: { ...defaultInflation, volume: 400, adaptive: true } },
+      frame => { if (frame.topology) rest = frame.topology; });
+    if (!rest || result.kind !== 'mesh') throw Error('Expected refined inflation preview');
+    expect(rest.indices.length).toBeGreaterThan(source.indices.length);
+    const shared = result.mesh.indices[0];
+    const normals = result.mesh.appearance!.attributes.normal.array;
+    const first = new Vector3().fromArray(normals);
+    expect(result.mesh.indices.some((v, i) => v === shared && new Vector3().fromArray(normals, i * 3).dot(first) < .9)).toBe(true);
+    const material = new MeshStandardMaterial();
+    const materials = geometry.groups.map(() => material);
+    const live = animatedSurfaceGeometry(rest, materials, material);
+    live.update(result.mesh.positions);
+    const applied = materialGeometry(result.mesh, materials, material);
+    expect(live.geometry.getAttribute('normal').array).toEqual(applied.geometry.getAttribute('normal').array);
+    applied.geometry.dispose();
+    live.geometry.dispose();
+    geometry.dispose();
+    material.dispose();
+  });
+
   it('recalculates shading across shallow enough edges without changing the mesh or its UVs', async () => {
     const uv = { itemSize: 2, array: new Float32Array(18) };
     const source = {

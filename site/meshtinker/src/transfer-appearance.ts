@@ -122,7 +122,7 @@ export function transferAppearance(source: MeshData, result: MeshData, parents?:
         }
         for (const { name, array, itemSize, output } of properties) {
           const at = vertex * itemSize;
-          if (material < 0) {
+          if (material < 0 && (name !== 'normal' || sample < 0)) {
             if (name === 'normal') normal.toArray(output, at);
             if (name === 'color') output.fill(1, at, at + itemSize);
             continue;
@@ -133,7 +133,12 @@ export function transferAppearance(source: MeshData, result: MeshData, parents?:
               weights.y * array[first + itemSize + c] +
               weights.z * array[first + itemSize * 2 + c];
           }
-          if (name === 'normal') point.fromArray(output, at).normalize().toArray(output, at);
+          if (name === 'normal') {
+            point.fromArray(output, at);
+            // A newly exposed back or interior wall can project onto the opposite side.
+            if (!point.lengthSq() || (!parents && point.dot(normal) < 0)) point.copy(normal);
+            point.normalize().toArray(output, at);
+          }
         }
       }
     }

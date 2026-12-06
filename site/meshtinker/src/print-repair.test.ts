@@ -49,6 +49,27 @@ describe('Repair for printing', () => {
     separate.dispose();
   });
 
+  it('projects authored shading onto a reconstructed face', async () => {
+    const box = new BoxGeometry(20, 20, 20);
+    const source = weld(fromGeometry(box));
+    const [a, b] = source.indices;
+    const across = source.indices.find(v => source.positions[v * 3] !== source.positions[a * 3])!;
+    source.indices = Uint32Array.of(...source.indices, a, b, across);
+    const authored = new Vector3(.3, 1, .2).normalize();
+    const normals = new Float32Array(source.indices.length * 3);
+    for (let i = 0; i < source.indices.length; i++) authored.toArray(normals, i * 3);
+    source.appearance = { materials: new Int32Array(source.indices.length / 3), attributes: { normal: { itemSize: 3, array: normals } } };
+    const result = await operate(source, { kind: 'auto-repair', detail: 48 });
+    if (result.kind !== 'mesh') throw Error('Expected reconstructed solid');
+    expect(result.printRepair).toBe('rebuild');
+    const { mesh } = result;
+    const top = Array.from(mesh.indices.keys()).filter(i => mesh.positions[mesh.indices[i] * 3 + 1] > 9.5);
+    expect(top.length).toBeGreaterThan(0);
+    const shading = mesh.appearance!.attributes.normal.array;
+    expect(top.some(i => new Vector3().fromArray(shading, i * 3).distanceTo(authored) < 1e-5)).toBe(true);
+    box.dispose();
+  });
+
   it('keeps the gap between the arms of a damaged U and a loose cube inside that gap', async () => {
     const outline = new Shape();
     outline.moveTo(0, 0);

@@ -42,10 +42,10 @@ export function refineCrossingFaces(mesh: MeshData, faces: Iterable<number>, onM
   const corners = new Uint32Array(length);
   const materials = appearance && new Int32Array(length / 3);
   const attributes: Appearance['attributes'] = {};
-  const channels = Object.entries(appearance?.attributes ?? {}).filter(([name]) => name !== 'normal').map(([name, src]) => {
+  const channels = Object.entries(appearance?.attributes ?? {}).map(([name, src]) => {
     const dst = new Float32Array(length * src.itemSize);
     attributes[name] = { array: dst, itemSize: src.itemSize };
-    return { src, dst };
+    return { src, dst, normal: name === 'normal' };
   });
   const vertices = new Uint32Array(6);
   let offset = 0;
@@ -61,9 +61,15 @@ export function refineCrossingFaces(mesh: MeshData, faces: Iterable<number>, onM
     for (const local of pattern) {
       corners[offset] = vertices[local];
       const a = start + local % 3, b = local < 3 ? a : start + (local + 1) % 3;
-      for (const { src: { array, itemSize }, dst } of channels)
+      for (const { src: { array, itemSize }, dst, normal } of channels) {
         for (let axis = 0; axis < itemSize; axis++)
           dst[offset * itemSize + axis] = (array[a * itemSize + axis] + array[b * itemSize + axis]) / 2;
+        if (normal && a !== b) {
+          const i = offset * 3;
+          const length = Math.hypot(dst[i], dst[i + 1], dst[i + 2]);
+          if (length) for (let axis = 0; axis < 3; axis++) dst[i + axis] /= length;
+        }
+      }
       offset++;
     }
   }

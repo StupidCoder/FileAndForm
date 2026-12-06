@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, DynamicDrawUsage, MeshStandardMaterial, type Material } from 'three';
+import { deformationShading } from './deformed-normals';
 import { toGeometry, type Appearance, type MeshData } from './mesh';
 
 export function surfaceAppearance(geometry: BufferGeometry, indices: Uint32Array): Appearance {
@@ -21,7 +22,7 @@ export function surfaceAppearance(geometry: BufferGeometry, indices: Uint32Array
 }
 
 /** Arrange one render group per material, with separate corners at UV or normal seams. */
-export function materialGeometry(mesh: MeshData, source: Material[], fallback: Material, vertexMap?: Uint32Array) {
+export function materialGeometry(mesh: MeshData, source: Material[], fallback: Material, cornerMap?: Uint32Array) {
   const { appearance, indices, positions } = mesh;
   if (!appearance) return { geometry: toGeometry(mesh), materials: fallback };
   const geometry = new BufferGeometry();
@@ -51,7 +52,7 @@ export function materialGeometry(mesh: MeshData, source: Material[], fallback: M
     for (let corner = 0; corner < 3; corner++) {
       const from = (face * 3 + corner);
       const to = target + corner;
-      if (vertexMap) vertexMap[to] = indices[from];
+      if (cornerMap) cornerMap[to] = from;
       for (let c = 0; c < 3; c++) pointArray[to * 3 + c] = positions[indices[from] * 3 + c];
       for (const { array, itemSize, target } of attributes) {
         for (let c = 0; c < itemSize; c++) target[to * itemSize + c] = array[from * itemSize + c];
@@ -64,14 +65,12 @@ export function materialGeometry(mesh: MeshData, source: Material[], fallback: M
   return { geometry, materials };
 }
 
-// Keep the material groups and UVs resident on the GPU while vertex positions
-// change. Shared vertex normals are inexpensive to update for the live preview.
+// Keep the material groups and UVs resident while the solver moves the vertices.
 export function animatedSurfaceGeometry(mesh: MeshData, source: Material[], fallback: Material) {
-  const indexed = toGeometry({ ...mesh, positions: mesh.positions.slice() });
-  const point = indexed.getAttribute('position') as BufferAttribute;
-  const smoothNormal = indexed.getAttribute('normal') as BufferAttribute;
-  const vertexMap = mesh.appearance ? new Uint32Array(mesh.indices.length) : undefined;
-  const surface = vertexMap ? materialGeometry(mesh, source, fallback, vertexMap) : { geometry: indexed, materials: fallback };
+  const shading = deformationShading(mesh, 70);
+  const cornerMap = new Uint32Array(mesh.indices.length);
+  const normals = new Float32Array(mesh.indices.length * 3);
+  const surface = materialGeometry({ ...mesh, appearance: shading.appearance }, source, fallback, cornerMap);
   const displayPoint = surface.geometry.getAttribute('position') as BufferAttribute;
   const displayNormal = surface.geometry.getAttribute('normal') as BufferAttribute;
   displayPoint.setUsage(DynamicDrawUsage);
@@ -79,21 +78,17 @@ export function animatedSurfaceGeometry(mesh: MeshData, source: Material[], fall
   return {
     ...surface,
     update(positions: Float32Array) {
-      point.array.set(positions);
-      indexed.computeVertexNormals();
-      if (vertexMap) {
-        for (let corner = 0; corner < vertexMap.length; corner++) {
-          const from = vertexMap[corner] * 3, to = corner * 3;
-          for (let axis = 0; axis < 3; axis++) {
-            displayPoint.array[to + axis] = positions[from + axis];
-            displayNormal.array[to + axis] = smoothNormal.array[from + axis];
-          }
+      shading.update(positions, normals);
+      for (let i = 0; i < cornerMap.length; i++) {
+        const corner = cornerMap[i], vertex = mesh.indices[corner];
+        for (let axis = 0; axis < 3; axis++) {
+          displayPoint.array[i * 3 + axis] = positions[vertex * 3 + axis];
+          displayNormal.array[i * 3 + axis] = normals[corner * 3 + axis];
         }
       }
       displayPoint.needsUpdate = true;
       displayNormal.needsUpdate = true;
     },
-    dispose() { if (vertexMap) indexed.dispose(); },
   };
 }
 

@@ -5,7 +5,7 @@ import { refineCrossingFaces } from './refine-crossings';
 import { inflationCollisions } from './inflation-collisions';
 
 export type InflationSettings = { volume: number; stretch: number; stiffening: number; bend: number; rebuild: boolean; adaptive?: boolean; ground?: boolean };
-export type InflationStep = { positions: Float32Array; volume: number; topology?: Pick<MeshData, 'indices' | 'appearance'> };
+export type InflationStep = { positions: Float32Array; volume: number; topology?: MeshData };
 export const inflationVolumeRange = { min: 25, max: 500 };
 export const defaultInflation: InflationSettings = { volume: 100, stretch: 45, stiffening: 60, bend: 30, rebuild: false, adaptive: false, ground: false };
 
@@ -329,7 +329,7 @@ export function createPressureSolver(mesh: MeshData, settings: InflationSettings
     lastTarget = target;
     function emitStep() {
       if (!onStep) return;
-      const topology = topologyChanged ? { indices: state.mesh.indices, appearance: state.mesh.appearance } : undefined;
+      const topology = topologyChanged ? state.mesh : undefined;
       onStep({ positions: snapshot(), volume: actual * 100, topology });
       topologyChanged = false;
     }
@@ -413,7 +413,7 @@ export function createPressureSolver(mesh: MeshData, settings: InflationSettings
         emitStep();
       }
     }
-    return { mesh: { ...state.mesh, positions: snapshot() }, volume: actual * 100, limited: Math.abs(goal - actual) > tolerance };
+    return { rest: state.mesh, mesh: { ...state.mesh, positions: snapshot() }, volume: actual * 100, limited: Math.abs(goal - actual) > tolerance };
   }
   return { advance, dispose: () => state.collision.dispose() };
 }

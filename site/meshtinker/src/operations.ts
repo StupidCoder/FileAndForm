@@ -5,6 +5,7 @@ import { Matrix4, Vector3 } from 'three';
 import { bounds, compact, cutFrame, edgeIssues, weld, type CutSettings, type MeshData } from './mesh';
 import { transferAppearance, transferLocalRepair } from './transfer-appearance';
 import { hasSelfIntersections, intersectionIssues, selfIntersectionRegions, simplifyCrossingRegions } from './mesh-intersections';
+import { shadeDeformation } from './deformed-normals';
 import { recalculateNormals } from './recalculate-normals';
 import { combineMeshParts, faceSubset, fillMeshOpening, inspectMeshIssues, keepMeshFaces,
   orientMeshFaces, solidifyMeshSheet, type MeshIssue } from './mesh-inspection';
@@ -215,7 +216,14 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
     const id = Math.max(materials?.length ?? 0, ...patches.map(patch => patch.material + 1));
     const baked = await bakeRepairAtlas(source, mesh, materials, patches, id, progress);
     if (baked) patches.push(baked.texture);
-    return recalculateNormals(baked?.mesh ?? transferAppearance(source, mesh, undefined, false, progress), 65);
+    const donor = source.appearance;
+    if (baked && donor?.attributes.normal) {
+      const normalsOnly = { ...source, appearance: { materials: donor.materials, attributes: { normal: donor.attributes.normal } } };
+      return { ...baked.mesh, appearance: { ...baked.mesh.appearance, attributes: { ...baked.mesh.appearance.attributes,
+        normal: transferAppearance(normalsOnly, mesh).appearance!.attributes.normal } } };
+    }
+    const painted: MeshData = baked?.mesh ?? transferAppearance(source, mesh, undefined, false, progress);
+    return painted.appearance?.attributes.normal ? painted : recalculateNormals(painted, 65);
   }
 
   async function reconstruct(input: MeshData, detail: number, shell: boolean, preserveShape = false, report?: (label: string) => void) {
@@ -295,7 +303,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
     onWork?.({ label: 'Finishing preview' });
     const diagnostics = inspect(result.mesh);
     if (diagnostics.solids === null) throw Error('The inflation solver did not converge. Try a smaller volume change.');
-    return { kind: 'mesh', mesh: recalculateNormals(result.mesh, 70), diagnostics,
+    return { kind: 'mesh', mesh: shadeDeformation(result.rest, result.mesh.positions, 70), diagnostics,
       inflation: { volume: result.volume, limited: result.limited } };
   }
   try {
@@ -522,7 +530,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
         for (let i = 1; i < mesh.positions.length; i += 3) mesh.positions[i] += dy;
       }
       const prepared = { ...mesh, appearance: restAppearance };
-      if (settings.volume === 100) return { kind: 'mesh', mesh: recalculateNormals(prepared, 70), diagnostics: inspect(mesh),
+      if (settings.volume === 100) return { kind: 'mesh', mesh: prepared.appearance?.attributes.normal ? prepared : recalculateNormals(prepared, 70), diagnostics: inspect(mesh),
         inflation: { volume: 100, limited: false } };
       const solver = createPressureSolver(prepared, settings);
       if (inflationCache) inflationCache.solver = solver;

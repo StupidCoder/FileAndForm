@@ -301,7 +301,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     const handle = continuing ? cached.handle : runMeshOperation(input, operation, progress => {
       if (request.current?.cancel !== handle.cancel) return;
       const { topology, positions, volume } = progress;
-      if (topology) progressMesh = { ...topology, positions };
+      if (topology) progressMesh = topology;
       if (progressMesh) setInflationProgress({ mesh: progressMesh, positions, volume });
     }, work => {
       if (request.current?.cancel === handle.cancel) setWorkProgress(work);

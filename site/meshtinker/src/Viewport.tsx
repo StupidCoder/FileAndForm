@@ -254,7 +254,6 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
         marker.renderOrder = 10;
         markers.add(marker);
       }
-      liveSurface?.dispose();
       liveSurface = undefined;
       clearMeshes(pieces);
       clearBricks();
@@ -366,7 +365,6 @@ function makeScene(host: HTMLDivElement, selectJoint: (index: number) => void, c
       jointGeometry.dispose();
       grid.geometry.dispose();
       grid.material.dispose();
-      liveSurface?.dispose();
       clearMeshes(pieces);
       clearBricks();
       clearMeshes(planeGroup, true);
