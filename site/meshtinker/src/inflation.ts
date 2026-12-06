@@ -4,10 +4,10 @@ import { bounds, type MeshData } from './mesh';
 import { refineCrossingFaces } from './refine-crossings';
 import { inflationCollisions } from './inflation-collisions';
 
-export type InflationSettings = { volume: number; stretch: number; stiffening: number; bend: number; rebuild: boolean; adaptive?: boolean; ground?: boolean };
+export type InflationSettings = { volume: number; stretch: number; stiffening: number; bend: number; adaptive?: boolean; ground?: boolean };
 export type InflationStep = { positions: Float32Array; volume: number; topology?: MeshData };
 export const inflationVolumeRange = { min: 25, max: 500 };
-export const defaultInflation: InflationSettings = { volume: 100, stretch: 45, stiffening: 60, bend: 30, rebuild: false, adaptive: false, ground: false };
+export const defaultInflation: InflationSettings = { volume: 100, stretch: 45, stiffening: 60, bend: 30, adaptive: false, ground: false };
 
 type Edge = { a: number; b: number; c: number; d: number; restLength: number; restAngle: number; tension: number; bend: number };
 type Shell = { vertices: number[]; faces: number[]; volume: number };
@@ -271,7 +271,7 @@ function fartherFromRest(from: number, to: number) {
 export function canExtendInflation(from: InflationSettings, to: InflationSettings) {
   return fartherFromRest(from.volume, to.volume) &&
     from.stretch === to.stretch && from.bend === to.bend && from.stiffening === to.stiffening &&
-    from.rebuild === to.rebuild && !!from.adaptive === !!to.adaptive && !!from.ground === !!to.ground;
+    !!from.adaptive === !!to.adaptive && !!from.ground === !!to.ground;
 }
 
 export function createPressureSolver(mesh: MeshData, settings: InflationSettings) {
@@ -324,7 +324,7 @@ export function createPressureSolver(mesh: MeshData, settings: InflationSettings
       throw Error('The pressure solver can only continue in the same direction.');
     if (lastTarget === 100) {
       onWork?.({ label: 'Checking the starting surface' });
-      if (state.collision.intersects()) throw Error('The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.');
+      if (state.collision.intersects()) throw Error('The starting mesh intersects itself. Use Repair for printing in Prepare.');
     }
     lastTarget = target;
     function emitStep() {

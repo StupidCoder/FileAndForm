@@ -513,19 +513,6 @@ describe('MeshTinker geometry', () => {
     await expect(operate(repair.mesh, { kind: 'repair-intersections', detail: 96 })).rejects.toThrow('No self-intersections found.');
   });
 
-  it('can rebuild the simulation mesh while retaining projected materials', async () => {
-    const geometry = new BoxGeometry(50, 40, 30);
-    const source = fromGeometry(geometry);
-    const input = { ...source, appearance: surfaceAppearance(geometry, source.indices) };
-    const result = await operate(input, { kind: 'inflate', settings: { ...defaultInflation, volume: 140, rebuild: true } });
-    if (result.kind !== 'mesh') throw Error('Expected the deformed mesh');
-    expect(result.diagnostics.solids).toBe(1);
-    expect(result.diagnostics.triangles).toBeGreaterThan(source.indices.length / 3);
-    expect(result.inflation?.volume).toBeCloseTo(140, 0);
-    expect(result.mesh.appearance?.attributes.uv.array).toHaveLength(result.mesh.indices.length * 2);
-    expect(result.mesh.appearance?.materials).toContain(0);
-  });
-
   it('requires a closed mesh for inflation', async () => {
     const open = { ...cube, indices: cube.indices.slice(0, -6) };
     await expect(operate(open, { kind: 'inflate', settings: { ...defaultInflation, volume: 140 } })).rejects.toThrow('Prepare a closed mesh');

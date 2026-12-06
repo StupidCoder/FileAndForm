@@ -122,10 +122,8 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    solver shortens the affected triangles' motion first. If it still cannot
    resolve an overlap, the preview shows the last accepted volume. Apply the result
    or reset the preview.
-   Subdivision in Prepare can help coarse meshes bend more smoothly. Rebuilding
-   the simulation mesh can help when narrow seams or uneven triangles block
-   movement. It can soften small details and reprojects the original textures.
-   The target volume is relative to the rebuilt mesh when this option is enabled.
+   Use **Repair for printing** in **Prepare** if the starting mesh is open or intersects itself.
+   Subdivision in Prepare can help coarse meshes bend more smoothly.
    **Melt** starts in **Hot plate** mode. Choose **Drooping wax** to let overhangs bend into
    the air beneath them while nearby supported areas hold their shape. The first 25% softens the
    model. Above that, the feet begin to pool. **Fuse into a puddle** replaces

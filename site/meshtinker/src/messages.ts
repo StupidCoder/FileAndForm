@@ -115,18 +115,13 @@ export const t = createTranslator({ de: {
   'Strain stiffening': 'Dehnungsversteifung',
   'Highly stretched areas resist stretching further.': 'Stark gedehnte Bereiche lassen sich schwerer weiter dehnen.',
   'Bending resistance': 'Biegewiderstand',
-  'Rebuild simulation mesh': 'Simulationsnetz neu aufbauen',
-  'Volume is relative to the rebuilt mesh. Small details and texture seams may shift.':
-    'Das Volumen bezieht sich auf das neu aufgebaute Netz. Kleine Details und Texturübergänge können sich verschieben.',
-  'Try rebuilding if the original mesh barely moves.': 'Baue das Netz neu auf, wenn sich das ursprüngliche Netz kaum verformt.',
-  'Could not rebuild a closed simulation mesh.': 'Es konnte kein geschlossenes Simulationsnetz erstellt werden.',
   'Apply deformation': 'Verformung anwenden',
   'Reset preview': 'Vorschau zurücksetzen',
   'Prepare a closed mesh before inflating it.': 'Bereite vor dem Aufblasen ein geschlossenes Netz vor.',
   'Set the target volume between 25% and 500%.': 'Stelle das Zielvolumen auf 25 % bis 500 % ein.',
   'Inflate needs a mesh with nonzero volume.': 'Zum Aufblasen braucht das Netz ein Volumen größer als null.',
-  'The starting mesh intersects itself. Try rebuilding the simulation mesh or repairing the model in Prepare.':
-    'Das Ausgangsnetz schneidet sich selbst. Baue das Simulationsnetz neu auf oder repariere das Modell unter Vorbereiten.',
+  'The starting mesh intersects itself. Use Repair for printing in Prepare.':
+    'Das Ausgangsnetz schneidet sich selbst. Nutze „Für den Druck reparieren“ unter „Vorbereiten“.',
   'The inflation solver did not converge. Try a smaller volume change.': 'Die Verformung konnte nicht berechnet werden. Versuche eine kleinere Volumenänderung.',
   'Surface contact limits the preview to {volume}% volume.': 'Der Flächenkontakt begrenzt die Vorschau auf {volume} % Volumen.',
   'Cut & Connect': 'Teilen & Verbinden',

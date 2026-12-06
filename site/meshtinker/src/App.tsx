@@ -756,17 +756,10 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             <p>{t('Highly stretched areas resist stretching further.')}</p>
             <Range label="Bending resistance" min={0} max={100} value={inflation.bend}
               disabled={!!pending && pending !== 'inflate'} onChange={bend => changeInflation({ ...inflation, bend })}/>
-            <label className="mesh-check">
-              <input type="checkbox" checked={inflation.rebuild} disabled={!!pending && pending !== 'inflate'}
-                onChange={event => changeInflation({ ...inflation, rebuild: event.target.checked })}/>
-              {t('Rebuild simulation mesh')}
-            </label>
             <label className="mesh-check"><input type="checkbox" checked={!!inflation.adaptive} disabled={!!pending && pending !== 'inflate'}
               onChange={event => changeInflation({ ...inflation, adaptive: event.target.checked })}/>{t('Subdivide stretched faces')}</label>
             <label className="mesh-check"><input type="checkbox" checked={!!inflation.ground} disabled={!!pending && pending !== 'inflate'}
               onChange={event => changeInflation({ ...inflation, ground: event.target.checked })}/>{t('Keep above ground plane')}</label>
-            <p>{inflation.rebuild ? t('Volume is relative to the rebuilt mesh. Small details and texture seams may shift.') :
-              t('Try rebuilding if the original mesh barely moves.')}</p>
             {currentInflation?.limited && <p className="mesh-warning" role="status">
               {t('Surface contact limits the preview to {volume}% volume.', { volume: formatVolume(currentInflation.volume) })}
             </p>}

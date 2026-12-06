@@ -316,7 +316,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
     const indexed = input.indices.length > input.positions.length / 3 ? make(input, sourceId) : undefined;
     const solid = usable(indexed) ? indexed : undefined;
     const sourceFaces: number[] | undefined = tracksFaces && !solid ? [] : undefined;
-    let mesh = solid ? input : weld(input, sourceFaces);
+    const mesh = solid ? input : weld(input, sourceFaces);
     if (!mesh.indices.length) throw Error('This model has no usable triangles.');
     if (operation.kind === 'inspect') return { kind: 'inspect', diagnostics: inspect(mesh, solid) };
     if (operation.kind === 'normals')
@@ -515,21 +515,8 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
       onWork?.({ label: 'Preparing pressure solver' });
       if (!usable(solid ?? make(mesh))) throw Error('Prepare a closed mesh before inflating it.');
       const { settings } = operation;
-      const rebuild = settings.rebuild && settings.volume !== 100;
-      if (rebuild) {
-        const field = voxelField(mesh, 32, false, true);
-        if (!field) throw Error('Could not rebuild a closed simulation mesh.');
-        const simulationMesh = own(module.Manifold.levelSet(field.sdf, field.bounds, field.unit));
-        if (!usable(simulationMesh)) throw Error('Could not rebuild a closed simulation mesh.');
-        mesh = readMesh(simulationMesh);
-      }
-      const restAppearance = rebuild ? transferAppearance(input, mesh).appearance :
-        sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces).appearance : input.appearance;
-      if (rebuild && settings.ground) {
-        const dy = bounds(input).min.y - bounds(mesh).min.y;
-        for (let i = 1; i < mesh.positions.length; i += 3) mesh.positions[i] += dy;
-      }
-      const prepared = { ...mesh, appearance: restAppearance };
+      const appearance = sourceFaces ? keepMeshFaces(input, mesh, sourceFaces.map((_, face) => face), sourceFaces).appearance : input.appearance;
+      const prepared = { ...mesh, appearance };
       if (settings.volume === 100) return { kind: 'mesh', mesh: prepared.appearance?.attributes.normal ? prepared : recalculateNormals(prepared, 70), diagnostics: inspect(mesh),
         inflation: { volume: 100, limited: false } };
       const solver = createPressureSolver(prepared, settings);
