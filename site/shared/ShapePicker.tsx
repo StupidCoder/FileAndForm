@@ -41,9 +41,10 @@ function OutlinePreview({ regions, scoring, title, hint, colors, framePaths }: {
   </div></figure>;
 }
 
-export default function ShapePicker({ t, destination, output, slots, shapeSize = 65, maxImportSize = 400, colors, onClose, onShape, onArtwork, onSingleLine, onModel }: {
+export default function ShapePicker({ t, destination, outlineOnly = false, output, slots, shapeSize = 65, maxImportSize = 400, colors, onClose, onShape, onArtwork, onSingleLine, onModel }: {
   t: ReturnType<typeof createTranslator>;
   destination?: string;
+  outlineOnly?: boolean;
   output: 'scoring' | 'inlays';
   slots: number;
   shapeSize?: number;
@@ -83,10 +84,10 @@ export default function ShapePicker({ t, destination, output, slots, shapeSize =
   const name = source?.file.name.replace(/\.[^.]+$/, '').slice(0, 62) || t('Bitmap');
   const trace = useTraceControls({
     image: tab === 'file' ? bitmap?.loaded?.pixels : undefined, model: false, name, slots, output, t,
-    readError: bitmap?.error, onClose, onImport: onArtwork, maxImportSize, colors,
+    allowFill: !outlineOnly, applyLabel: outlineOnly ? 'Use base shape' : undefined, readError: bitmap?.error, onClose, onImport: onArtwork, maxImportSize, colors,
   });
   const tracing = tab === 'file' && source?.kind === 'bitmap';
-  const addLabel = t(scoringAllowed ? 'Add shape' : 'Add region');
+  const addLabel = t(outlineOnly ? 'Use base shape' : scoringAllowed ? 'Add shape' : 'Add region');
   const vectorTitle = t('Vector preview');
 
   function chooseFile(kind: ImportKind) {
@@ -213,12 +214,12 @@ export default function ShapePicker({ t, destination, output, slots, shapeSize =
   }
 
   if (model) return <Suspense><ModelSelector t={t} onClose={onClose}
-    vector={{ slots, output, onApply: onModel, maxImportSize, colors }}/></Suspense>;
+    vector={{ slots, output, allowFill: !outlineOnly, onApply: onModel, maxImportSize, colors }}/></Suspense>;
 
   const fillLayer = tab === 'text' ? !textIsScoring && textShape :
     tab === 'procedural' ? shape && { ...shape, ...fill } :
     artwork && source?.kind === 'svg' && { ...svgTemplate, ...fill };
-  return <ImportDialog title={t('Add shape')} fileName={[destination, tab === 'file' ? source?.file.name : undefined].filter(Boolean).join(' · ')}
+  return <ImportDialog title={t(outlineOnly ? 'Base outline' : 'Add shape')} fileName={[destination, tab === 'file' ? source?.file.name : undefined].filter(Boolean).join(' · ')}
     closeLabel={t('Close')} onClose={onClose} className="model-picker-dialog shape-picker-dialog"
     body={<div className="model-picker-body">
       <input type="file" ref={fileInput} hidden onChange={event => void loadFile(event)}/>
@@ -248,7 +249,7 @@ export default function ShapePicker({ t, destination, output, slots, shapeSize =
           <div className="model-picker-pane model-picker-vector">{trace.output}</div>
         </> : <div className="model-picker-pane">{preview}</div>}
         <div className="model-picker-inspector">{settings}
-          {fillLayer && <details className="shape-fill-options"><summary>{t('Fill pattern')}</summary>
+          {!outlineOnly && fillLayer && <details className="shape-fill-options"><summary>{t('Fill pattern')}</summary>
             <ShapeFillFields layer={fillLayer} inlays={!scoringAllowed}
               onChange={patch => (tab === 'text' ? setTextFill : setFill)(current => ({ ...current, ...patch }))}/>
           </details>}

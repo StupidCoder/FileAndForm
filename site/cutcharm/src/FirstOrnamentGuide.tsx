@@ -11,7 +11,7 @@ export const guideSteps = [
     { id: 'stack', view: 'material', targets: ['#cutcharm-layers', '.layer-panel .panel-heading'], title: 'Read the stack from the front',
         text: 'The top material row is the front sheet. Indented shapes share that sheet. A cutout in a higher shape also cuts away the shape beneath it on the same sheet. Drag a grip to reorder a row or move a shape onto another sheet. Use 3D preview to see the assembled stack.' },
     { id: 'loop', view: 'material', targets: ['[data-guide="loop"]'], title: 'Place the hanging loop',
-        text: 'Turn on Add hanging loop. Loop material chooses the sheet that carries it. Leave placement on Automatic, or choose Manual and drag the loop around the outline.' },
+        text: 'Under Mounting, choose Hanging loop. Loop material chooses the sheet that carries it. Leave placement on Automatic, or choose Manual and drag the loop around the outline.' },
     { id: 'connections', view: 'material', targets: ['[data-guide="connections"]'], title: 'Check for loose pieces',
         text: 'Connections shows whether the ornament holds together. For separate pieces on one sheet, try Suggest bridges and accept the links you want. Shapes on neighboring sheets need overlap for gluing.' },
     { id: 'layout', view: 'cut', targets: ['#cutcharm-tab-cut'], title: 'See what will be cut',

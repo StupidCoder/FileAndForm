@@ -180,6 +180,7 @@
 .studio .add-shape { display: inline-flex; align-items: center; gap: 4px; min-height: 33px; white-space: nowrap; }
 .add-shape svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .stage-tools, .zoom { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.stage-tools select { min-height: 32px; border: 1px solid var(--edge); border-radius: 4px; background: var(--surface); color: inherit; font: inherit; font-size: 13px; }
 .stage-tools { justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
 .canvas { flex: 1; min-height: 190px; position: relative; overflow: hidden; }
 .cut-layout-guides { fill: none; stroke: var(--muted); stroke-width: 1.25; pointer-events: none; }

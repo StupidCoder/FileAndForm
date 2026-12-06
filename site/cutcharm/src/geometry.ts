@@ -1070,14 +1070,59 @@ function assemblyParts(woods: { id: string; parts: Paths[]; thickness: number }[
     return connected.sort((a, b) => b.weight - a.weight).map(({ paths, materialIds }) => ({ paths, materialIds }));
 }
 
+function standingBase(p: Project, body: ReturnType<typeof composeWood>[]) {
+    const s = p.stand;
+    if (!s?.enabled) return null;
+    const upright = body.filter(w => w.material.length);
+    const carrier = s.tabLayer ? upright.find(w => w.id === s.tabLayer) : upright[0];
+    const stock = s.baseLayer ? body.find(w => w.id === s.baseLayer) : carrier;
+    if (!carrier || !stock) return { error: 'Choose visible material for the tab and base.', geometry: null };
+    const contour = s.outline ?? [circle(1)];
+    const b = bounds(contour);
+    if (!b.w || !b.h) return { error: 'Choose a connected base shape.', geometry: null };
+    const outline = contour.map(path => path.map(v => ({
+        X: ((v.X - b.x) / b.w - .5) * s.width, Y: ((v.Y - b.y) / b.h - .5) * s.depth,
+    })));
+    const stack = upright.reduce((sum, w) => sum + w.thickness, 0);
+    const behind = upright.slice(0, upright.indexOf(carrier)).reduce((sum, w) => sum + w.thickness, 0);
+    // In plan, the near face of the upright is towards the bottom of the drawing.
+    const slotCenter = { X: s.slotX, Y: s.slotY + behind + carrier.thickness / 2 - stack / 2 };
+    const length = s.tabWidth + 2 * s.endClearance, width = carrier.thickness + s.allowance;
+    const slot = [rect(slotCenter.X - length / 2, slotCenter.Y - width / 2, length, width)];
+    const plate = boolean(outline, slot, 'difference');
+    const materialBox = bounds(upright.flatMap(w => w.material));
+    const seat = materialBox.y + materialBox.h;
+    const cb = bounds(carrier.material);
+    const bottom = cb.y + cb.h;
+    // Prefer the middle of the lowest continuous edge (typically the trunk).
+    const contact = clipLines([[{ X: cb.x - 1, Y: bottom - .01 }, { X: cb.x + cb.w + 1, Y: bottom - .01 }]], carrier.material)
+        .sort((a, b) => bounds([b]).w - bounds([a]).w)[0];
+    const foot = contact ? bounds([contact]) : cb;
+    const tabX = foot.x + foot.w / 2 + s.tabOffset;
+    const left = tabX - s.tabWidth / 2;
+    const strip = boolean(carrier.material, [rect(left, cb.y - 1, s.tabWidth, cb.h + 2)], 'intersection');
+    const local = bounds(strip);
+    const root = local.y + local.h - Math.min(2, local.h);
+    const shoulder = Math.min(2, s.tabWidth / 4);
+    const tab = strip.length ? boolean([rect(left - shoulder, root, s.tabWidth + 2 * shoulder, seat - root)],
+        [rect(left, seat, s.tabWidth, stock.thickness)]) : [];
+    const error = !strip.length ? 'Move the tab under the ornament.' :
+        components(outline).length !== 1 ? 'Choose a connected base shape.' :
+        boolean(offset(slot, .01), outline, 'difference').length ? 'Move the slot inside the base or enlarge the base.' : '';
+    return { error, geometry: { plate, outline, wasteCuts: p.wasteRelief?.enabled ? wasteGridCuts(plate, components(plate), p.wasteRelief.spacing) : [], slot, slotCenter, tab, tabX, seat, carrierId: carrier.id,
+        stockId: stock.id, color: stock.color, thickness: stock.thickness, zCenter: behind + carrier.thickness / 2 } };
+}
+
 export function compile(p: Project) {
     const body = p.woods.filter(wood => wood.visible).map(wood =>
         composeWood(wood, p.hanger && (p.hangerLayerId === undefined || wood.id === p.hangerLayerId)));
     const loopLayer = body.findIndex(wood => wood.material.length && (p.hangerLayerId === undefined || wood.id === p.hangerLayerId));
     const loop = p.hanger && loopLayer >= 0 && addHangingLoop(body, loopLayer, components(body[loopLayer].material)[0][0], p);
+    const standing = standingBase(p, body);
+    const stand = standing?.geometry;
     let depth = 0;
     const woods = body.flatMap((wood, index) => {
-        const material = loop ? loop.woods[index].material : wood.material;
+        const material = stand?.carrierId === wood.id ? boolean(wood.material, stand.tab) : loop ? loop.woods[index].material : wood.material;
         if (!material.length) return [];
         const parts = components(material);
         const elevation = depth;
@@ -1091,6 +1136,7 @@ export function compile(p: Project) {
     const assembly = assemblyParts(woods);
     return { woods, depth, material, parts: assembly.map(part => part.paths), assembly, bounds: bounds(material),
         scores: woods.flatMap(wood => wood.scores), scoreFills: woods.flatMap(wood => wood.scoreFills),
+        stand, standError: standing?.error ?? '',
         hanging: loop ? loop.hanging : null,
         detachedBridgeIds: body.flatMap(wood => wood.detachedBridgeIds) };
 }
@@ -1135,11 +1181,23 @@ type CutSection = Pick<Compiled['woods'][number], 'id' | 'color' | 'bounds' | 'm
 
 export function cutLayout(materials: WoodLayer[], result: Compiled) {
     const gap = 10, padding = 3, labelHeight = 5, cutTop = padding + labelHeight + 3;
-    const multi = result.woods.length > 1;
+    const sheets = materials.flatMap(stock => {
+        const wood = result.woods.find(w => w.id === stock.id);
+        const stand = result.stand;
+        if (!stand || stand.stockId !== stock.id) return wood ? [wood] : [];
+        const b = bounds(stand.plate);
+        const placement = { rotation: 0,
+            x: wood ? wood.bounds.x + wood.bounds.w + gap - b.x : 0, y: wood ? wood.bounds.y - b.y : 0 };
+        const shifted = transform(stand.plate, placement);
+        const material = [...(wood?.material ?? []), ...shifted];
+        return [{ id: stock.id, color: stock.color, scores: wood?.scores ?? [], scoreFills: wood?.scoreFills ?? [],
+            wasteCuts: [...(wood?.wasteCuts ?? []), ...transform(stand.wasteCuts, placement)], material, bounds: bounds(material) }];
+    });
+    const multi = sheets.length > 1;
     let x = padding;
     const dividers: Paths = [];
-    const height = multi ? cutTop + Math.max(...result.woods.map(wood => wood.bounds.h)) + padding : 0;
-    const sections: CutSection[] = result.woods.map((wood, index) => {
+    const height = multi ? cutTop + Math.max(...sheets.map(wood => wood.bounds.h)) + padding : 0;
+    const sections: CutSection[] = sheets.map((wood, index) => {
         const name = materials.find(material => material.id === wood.id)?.name.trim() || `Material ${index + 1}`;
         if (!multi) return { ...wood, name, label: [] };
         if (index > 0) dividers.push([{ X: x - gap / 2, Y: padding }, { X: x - gap / 2, Y: height - padding }]);
@@ -1175,6 +1233,7 @@ function xmlName(name: string) {
 }
 
 export function svgExport(p: Project, result = compile(p), layout = cutLayout(p.woods, result)): string {
+    if (result.standError) throw Error(result.standError);
     if (!layout.bounds) throw Error('Add retained material before exporting.');
     if (result.parts.length !== 1) throw Error('Connect all retained pieces before exporting.');
     if (p.cutColor.toLowerCase() === p.scoreColor.toLowerCase()) throw Error('Choose different colors for cutting and scoring.');

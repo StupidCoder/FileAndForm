@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as T from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { compile } from './geometry';
+import { components, type compile } from './geometry';
 import type { Paths, Point } from './model';
 type Result = ReturnType<typeof compile>;
 
@@ -47,6 +47,12 @@ export function Preview({ result, sway, onUnavailable }: {
                 point.set(vertex.X - pivot.X, pivot.Y - vertex.Y).rotateAround(origin, restingAngle);
                 displayBounds.expandByPoint(point);
             }
+        }
+        const stand = result.stand;
+        const plateReach = stand ? Math.max(...stand.outline.flat().map(v => Math.abs(v.Y - stand.slotCenter.Y))) : 0;
+        if (stand) {
+            for (const v of stand.outline.flat()) displayBounds.expandByPoint(new T.Vector2(
+                stand.tabX - stand.slotCenter.X + v.X - pivot.X, pivot.Y - stand.seat - stand.thickness));
         }
         const center = displayBounds.getCenter(new T.Vector2()), size = displayBounds.getSize(new T.Vector2());
         group.position.set(-center.x, -center.y, -result.depth / 2);
@@ -102,6 +108,22 @@ export function Preview({ result, sway, onUnavailable }: {
                 group.add(new T.Line(geometry, scoreMat));
             }
         }
+        if (stand) {
+            const color = new T.Color(stand.color);
+            const face = new T.MeshStandardMaterial({ color, map: texture, roughness: .82 });
+            const edge = new T.MeshStandardMaterial({ color: color.clone().multiplyScalar(.36), roughness: 1 });
+            materials.push(face, edge);
+            for (const part of components(stand.plate)) {
+                const geometry = new T.ExtrudeGeometry(previewShape(part, { X: 0, Y: 0 }), { depth: stand.thickness, bevelEnabled: false });
+                geometries.push(geometry);
+                const mesh = new T.Mesh(geometry, [face, edge]);
+                mesh.rotation.x = -Math.PI / 2;
+                mesh.position.set(stand.tabX - stand.slotCenter.X - pivot.X, pivot.Y - stand.seat - stand.thickness,
+                    stand.zCenter - stand.slotCenter.Y);
+                mesh.castShadow = mesh.receiveShadow = true;
+                group.add(mesh);
+            }
+        }
         scene.add(new T.HemisphereLight('#ffffff', '#788a7b', 2.5));
         const key = new T.DirectionalLight('#fff4df', 3.5);
         key.position.set(-150, 180, 250);
@@ -115,7 +137,10 @@ export function Preview({ result, sway, onUnavailable }: {
         const backGeo = new T.PlaneGeometry(2000, 2000);
         const backMat = new T.ShadowMaterial({ opacity: .7 });
         const back = new T.Mesh(backGeo, backMat);
-        back.position.z = -result.depth / 2 - 20;
+        if (stand) {
+            back.rotation.x = -Math.PI / 2;
+            back.position.y = group.position.y + pivot.Y - stand.seat - stand.thickness - .05;
+        } else back.position.z = -result.depth / 2 - 20;
         back.receiveShadow = true;
         scene.add(back);
         let frame = 0;
@@ -126,9 +151,9 @@ export function Preview({ result, sway, onUnavailable }: {
             if (!w || !h) return;
             renderer.setSize(w, h);
             camera.aspect = w / h;
-            const distance = Math.max(size.y, size.x / camera.aspect, result.depth) * 1.9 + result.depth / 2;
+            const distance = Math.max(size.y, size.x / camera.aspect, result.depth, plateReach * 2) * 1.9 + result.depth / 2;
             const layered = result.woods.length > 1;
-            camera.position.set(layered ? distance * .14 : 0, layered ? distance * .1 : 0, distance);
+            camera.position.set(layered || stand ? distance * .14 : 0, stand ? distance * .36 : layered ? distance * .1 : 0, distance);
             camera.updateProjectionMatrix();
             controls.update();
             render();

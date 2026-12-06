@@ -202,7 +202,27 @@ export const DEFAULT_WASTE_RELIEF: WasteRelief = { enabled: false, spacing: 15, 
 export const MIN_WASTE_GRID_SPACING = 2;
 export const MAX_WASTE_GRID_SPACING = 100;
 
+export interface StandingBase {
+    enabled: boolean;
+    tabLayer?: string;
+    baseLayer?: string;
+    width: number;
+    depth: number;
+    tabWidth: number;
+    tabOffset: number;
+    slotX: number;
+    slotY: number;
+    allowance: number;
+    endClearance: number;
+    outline?: Paths;
+}
+export const DEFAULT_STAND: StandingBase = {
+    enabled: false, width: 65, depth: 38, tabWidth: 12, tabOffset: 0,
+    slotX: 0, slotY: 0, allowance: 0, endClearance: 0,
+};
+
 export interface Project {
+    stand?: StandingBase;
     version: 3;
     woods: WoodLayer[];
     bridgeWidth: number;
@@ -328,6 +348,21 @@ export function validateProject(saved: Project | SingleWoodProject): Project {
     }
     if (p.hangerLayerId !== undefined && !p.woods.some(wood => wood.id === p.hangerLayerId))
         throw Error('Invalid hanging loop material.');
+    if (p.stand !== undefined) {
+        const s = p.stand;
+        if (!s || typeof s.enabled !== 'boolean' || (s.enabled && p.hanger) ||
+            [s.tabLayer, s.baseLayer].some(id => id !== undefined && !p.woods.some(w => w.id === id)))
+            throw Error('Invalid standing base settings.');
+        finite(s.width, 5, 400);
+        finite(s.depth, 5, 400);
+        finite(s.tabWidth, 1, 200);
+        finite(s.tabOffset, -400, 400);
+        finite(s.slotX, -200, 200);
+        finite(s.slotY, -200, 200);
+        finite(s.allowance, -.4, 2);
+        finite(s.endClearance, 0, 2);
+        if (s.outline !== undefined) validatePaths(s.outline);
+    }
     const layers = p.woods.flatMap(wood => wood.layers), bridges = p.woods.flatMap(wood => wood.bridges);
     if (layers.length > 40 || bridges.length > 100) throw Error('Project has too many shapes or bridges.');
     const ids = [...p.woods, ...layers, ...bridges].map(item => item?.id);

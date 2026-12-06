@@ -15,7 +15,7 @@ Use **Open** to load a project file exported from Ornament Studio.
 - **Design** is the drawing workspace. Add shapes beside **Layers**. Select a
   shape, material layer, or bridge to show its **Properties** on the right.
   Click the empty canvas to clear the selection. On a phone, tap **Properties**
-  above the drawing to open the inspector. Use **Hanging loop** and
+  above the drawing to open the inspector. Use **Mounting** and
   **Connections** below the layer list for hanging and bridge controls.
   Select a loose piece in **Connections** to highlight it on the canvas.
   **3D preview** in the canvas toolbar shows the assembled ornament. Use
@@ -255,7 +255,7 @@ Orange areas in Design indicate disconnected material. Export requires a connect
 assembly. Separate cutouts on a sheet can be glued to the next sheet wherever
 their faces overlap.
 
-Open **Hanging loop** and choose a layer under **Loop material**. **Backmost**
+Under **Mounting**, choose **Hanging loop** and select a layer under **Loop material**. **Backmost**
 uses the backmost visible layer with cut material, which is also the default
 for older projects. A named layer keeps its assignment when reordered. The loop
 is omitted while that layer is hidden or empty. Deleting the layer returns
@@ -269,6 +269,20 @@ of the assembly and assumes the same density for each layer. For manual
 placement, drag the loop handle in Design. **3D preview** rotates the model
 about the hole to show its resting angle. Optional sway respects reduced-motion
 preferences. If automatic placement leaves a tilt, the editor reports it.
+
+For a freestanding ornament, select **Standing base** under **Mounting**. Set
+the tab and base materials to their measured stock thicknesses in Properties.
+Drag the tab in **Front view** to place it under a trunk or another support.
+The dashed line marks the top of the base. In **Top view**, drag the slot to
+position the ornament on the plate. **Change base shape…** opens the shared
+picker for a custom connected outline. Set the finished width and depth in
+Mounting and inspect the assembly in **3D preview**.
+
+The tab reaches the underside of the base. The nominal slot width equals the
+tab stock thickness, and its length equals the tab width. Under **Placement
+and fit**, a negative width allowance tightens the fit. End clearance is
+applied at each end. The cut layout includes the slotted plate as a separate
+piece on its assigned material sheet.
 
 **Design** shows the assembled stack. **Cut layout** places
 all visible material layers with cut geometry side by side, with 10 mm between

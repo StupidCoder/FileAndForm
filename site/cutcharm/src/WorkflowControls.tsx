@@ -36,7 +36,7 @@ export function CutLayoutControls({ project, waste, layout, pending, connected, 
     onExport: () => void;
     onConnections: () => void;
 }) {
-    const canExport = !pending && connected && !!layout?.bounds;
+    const canExport = !geometryError && !pending && connected && !!layout?.bounds;
     return <aside className="workbench-sidebar" aria-label={t("Cut layout settings")}>
         <section>
             <h2>{t("Export settings")}</h2>

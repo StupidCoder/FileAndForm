@@ -165,6 +165,36 @@ async function checkFirstOrnamentGuide(mobile) {
 }
 
 try {
+  console.log('Checking standing base placement, shape selection, assembly preview and export');
+  const standing = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' });
+  await standing.goto(new URL(route, origin).href);
+  await standing.locator('[data-guide="loop"]').click();
+  await standing.getByLabel('Mount type').selectOption('stand');
+  const design = standing.getByRole('img', { name: 'Ornament design preview' });
+  await expect(design.locator('.loop-marker')).toBeVisible();
+  for (const [view, distance, key] of [['front', [5, 0], 'tabOffset'], ['top', [3, 4], 'slotY']]) {
+    await standing.getByLabel('Design view').selectOption(view);
+    const marker = design.locator('.loop-marker');
+    const x = Number(await marker.getAttribute('cx')), y = Number(await marker.getAttribute('cy'));
+    const from = await screenPoint(design, x, y), to = await screenPoint(design, x + distance[0], y + distance[1]);
+    await standing.mouse.move(from.x, from.y);
+    await standing.mouse.down();
+    await standing.mouse.move(to.x, to.y, { steps: 4 });
+    await standing.mouse.up();
+    await expect.poll(() => standing.evaluate(([storage, key]) => JSON.parse(localStorage.getItem(storage))?.stand?.[key] ?? 0,
+      [recoveryKey, key])).toBeCloseTo(view === 'front' ? 5 : 4, 0);
+  }
+  await standing.getByRole('button', { name: 'Change base shape…' }).click();
+  const basePicker = standing.getByRole('dialog', { name: 'Base outline' });
+  await basePicker.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  await basePicker.getByRole('button', { name: 'Use base shape' }).click();
+  await standing.getByRole('button', { name: '3D preview' }).click();
+  await expect(standing.locator('.three-preview canvas')).toBeVisible();
+  await standing.getByRole('tab', { name: 'Cut layout' }).click();
+  const [cutFile] = await Promise.all([standing.waitForEvent('download'), standing.getByRole('button', { name: 'Export SVG' }).click()]);
+  assert((await readFile(await cutFile.path(), 'utf8')).includes('id="cut"'));
+  await standing.close();
+
   console.log('Following the first ornament guide and finding the waste grid');
   await checkFirstOrnamentGuide(false);
   await checkFirstOrnamentGuide(true);
@@ -267,7 +297,7 @@ try {
 
   const inspector = page.getByRole('region', { name: 'Properties', exact: true });
   const canvasStage = page.getByRole('region', { name: 'Drawing workspace', exact: true });
-  const loopSummary = page.locator('summary').filter({ hasText: 'Hanging loop' });
+  const loopSummary = page.locator('summary').filter({ hasText: 'Mounting' });
   const connectionsSummary = page.locator('summary').filter({ hasText: 'Connections' });
   const canvasBox = await canvasStage.boundingBox();
   const loopTop = (await loopSummary.boundingBox()).y;
@@ -516,8 +546,8 @@ try {
   console.log('Checking Leaf, Christmas tree, Egg, and Voronoi');
   for (const shape of ['Leaf', 'Christmas tree', 'Egg']) {
     await button('New').click();
-    await openControls('Hanging loop');
-    await field('Add hanging loop').uncheck();
+    await openControls('Mounting');
+    await field('Mount type').selectOption('none');
     await add(shape, shape, 120);
     await expectConnected();
     const key = shape.toLowerCase().replaceAll(' ', '-');
@@ -540,7 +570,7 @@ try {
 
   console.log('Checking Bamboo spirals and the hanging loop defaults');
   await button('New').click();
-  await openControls('Hanging loop');
+  await openControls('Mounting');
   await expect(field('Hole diameter (mm)')).toHaveValue('2');
   await expect(field('Loop wall (mm)')).toHaveValue('2');
   await add('Star', 'Scrollwork star', 120);
@@ -765,8 +795,8 @@ try {
 
   console.log('Checking Cut mode and layer priority');
   await button('New').click();
-  await openControls('Hanging loop');
-  await field('Add hanging loop').uncheck();
+  await openControls('Mounting');
+  await field('Mount type').selectOption('none');
   await add('Circle', 'Stock', 100);
   await add('Circle', 'Opening', 40);
   await select('Mode').selectOption('cut');
@@ -784,8 +814,8 @@ try {
   await expect(tab('Cut layout')).toHaveAttribute('aria-selected', 'true');
   await expect(exportSvg).toBeDisabled();
   await tab('Design').click();
-  await openControls('Hanging loop');
-  await field('Add hanging loop').uncheck();
+  await openControls('Mounting');
+  await field('Mount type').selectOption('none');
   await add('Circle', 'Disk', 110);
   await add('Star', 'Spiral star', 78);
   await field('Points').fill('6');
@@ -839,7 +869,7 @@ try {
 
   console.log('Checking Heart, Maze variants, and the draggable pattern center');
   await button('New').click();
-  await field('Add hanging loop').uncheck();
+  await field('Mount type').selectOption('none');
   await add('Heart', 'Maze heart', 120);
   const heartOutline = await material.getAttribute('d');
   assert(heartOutline.split('L').length > 60, 'Heart should have a sampled curved outline');
@@ -889,7 +919,7 @@ try {
 
   console.log('Checking twisted squares, twisted stars, and packed stars');
   await button('New').click();
-  await field('Add hanging loop').uncheck();
+  await field('Mount type').selectOption('none');
   await add('Star', 'Twisted square star', 120);
   await field('Points').fill('5');
   await field('Inner radius ratio').fill('0.46');
@@ -945,7 +975,7 @@ try {
 
   console.log('Checking outline, solid and crosshatch scoring, SVG files, and project recovery');
   await button('New').click();
-  await field('Add hanging loop').uncheck();
+  await field('Mount type').selectOption('none');
   await add('Rectangle', 'Stock', 120);
   await expectConnected();
   const unscored = await material.getAttribute('d');
@@ -1294,7 +1324,7 @@ try {
   await uniformScaling.uncheck();
   await height.fill('70');
   await ready();
-  await openControls('Hanging loop');
+  await openControls('Mounting');
   await expect(select('Loop placement')).toHaveValue('auto');
   await button('Fit').click();
   await button('3D preview').click();
@@ -1359,8 +1389,8 @@ try {
     return canvas.toDataURL('image/png').split(',')[1];
   });
   await button('New').click();
-  await openControls('Hanging loop');
-  await field('Add hanging loop').uncheck();
+  await openControls('Mounting');
+  await field('Mount type').selectOption('none');
   await importAsset(page, 'Bitmap (PNG, JPG)', 'checker.png', Buffer.from(pixels, 'base64'), 'image/png');
   const bitmap = page.getByRole('dialog', { name: 'Add shape', exact: true });
   await expect(bitmap.getByText('Detected border colors.')).toBeVisible();
@@ -1484,7 +1514,7 @@ try {
 
   console.log('Checking animated GLB import, pose scrubbing, orbit, and editable layers');
   await button('New').click();
-  await field('Add hanging loop').uncheck();
+  await field('Mount type').selectOption('none');
   await importAsset(page, 'Vector from 3D model', 'fixture.glb', modelFixture, 'model/gltf-binary');
   const glb = page.getByRole('dialog', { name: 'Select 3D model' });
   const animation = glb.getByRole('combobox', { name: 'Animation' });
@@ -1666,8 +1696,8 @@ try {
 
   console.log('Checking the two-level Layers list, stacked 3D preview, and combined SVG layout');
   await button('New').click();
-  await openControls('Hanging loop');
-  await field('Add hanging loop').uncheck();
+  await openControls('Mounting');
+  await field('Mount type').selectOption('none');
   await stockRow.click();
   await field('Name').fill('Maple');
   await field('Stock thickness (mm)').fill('4');
@@ -1756,13 +1786,13 @@ try {
   await button('Add material').click();
   await field('Name').fill('Front');
   await add('Circle', 'Face', 85);
-  await openControls('Hanging loop');
+  await openControls('Mounting');
   const loopMaterial = select('Loop material');
   await expect(loopMaterial).toHaveValue('');
   await loopMaterial.selectOption({ label: 'Middle' });
   await ready();
   await page.reload();
-  await openControls('Hanging loop');
+  await openControls('Mounting');
   await expect(loopMaterial.locator('option:checked')).toHaveText('Middle');
   await button('3D preview').click();
   await expect(canvas).toBeVisible();
