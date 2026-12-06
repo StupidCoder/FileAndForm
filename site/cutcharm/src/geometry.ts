@@ -1070,6 +1070,24 @@ function assemblyParts(woods: { id: string; parts: Paths[]; thickness: number }[
     return connected.sort((a, b) => b.weight - a.weight).map(({ paths, materialIds }) => ({ paths, materialIds }));
 }
 
+export function mountingTab(material: Paths, seat: number, tabOffset: number, tabWidth: number, insertion: number) {
+    const cb = bounds(material);
+    const bottom = cb.y + cb.h;
+    // Prefer the middle of the lowest continuous edge (typically the trunk).
+    const contact = clipLines([[{ X: cb.x - 1, Y: bottom - .01 }, { X: cb.x + cb.w + 1, Y: bottom - .01 }]], material)
+        .sort((a, b) => bounds([b]).w - bounds([a]).w)[0];
+    const foot = contact ? bounds([contact]) : cb;
+    const tabX = foot.x + foot.w / 2 + tabOffset;
+    const left = tabX - tabWidth / 2;
+    const strip = boolean(material, [rect(left, cb.y - 1, tabWidth, cb.h + 2)], 'intersection');
+    const local = bounds(strip);
+    const root = local.y + local.h - Math.min(2, local.h);
+    const shoulder = Math.min(2, tabWidth / 4);
+    const tab = strip.length ? boolean([rect(left - shoulder, root, tabWidth + 2 * shoulder, seat - root)],
+        [rect(left, seat, tabWidth, insertion)]) : [];
+    return { tab, tabX };
+}
+
 function standingBase(p: Project, body: ReturnType<typeof composeWood>[]) {
     const s = p.stand;
     if (!s?.enabled) return null;
@@ -1092,21 +1110,8 @@ function standingBase(p: Project, body: ReturnType<typeof composeWood>[]) {
     const plate = boolean(outline, slot, 'difference');
     const materialBox = bounds(upright.flatMap(w => w.material));
     const seat = materialBox.y + materialBox.h;
-    const cb = bounds(carrier.material);
-    const bottom = cb.y + cb.h;
-    // Prefer the middle of the lowest continuous edge (typically the trunk).
-    const contact = clipLines([[{ X: cb.x - 1, Y: bottom - .01 }, { X: cb.x + cb.w + 1, Y: bottom - .01 }]], carrier.material)
-        .sort((a, b) => bounds([b]).w - bounds([a]).w)[0];
-    const foot = contact ? bounds([contact]) : cb;
-    const tabX = foot.x + foot.w / 2 + s.tabOffset;
-    const left = tabX - s.tabWidth / 2;
-    const strip = boolean(carrier.material, [rect(left, cb.y - 1, s.tabWidth, cb.h + 2)], 'intersection');
-    const local = bounds(strip);
-    const root = local.y + local.h - Math.min(2, local.h);
-    const shoulder = Math.min(2, s.tabWidth / 4);
-    const tab = strip.length ? boolean([rect(left - shoulder, root, s.tabWidth + 2 * shoulder, seat - root)],
-        [rect(left, seat, s.tabWidth, stock.thickness)]) : [];
-    const error = !strip.length ? 'Move the tab under the ornament.' :
+    const { tab, tabX } = mountingTab(carrier.material, seat, s.tabOffset, s.tabWidth, stock.thickness);
+    const error = !tab.length ? 'Move the tab under the ornament.' :
         components(outline).length !== 1 ? 'Choose a connected base shape.' :
         boolean(offset(slot, .01), outline, 'difference').length ? 'Move the slot inside the base or enlarge the base.' : '';
     return { error, geometry: { plate, outline, wasteCuts: p.wasteRelief?.enabled ? wasteGridCuts(plate, components(plate), p.wasteRelief.spacing) : [], slot, slotCenter, tab, tabX, seat, carrierId: carrier.id,

@@ -19,6 +19,9 @@ export const landingMessages = {
     inlayfitArt: 'Eine dunkle Katze und eine Mondsichel aus Walnussholz, bündig in helles Ahornholz eingesetzt.',
     inlayfitSummary: 'Passgenaue Einlagen aus Holz, Furnier oder Acryl.',
 
+    slotsceneArt: 'Ein kleines Sperrholzdorf mit Tannen, Haus und Rehen auf einer ovalen Steckplatte.',
+    slotsceneSummary: 'Ordne flache Teile in 3D an und schneide passende Zapfen und Schlitze.',
+
     meshtinkerArt: 'Ein türkisfarbener 3D-gedruckter Fuchs, geteilt in zwei Stücke mit Passstiften.',
     meshtinkerSummary: 'Posiere, repariere und teile 3D-Modelle für den Druck.',
   },

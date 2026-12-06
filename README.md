@@ -6,9 +6,9 @@ pieces you can make with a laser cutter, UV printer, CNC mill, or 3D printer.
 [CutCharm](https://fileandform.app/cutcharm/), formerly Playground’s Ornament Studio,
 [ChromaCarve](https://fileandform.app/chromacarve/),
 [SliceStack](https://fileandform.app/slicestack/),
-[InlayFit](https://fileandform.app/inlayfit/), and
-[MeshTinker](https://fileandform.app/meshtinker/) are available from the landing page.
-InlayFit and MeshTinker are interactive prototypes.
+[InlayFit](https://fileandform.app/inlayfit/),
+[MeshTinker](https://fileandform.app/meshtinker/), and [SlotScene](https://fileandform.app/slotscene/) are available from the landing page.
+InlayFit, MeshTinker, and SlotScene are interactive prototypes.
 
 ## Develop locally
 
@@ -23,7 +23,7 @@ The editor READMEs cover browser verification for
 [CutCharm](site/cutcharm/README.md), [ChromaCarve](site/chromacarve/README.md),
 [SliceStack](site/slicestack/README.md), and [InlayFit](site/inlayfit/README.md).
 The [MeshTinker workflow](#meshtinker) includes its browser test command.
-The [artwork prompts](docs/artwork.md) cover all five illustrations.
+The [artwork prompts](docs/artwork.md) describe the tool cards.
 
 ## Hosting
 
@@ -41,10 +41,30 @@ The same deployment is available at [fileandform.pages.dev](https://fileandform.
 | **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. This is the standalone ChromaCarve project’s former slicing workspace. |
 | **InlayFit** | Artwork made from fitted pieces of wood, veneer, or acrylic. Export laser inserts and matching openings, or laser inserts and boundaries for CNC pockets. |
 | **MeshTinker** | Pose rigged models, prepare closed meshes, and split parts with alignment connectors for 3D printing. |
+| **SlotScene** | Tab-and-slot dioramas and organizers. Arrange flat parts on supporting faces in four synchronized views and export SVG layers by stock and thickness. |
+
+## SlotScene
+
+The Assemble tab opens on a winter village. Drag parts across their support in
+any viewport, or enter face coordinates and a rotation. Choose **Pick supporting
+face** to attach the selected part to another panel. **Explode joints** separates
+the parts along their insertion directions. The layout selector switches between
+four views and a single orbit, top, front, or side view. Each pane also has a
+maximize button. Phones start in the orbit view.
+
+Use **New project** to try an organizer or start with an empty base. In Design,
+add an outline from the shared shape picker and choose its dimensions, material,
+and thickness. Each attachment generates one rectangular tab and matching slot.
+Cut layout groups the full-size paths by material and thickness. It reports
+interfering parts and invalid slots before export. The assembly preview shows
+the final positions. Assembly order is left to the maker.
+
+Run `npm run slotscene:test:browser -- http://127.0.0.1:4184` against a running
+preview to exercise both viewport layouts, placement, project files and export.
 
 ## Landing page
 
-Open File & Form to five large title cards. Each card pairs the tool’s name with
+Open File & Form to six large title cards. Each card pairs the tool’s name with
 AI-generated artwork that shows a finished piece and makes the fabrication
 method visible. Use a consistent workshop setting, materials, and lighting
 across the images.
