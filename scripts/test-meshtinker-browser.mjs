@@ -150,7 +150,12 @@ try {
   await tab('Prepare').click();
   await expect(page.getByText('One closed solid', { exact: true })).toBeVisible({ timeout: 30000 });
   await expect(page.locator('.mesh-sidebar details')).toHaveCount(5);
-  await expect(page.locator('.mesh-sidebar details[open]')).toHaveCount(0);
+  const condition = panelHeader(page, 'Mesh condition').locator('..');
+  await expect(condition).toHaveAttribute('open', '');
+  await expect(condition.getByRole('button', { name: 'Repair for printing' })).toBeVisible();
+  await expect(page.locator('.mesh-sidebar details[open]')).toHaveCount(1);
+  await expect(button('Inspect problems')).toBeHidden();
+  await expect(panelHeader(page, 'Rebuild solid')).toHaveCount(0);
   await expect(button('Subdivide ×4')).toBeHidden();
   const subdivideHeader = panelHeader(page, 'Subdivide');
   await subdivideHeader.press('Enter');
@@ -339,6 +344,8 @@ try {
   await expect(solid2).toHaveAttribute('aria-pressed', 'false');
   await inspection.button('Close solid inspector').click();
   await expect(solid1).toHaveCount(0);
+  await expect(inspection.button('Merge overlapping solids')).toBeHidden();
+  await openPanels(inspector, 'Manual repair');
   await inspection.button('Merge overlapping solids').click();
   await expect(inspector.getByRole('alert')).toHaveText('No solids share volume.');
   await expect(inspection.button('Undo mesh operation')).toHaveCount(0);
@@ -359,7 +366,7 @@ try {
   await selectModel(repair, dialog => chooseFile(dialog, { name: 'open-box.stl', mimeType: 'model/stl', buffer: openStl }));
   const repairControls = getControls(repair);
   await repairControls.tab('Prepare').click();
-  await openPanels(repair, 'Mesh condition');
+  await openPanels(repair, 'Manual repair');
   await repairControls.button('Inspect problems').click();
   const opening = repair.getByRole('button', { name: /^Opening 1 4 edges$/ });
   await expect(opening).toBeVisible();
@@ -415,7 +422,7 @@ try {
   await selectModel(sheet, dialog => chooseFile(dialog, { name: 'sheet.stl', mimeType: 'model/stl', buffer: Buffer.from(planeStl.buffer) }));
   const sheetControls = getControls(sheet);
   await sheetControls.tab('Prepare').click();
-  await openPanels(sheet, 'Mesh condition');
+  await openPanels(sheet, 'Manual repair');
   await sheetControls.button('Inspect problems').click();
   await sheet.getByRole('button', { name: 'Open sheet 1 6 edges', exact: true }).click();
   await expect(sheetControls.button('Fill this opening')).toHaveCount(0);
@@ -435,7 +442,7 @@ try {
   await expect(sheetControls.button('Inspect problems')).toBeVisible();
   await sheet.close();
 
-  console.log('Posing the animated Toy Robot and rebuilding the result');
+  console.log('Posing the animated Toy Robot and repairing the result');
   const rig = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
   trackErrors(rig);
   await rig.goto(new URL('/meshtinker/', origin).href);
@@ -500,10 +507,10 @@ try {
   assert.equal(posed.json.skins, undefined);
 
   await rigControls.tab('Prepare').click();
-  await openPanels(rig, 'Rebuild solid', 'Mesh condition');
+  await openPanels(rig, 'Mesh condition');
   await expectRobotColors(rig);
-  await expect(rigControls.button('Rebuild solid')).toBeEnabled({ timeout: 30000 });
-  await rigControls.button('Rebuild solid').click();
+  await expect(rigControls.button('Repair for printing')).toBeEnabled({ timeout: 30000 });
+  await rigControls.button('Repair for printing').click();
   await expect(rigControls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
   console.log('Toy Robot:', await rig.locator('.mesh-condition').textContent());
 
@@ -532,7 +539,7 @@ try {
     assert.ok(mesh.primitives.some(part => texturedParts.materials[part.material].name === 'Fabricated surfaces'));
   }
 
-  console.log('Cutting Toy Robot after wrapping open surfaces');
+  console.log('Cutting the repaired walking Toy Robot');
   const wrapped = await browser.newPage({ viewport: { width: 1250, height: 850 }, locale: 'en-US' });
   trackErrors(wrapped);
   await wrapped.goto(new URL('/meshtinker/', origin).href);
@@ -604,16 +611,11 @@ try {
     await wrapControls.button('Undo mesh operation').click();
     await expect.poll(async () => Number((await triangles.innerText()).replace(/[^0-9]/g, ''))).toBe(originalCount);
   }
-  await wrapControls.button('Undo mesh operation').click();
-  await openPanels(wrapped, 'Rebuild solid');
-  await wrapped.getByRole('checkbox', { name: 'Wrap open surfaces', exact: true }).check();
-  await wrapControls.button('Rebuild solid').click();
-  await expect(wrapControls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
-  await expect(wrapped.getByText('One closed solid', { exact: true })).toBeVisible();
   await wrapControls.tab('Cut & Connect').click();
   await openPanels(wrapped, 'Alignment pin');
   const pin = wrapped.getByRole('checkbox', { name: 'Add pin and socket', exact: true });
   await pin.check();
+  await wrapControls.field('Across plane (mm)').fill('90');
   await wrapControls.button('Preview cut').click();
   await expect(wrapped.getByRole('alert')).toContainText('There is no material here for either the pin or the socket.', { timeout: 90000 });
   await pin.uncheck();
@@ -644,9 +646,8 @@ try {
   await mobile.getByRole('button', { name: 'Modell übernehmen', exact: true }).click();
   await mobile.getByRole('tab', { name: 'Vorbereiten', exact: true }).click();
   await expect(mobile.getByText('Offenes, uneinheitlich ausgerichtetes oder nicht mannigfaltiges Netz', { exact: true })).toBeVisible({ timeout: 30000 });
-  await openPanels(mobile, 'Volumen neu aufbauen');
-  await mobile.getByRole('checkbox', { name: 'Offene Flächen umhüllen', exact: true }).check();
-  await getControls(mobile).button('Volumen neu aufbauen').click();
+  await expect(panelHeader(mobile, 'Netzzustand').locator('..')).toHaveAttribute('open', '');
+  await getControls(mobile).button('Für den Druck reparieren').click();
   await expect(mobile.getByText('Ein geschlossener Körper', { exact: true })).toBeVisible({ timeout: 90000 });
   await mobile.screenshot({ path: `${artifacts}/meshtinker-prepare-mobile.png`, fullPage: true });
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth), 390);
@@ -667,7 +668,7 @@ try {
   await touchRig.close();
 
   if (process.env.MESHTINKER_RIG_GLB) {
-    console.log('Posing and rebuilding an additional local animated GLB');
+    console.log('Posing and repairing an additional local animated GLB');
     const local = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: 'en-US' });
     trackErrors(local);
     await local.goto(new URL('/meshtinker/', origin).href);
@@ -715,8 +716,7 @@ try {
     await controls.tab('Prepare').click();
     await openPanels(local, 'Mesh condition');
     await controls.button('Undo mesh operation').click();
-    await openPanels(local, 'Rebuild solid');
-    await controls.button('Rebuild solid').click();
+    await controls.button('Repair for printing').click();
     await expect(controls.button('Undo mesh operation')).toBeEnabled({ timeout: 90000 });
     console.log('Local GLB:', await local.locator('.mesh-condition').textContent());
   }
@@ -739,6 +739,7 @@ try {
     await expect(local.getByText('Reconstructed damaged surfaces and checked for openings and crossings.')).toBeVisible({ timeout: 60000 });
     await openPanels(local, 'Mesh condition');
     await expect(local.getByText('One closed solid', { exact: true })).toBeVisible();
+    await openPanels(local, 'Manual repair');
     await controls.button('Inspect problems').click();
     await expect(local.getByText('No mesh problems or self-intersections found.')).toBeVisible();
     await local.screenshot({ path: `${artifacts}/meshtinker-kinopio-repaired.png` });
@@ -790,6 +791,7 @@ try {
     await controls.tab('Prepare').click();
     await openPanels(local, 'Mesh condition');
     await expect(local.getByText('One closed solid', { exact: true })).toBeVisible();
+    await openPanels(local, 'Manual repair');
     await controls.button('Inspect problems').click();
     await expect(local.getByText('No mesh problems or self-intersections found.')).toBeVisible();
     await controls.tab('Export').click();

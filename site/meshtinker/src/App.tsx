@@ -89,7 +89,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const [showBricks, setShowBricks] = useState(true);
   const [exportBricks, setExportBricks] = useState(true);
   const [detail, setDetail] = useState(96);
-  const [shell, setShell] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const [percent, setPercent] = useState(45);
   const [deviation, setDeviation] = useState(.25);
   const [crease, setCrease] = useState(60);
@@ -113,7 +113,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
   const shownMesh = stage === 'prepare' && compare ? baked : data;
   const shownStats = stage === 'prepare' && compare ? diagnostics : stats;
   const visibleSolids = stage === 'prepare' && solidInspection?.mesh === shownMesh ? solidInspection?.solids : undefined;
-  const visibleIssues = stage === 'prepare' && issueInspection?.mesh === shownMesh ? issueInspection?.report : undefined;
+  const visibleIssues = manualOpen && stage === 'prepare' && issueInspection?.mesh === shownMesh ? issueInspection?.report : undefined;
   const shownClosed = shownStats && shownStats.solids !== null && shownStats.solids > 0;
   const closed = stats && stats.solids !== null && stats.solids > 0;
   const name = pose ? modelSourceName(pose.prepared.recipe.source, t) : '';
@@ -155,6 +155,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
     setMeshHistory([]);
     setDiagnostics(undefined);
     setCompare(false);
+    setManualOpen(false);
     setSolidInspection(undefined);
     setIssueInspection(undefined);
     setRepairPreview(undefined);
@@ -419,6 +420,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
 
   function go(next: Stage) {
     if (!pose || stage === next) return;
+    setManualOpen(false);
     if (pending === 'papercraft' || pending === 'knit' || pending === 'auto-repair' || pending === 'solidify' || pending === 'repair-intersections' || pending === 'inflate' || pending === 'melt' || pending === 'brickify') cancelOperation();
     if (stage === 'tinker') {
       if (inflationRun.current) cancelOperation();
@@ -577,66 +579,25 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           </Section>}
         </>}
         {stage === 'prepare' && <>
-          <div className="mesh-quick-repair">
+          <Section title="Mesh condition" defaultOpen summary={meshCondition && <span className={!shownStats || shownClosed ? 'mesh-condition' : 'mesh-warning'}
+            aria-live="polite">{meshCondition}</span>}>
             <Action label="Repair for printing" disabled={disabled || compare} primary onClick={() => meshOperation({
               kind: 'auto-repair', detail, materials: meshMaterials && sampleRepairMaterials(meshMaterials),
             })}/>
-            {working?.printRepair && <p role="status">{t(working.printRepair === 'local' ? 'Checked the original surfaces for openings and crossings.' :
+            {!compare && working?.printRepair && <p role="status">{t(working.printRepair === 'local' ? 'Checked the original surfaces for openings and crossings.' :
               'Reconstructed damaged surfaces and checked for openings and crossings.')}</p>}
-          </div>
-          <Section title="Mesh condition" summary={meshCondition && <span className={!shownStats || shownClosed ? 'mesh-condition' : 'mesh-warning'}
-            aria-live="polite">{meshCondition}</span>}>
             {shownStats && <>
               <dl className="mesh-stats">
                 <dt>{t('Triangles')}</dt><dd>{number.format(shownStats.triangles)}</dd>
                 <dt>{t('Open edges')}</dt><dd>{number.format(shownStats.open)}</dd>
                 <dt>{t('Branching edges')}</dt><dd>{number.format(shownStats.branching)}</dd>
               </dl>
-              {!compare && working?.patchOverlapsSolid && <p className="mesh-warning" role="status">
-                {t('The patch overlaps a separate closed shell.')}
-              </p>}
-              {shownMesh && <>
-                <button type="button" className="suite-button" aria-expanded={!!visibleIssues}
-                  aria-controls={visibleIssues ? 'meshtinker-issue-list' : undefined} disabled={!!pending}
-                  onClick={() => {
-                    if (visibleIssues) {
-                      setIssueInspection(undefined);
-                      discardRepairPreview();
-                    } else perform(shownMesh, { kind: 'issues' });
-                  }}>
-                  {t(visibleIssues ? 'Close problem inspector' : 'Inspect problems')}
-                </button>
-                {visibleIssues && <IssueInspector report={visibleIssues} selected={selectedIssue} disabled={!!pending}
-                  canRepair={!compare} error={error} select={index => {
-                    setSelectedIssue(index);
-                    discardRepairPreview();
-                  }} orient={() => perform(shownMesh, { kind: 'orient' })}
-                  fill={() => perform(shownMesh, { kind: 'fill-opening', issue: selectedIssue })}
-                  solidify={{
-                    initialThickness: Math.max(.001, Math.round(size * 2.5) / 1000),
-                    previewing: repairPreview?.kind === 'solidify',
-                    preview: (thickness, join) => perform(shownMesh, { kind: 'solidify', issue: selectedIssue, thickness, join }),
-                    apply: () => { if (repairPreview?.kind === 'solidify') commitMesh(repairPreview.result); },
-                    cancel: discardRepairPreview,
-                  }} intersections={{
-                    method: repairPreview?.result.intersectionRepair,
-                    detail,
-                    changeDetail: value => { setDetail(value); discardRepairPreview(); },
-                    preview: () => perform(shownMesh, { kind: 'repair-intersections', detail }),
-                    apply: () => { if (repairPreview?.kind === 'repair-intersections') commitMesh(repairPreview.result); },
-                    cancel: discardRepairPreview,
-                  }}/>}
-              </>}
               {shownClosed && shownStats.solids! > 1 && shownMesh && <>
                 <button type="button" className="suite-button" aria-expanded={!!visibleSolids}
                   aria-controls={visibleSolids ? 'meshtinker-solid-list' : undefined} disabled={!visibleSolids && !!pending}
                   onClick={() => visibleSolids ? setSolidInspection(undefined) : perform(shownMesh, { kind: 'solids' })}>
                   {t(visibleSolids ? 'Close solid inspector' : 'Inspect solids')}
                 </button>
-                {!compare && <>
-                  <Action label="Merge overlapping solids" onClick={() => perform(shownMesh, { kind: 'merge' })} disabled={disabled}/>
-                  {mergeError && <p className="mesh-warning" role="alert">{t(mergeError)}</p>}
-                </>}
                 {visibleSolids && <div id="meshtinker-solid-list" className="mesh-solid-list" role="group" aria-label={t('Closed solids')}>
                   <p>{t('Select a solid in the list or click it in the preview.')}</p>
                   <button type="button" className="suite-button" aria-pressed={selectedSolid < 0}
@@ -658,14 +619,51 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             {!!meshHistory.length && <Action label="Undo mesh operation" disabled={disabled} onClick={() => undoMesh()}/>}
             {working && <Action label="Reset mesh" disabled={disabled} onClick={() => undoMesh(true)}/>}
           </Section>
-          <Section title="Rebuild solid">
-            <Range label={shell ? 'Detail (cells across model)' : 'Surface detail'} value={detail} min={24} max={192} onChange={setDetail}/>
-            <label className="mesh-check"><input type="checkbox" checked={shell} onChange={event => setShell(event.target.checked)}/>{t('Wrap open surfaces')}</label>
-            <p>{t(shell ? 'Wrapping thickens the surface and can leave the interior hollow.' : 'Lower detail can close larger gaps.')}</p>
-            <Action label="Rebuild solid" disabled={disabled} primary onClick={() => meshOperation({
-              kind: 'repair', detail, shell, materials: meshMaterials && sampleRepairMaterials(meshMaterials),
-            })}/>
-          </Section>
+          {shownStats && shownMesh && <Section title="Manual repair" onOpenChange={open => {
+            setManualOpen(open);
+            if (!open) {
+              if (pending === 'solidify' || pending === 'repair-intersections') cancelOperation();
+              setRepairPreview(undefined);
+            }
+          }}>
+            {!compare && working?.patchOverlapsSolid && <p className="mesh-warning" role="status">
+              {t('The patch overlaps a separate closed shell.')}
+            </p>}
+            <button type="button" className="suite-button" aria-expanded={!!visibleIssues}
+              aria-controls={visibleIssues ? 'meshtinker-issue-list' : undefined} disabled={!!pending}
+              onClick={() => {
+                if (visibleIssues) {
+                  setIssueInspection(undefined);
+                  discardRepairPreview();
+                } else perform(shownMesh, { kind: 'issues' });
+              }}>
+              {t(visibleIssues ? 'Close problem inspector' : 'Inspect problems')}
+            </button>
+            {visibleIssues && <IssueInspector report={visibleIssues} selected={selectedIssue} disabled={!!pending}
+              canRepair={!compare} error={error} select={index => {
+                setSelectedIssue(index);
+                discardRepairPreview();
+              }} orient={() => perform(shownMesh, { kind: 'orient' })}
+              fill={() => perform(shownMesh, { kind: 'fill-opening', issue: selectedIssue })}
+              solidify={{
+                initialThickness: Math.max(.001, Math.round(size * 2.5) / 1000),
+                previewing: repairPreview?.kind === 'solidify',
+                preview: (thickness, join) => perform(shownMesh, { kind: 'solidify', issue: selectedIssue, thickness, join }),
+                apply: () => { if (repairPreview?.kind === 'solidify') commitMesh(repairPreview.result); },
+                cancel: discardRepairPreview,
+              }} intersections={{
+                method: repairPreview?.result.intersectionRepair,
+                detail,
+                changeDetail: value => { setDetail(value); discardRepairPreview(); },
+                preview: () => perform(shownMesh, { kind: 'repair-intersections', detail }),
+                apply: () => { if (repairPreview?.kind === 'repair-intersections') commitMesh(repairPreview.result); },
+                cancel: discardRepairPreview,
+              }}/>}
+            {!compare && shownClosed && shownStats.solids! > 1 && <>
+              <Action label="Merge overlapping solids" onClick={() => perform(shownMesh, { kind: 'merge' })} disabled={disabled}/>
+              {mergeError && <p className="mesh-warning" role="alert">{t(mergeError)}</p>}
+            </>}
+          </Section>}
           <Section title="Simplify">
             <Range label="Target triangles (%)" value={percent} min={5} max={95} onChange={setPercent}/>
             <NumberField label={t('Maximum deviation (mm)')} value={deviation} min={.01} max={10} step={.01}
@@ -849,7 +847,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
             {exportSourceMaterials && <p>{t('Cut faces, pins, and sockets use a solid neutral color.')}</p>}
           </Section>}
           <div className="mesh-actions">
-            {stats && !closed && <p className="mesh-warning">{t('Rebuild a closed solid in Prepare before cutting.')}</p>}
+            {stats && !closed && <p className="mesh-warning">{t('Use Repair for printing in Prepare before cutting.')}</p>}
             <Action label="Preview cut" disabled={disabled || !closed} primary onClick={() => meshOperation({ kind: 'cut', settings: cutSettings })}/>
             {(cut || cutOutdated) && <Action label="Discard cut" disabled={!!pending} onClick={() => {
               setCut(undefined);
@@ -867,7 +865,7 @@ export default function App({ toolbar }: { toolbar: HTMLElement }) {
           {exportingBricks ? <p>{t('GLB preserves the brick colors. STL dimensions are in millimetres.')}</p> : <>
             <p>{t(exportSourceMaterials ? 'GLB includes model materials and textures. STL dimensions are in millimetres.' :
               'GLB uses a neutral material for this mesh. STL dimensions are in millimetres.')}</p>
-            {stats && !closed && <p className="mesh-warning">{t('Rebuild the mesh in Prepare to get a closed solid for printing.')}</p>}
+            {stats && !closed && <p className="mesh-warning">{t('Use Repair for printing in Prepare to create a closed solid.')}</p>}
             {closed && stats.solids! > 1 && !cut && <p className="mesh-warning">{t('The mesh has separate solids. Check their fit or spacing in your slicer.')}</p>}
             {cutOutdated && <p className="mesh-warning">{t('The cut settings changed. Preview the cut again to export updated parts.')}</p>}
           </>}

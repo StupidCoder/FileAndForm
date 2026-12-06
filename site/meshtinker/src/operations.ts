@@ -423,7 +423,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
           }
         }
       }
-      throw Error('Could not repair this mesh while preserving its shape. Try a local repair or adjust Rebuild solid.');
+      throw Error('Automatic repair could not preserve the shape. Open Manual repair to inspect the mesh.');
     }
     if (operation.kind === 'papercraft' || operation.kind === 'knit') {
       let styled: MeshData;
@@ -755,7 +755,7 @@ export async function operate(input: MeshData, operation: Operation, onProgress?
     const { settings } = operation;
     const { normal, across, up } = cutFrame(settings);
     const source = solid ?? make(mesh, sourceId, sourceFaces);
-    if (!usable(source)) throw Error('Rebuild a closed solid in Prepare before cutting.');
+    if (!usable(source)) throw Error('Use Repair for printing in Prepare before cutting.');
     const [upper, lower] = source.splitByPlane(normal.toArray(), settings.offset).map(own);
     if (!usable(upper) || !usable(lower)) throw Error('Move the plane so it cuts through the model.');
     let a = upper, b = lower;

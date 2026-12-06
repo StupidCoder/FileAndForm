@@ -81,9 +81,8 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
 1. **Load & Pose** opens the shared model selector. Pick an animation frame
    there, then rotate individual joints on the model or with the sliders.
    Reset or undo individual edits and mirror named left and right joints.
-2. **Prepare** checks the placed mesh for topology problems. **Repair for printing** patches small folds in place. For larger joint intersections it can splice a rebuilt surface into just the affected regions, keeping the surrounding triangles and their texture coordinates.
-   **Inspect
-   problems** highlights open edges, face direction conflicts, branching
+2. **Prepare** checks the placed mesh for topology problems. **Mesh condition** opens by default and shows the diagnostics and the **Repair for printing** button. Automatic repair patches small folds in place. For larger joint intersections it can splice a rebuilt surface into just the affected regions, keeping the surrounding triangles and their texture coordinates.
+   For individual fixes, open **Manual repair**. **Inspect problems** highlights open edges, face direction conflicts, branching
    edges, and self-intersections. Select a group to zoom in. Preview an
    intersection repair before applying it. Small crossing regions can be
    repaired locally. Overlapping closed solids can be joined, and a checked
@@ -93,18 +92,15 @@ later extrude the same outlines to create 3D models for reliefs or slicing.
    **Solidify** previews thickness on an open sheet and carries each boundary
    edge's material, UVs and vertex colors onto the new rim. It can also join the
    sheet to overlapping closed solids. A patch can overlap a separate closed
-   shell while keeping the parts separate. **Rebuild solid** is available for
-   more extensive repairs. Prepare also offers simplification and four-way subdivision.
+   shell while keeping the parts separate. Prepare also offers simplification and four-way subdivision.
    When a simplification would damage a closed solid, the simplifier pins nearby vertices
    and retries on the rest of the model. Simplify and Repair for printing show the current
    stage and progress within it. Compare the result with the source geometry in the original materials.
    Rebuilding and simplification project the textures from the closest
-   original surfaces, so fine details near texture seams can shift. For open
-   surfaces, wrapping adds thickness based on the chosen detail and can leave
-   the interior hollow. Widely separated solids can remain separate and are
+   original surfaces, so fine details near texture seams can shift. Widely separated solids can remain separate and are
    counted in the review. Use **Inspect solids** to select a separate solid
    in the preview or from the volume list. Other solids fade while a
-   selection is active. **Merge overlapping solids** uses a Boolean union to
+   selection is active. In **Manual repair**, **Merge overlapping solids** uses a Boolean union to
    fuse parts that share volume, preserving materials and UVs on the remaining
    surfaces. Parts with no volume overlap stay separate. **Recalculate normals**
    smooths shading across edges within the crease angle. **Subdivide ×4** rounds the shape with Loop
