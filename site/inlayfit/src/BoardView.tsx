@@ -1,24 +1,66 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { bounds, pathData } from '../../cutcharm/src/geometry';
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { bounds, localOutline, pathData } from '../../cutcharm/src/geometry';
 import { useSvgView } from '../../shared/useSvgView';
-import type { Paths, Point as Vertex } from '../../cutcharm/src/model';
+import { hasResizableAxes, MAX_SHAPE_SIZE, MIN_SHAPE_SIZE, shapeAspect, type Paths, type Point as Vertex, type ShapeLayer } from '../../cutcharm/src/model';
 import { toStock, type InlayGeometry, type InlayPart } from './fabrication';
 import type { InlayProject, Region, Stock } from './model';
 import { stockGrain } from './wood';
 import { t } from './i18n';
 
 type Point = { x: number; y: number };
-export type Placement = Point & { grain?: number };
+export type Placement = Point & { grain?: number; shape?: Partial<Pick<ShapeLayer, 'size' | 'aspect' | 'rotation'>> };
+type DesignHandle = 'resize' | 'rotate';
 type Drag = { id: string; pointer: number; start: Point; moved: boolean } & (
   { kind: 'move'; mode: 'design' | 'stock'; origin: Point } |
-  { kind: 'rotate'; region: Region; center: Vertex; pivot: Vertex }
+  { kind: 'rotate'; region: Region; center: Vertex; pivot: Vertex } |
+  { kind: 'design-handle'; handle: DesignHandle; shape: ShapeLayer; center: Point }
 );
+
+function turn(point: Point, degrees: number): Point {
+  const radians = degrees * Math.PI / 180;
+  const c = Math.cos(radians), s = Math.sin(radians);
+  return { x: c * point.x - s * point.y, y: s * point.x + c * point.y };
+}
+
+function transformDesign(drag: Extract<Drag, { kind: 'design-handle' }>, point: Point): Placement {
+  const { shape, center, start } = drag;
+  const offset = turn(center, shape.rotation);
+  const pivot = { x: shape.x + offset.x, y: shape.y + offset.y };
+  const u = { x: start.x - pivot.x, y: start.y - pivot.y };
+  const v = { x: point.x - pivot.x, y: point.y - pivot.y };
+  if (drag.handle === 'rotate') {
+    const angle = (Math.atan2(v.y, v.x) - Math.atan2(u.y, u.x)) * 180 / Math.PI;
+    const rotation = +(((shape.rotation + angle + 900) % 360) - 180).toFixed(2);
+    const rotated = turn(center, rotation);
+    return { x: pivot.x - rotated.x, y: pivot.y - rotated.y, shape: { rotation } };
+  }
+  const limitSize = (n: number) => +Math.max(MIN_SHAPE_SIZE, Math.min(MAX_SHAPE_SIZE, n)).toFixed(2);
+  if (hasResizableAxes(shape) && shape.uniformScaling === false) {
+    const delta = turn({ x: point.x - start.x, y: point.y - start.y }, -shape.rotation);
+    const size = limitSize(shape.size + 2 * delta.x);
+    return { x: shape.x, y: shape.y, shape: { size, aspect: shapeAspect(size, shape.size * shape.aspect + 2 * delta.y) } };
+  }
+  const size = limitSize(shape.size * Math.hypot(v.x, v.y) / Math.max(.001, Math.hypot(u.x, u.y)));
+  return { x: pivot.x - offset.x * size / shape.size, y: pivot.y - offset.y * size / shape.size, shape: { size } };
+}
 
 function rotationHandle({ region, cut }: InlayPart, gap: number) {
   const { x, y, w, h } = bounds(cut);
   const center = { X: x + w / 2, Y: y + h / 2 };
   const [[pivot, edge, handle]] = toStock([[center, { X: center.X, Y: y }, { X: center.X, Y: y - gap }]], region);
   return { center, pivot, edge, handle };
+}
+
+function RotateGrip({ x, y, scale, stock = false }: Point & { scale: number; stock?: boolean }) {
+  const title = t(stock ? 'Rotate on stock' : 'Rotate shape');
+  return <g data-stock-rotation={stock ? '' : undefined} data-design-handle={stock ? undefined : 'rotate'}
+    aria-label={title} transform={`translate(${x} ${y}) scale(${scale})`}>
+    <title>{title}</title>
+    <path className="inlay-rotation-hit" d="M-.01 0H.01" vectorEffect="non-scaling-stroke"/>
+    <circle className="inlay-rotation-grip" r={3.1} vectorEffect="non-scaling-stroke"/>
+    <path className="inlay-rotation-icon" d="M1.5 -.65A1.65 1.65 0 1 0 1.5 .75M1.5 -1.65V-.65H.45"
+      vectorEffect="non-scaling-stroke" pointerEvents="none"/>
+  </g>;
 }
 
 function Grain({ stock, id, transform, stockTexture }: {
@@ -62,6 +104,16 @@ export function BoardView({ project, geometry, stock, mode, selected, onSelect, 
     part.stock.id === stock.id && part.region.shape.id === selected && part.cut.length);
   const rotation = selectedCut ? rotationHandle(selectedCut, handleScale * 9) : undefined;
 
+  const designShape = mode === 'design' ? project.regions.find(r => r.shape.id === selected)?.shape : undefined;
+  const selection = useMemo(() => {
+    if (!designShape) return;
+    const outline = localOutline(designShape);
+    if (!outline.length) return;
+    const box = bounds(outline);
+    return { box, path: pathData(outline), center: { x: box.x + box.w / 2, y: box.y + box.h / 2 },
+      transform: `translate(${designShape.x} ${designShape.y}) rotate(${designShape.rotation})` };
+  }, [designShape]);
+
   function svgPoint(event: PointerEvent<SVGSVGElement>): Point {
     const matrix = event.currentTarget.getScreenCTM();
     const point = new DOMPoint(event.clientX, event.clientY);
@@ -71,14 +123,17 @@ export function BoardView({ project, geometry, stock, mode, selected, onSelect, 
   function pointerDown(event: PointerEvent<SVGSVGElement>) {
     const target = event.target as Element;
     const hitRotation = target.closest('[data-stock-rotation]');
-    const id = hitRotation ? selected : target.closest('[data-region]')?.getAttribute('data-region');
+    const designHandle = target.closest('[data-design-handle]')?.getAttribute('data-design-handle');
+    const id = hitRotation || designHandle ? selected : target.closest('[data-region]')?.getAttribute('data-region');
     const region = project.regions.find(item => item.shape.id === id);
     if (!region || mode === 'cut' || event.button !== 0 || !event.isPrimary || drag.current || event.shiftKey) {
       if (!drag.current) view.svgProps.onPointerDown(event);
       return;
     }
     const gesture = { id: region.shape.id, pointer: event.pointerId, start: svgPoint(event), moved: false };
-    if (hitRotation && rotation) {
+    if (selection && (designHandle === 'resize' || designHandle === 'rotate')) {
+      drag.current = { ...gesture, kind: 'design-handle', handle: designHandle, shape: region.shape, center: selection.center };
+    } else if (hitRotation && rotation) {
       drag.current = { ...gesture, kind: 'rotate', region, center: rotation.center, pivot: rotation.pivot };
     } else {
       const origin = mode === 'design' ? { x: region.shape.x, y: region.shape.y } : { x: region.stockX, y: region.stockY };
@@ -94,7 +149,9 @@ export function BoardView({ project, geometry, stock, mode, selected, onSelect, 
     const position = svgPoint(event);
     const dx = position.x - active.start.x, dy = position.y - active.start.y;
     if (!active.moved && Math.hypot(dx, dy) < .3 / camera.zoom) return;
-    if (active.kind === 'rotate') {
+    if (active.kind === 'design-handle') {
+      onPlace(active.id, 'design', transformDesign(active, position), true);
+    } else if (active.kind === 'rotate') {
       const { pivot, region } = active;
       const x = position.x - pivot.X, y = position.y - pivot.Y;
       if (Math.hypot(x, y) < handleScale * 2) return;
@@ -150,42 +207,58 @@ export function BoardView({ project, geometry, stock, mode, selected, onSelect, 
             y: (mode === 'design' ? region.shape.y : region.stockY) + movement[1] * scale }, false);
         }}>
         <defs>
+          {project.panelOutline && <clipPath id="inlay-panel-clip"><path d={pathData(project.panelOutline)} clipRule="evenodd"/></clipPath>}
           {mode !== 'cut' && <Grain stock={material} id="inlay-board-grain" stockTexture={grain[material.id]}/>}
           {mode === 'design' && geometry.parts.map(({ region, stock }) => <Grain key={region.shape.id} stock={stock}
             id={`inlay-grain-${region.shape.id}`} stockTexture={grain[stock.id]}
             transform={`translate(${region.shape.x} ${region.shape.y}) rotate(${region.grain}) translate(${-region.stockX} ${-region.stockY})`}/>)}
         </defs>
+        {isBase && project.panelOutline ?
+          <path className="inlay-board" d={pathData(project.panelOutline)} fillRule="evenodd"
+            fill={mode === 'cut' ? 'var(--sheet)' : 'url(#inlay-board-grain)'}/> :
         <rect className="inlay-board" width={material.width} height={material.height}
-          fill={mode === 'cut' ? 'var(--sheet)' : 'url(#inlay-board-grain)'}/>
+          fill={mode === 'cut' ? 'var(--sheet)' : 'url(#inlay-board-grain)'}/>}
         <g className="inlay-dimensions" fontSize={labelSize} pointerEvents="none">
           {horizontal.map(value => <g key={value}><path d={`M${value} 0v${-1.6}`}/><text x={value} y={-3} textAnchor="middle">{value}</text></g>)}
           {vertical.map(value => <g key={value}><path d={`M0 ${value}h-1.6`}/><text x={-3} y={value} dominantBaseline="middle" textAnchor="end">{value}</text></g>)}
           <text x={-3} y={-3} textAnchor="end">mm</text>
         </g>
-        {mode === 'design' ? <>
+        {/* Catch a drag inside an empty opening while leaving visible regions above it selectable. */}
+        {selection && <path transform={selection.transform} d={selection.path} data-region={selected}
+          fill="transparent" fillRule="evenodd" className="inlay-selection-hit"/>}
+        {mode === 'design' ? <g clipPath={project.panelOutline ? 'url(#inlay-panel-clip)' : undefined}>
           <path d={pathData(geometry.openings)} fill="#362b25" fillRule="evenodd" pointerEvents="none"/>
           {geometry.parts.map(({ region, finished, visible }) =>
             drawPart(region.shape.id, finished.length ? finished : visible, `url(#inlay-grain-${region.shape.id})`, region.shape.name))}
-        </> : isBase ?
+        </g> : isBase ?
           <path className="inlay-cut" d={pathData(mode === 'cut' ? geometry.baseCut : geometry.openings)} fillRule="evenodd"
             fill={mode === 'cut' && project.mode === 'cnc' ? '#dba46255' : 'none'} vectorEffect="non-scaling-stroke"/> :
           geometry.parts.filter(part => part.stock.id === stock.id).map(({ region, onStock }) =>
             drawPart(region.shape.id, onStock, mode === 'cut' ? 'transparent' : '#f3e7d526', region.shape.name))}
         <path className="inlay-origin" d={`M0 ${labelSize * 2}V0H${labelSize * 2}`} vectorEffect="non-scaling-stroke" pointerEvents="none"/>
+        {selection && <g transform={selection.transform} className="inlay-design-selection">
+          <rect x={selection.box.x} y={selection.box.y} width={selection.box.w} height={selection.box.h}
+            className="inlay-selection-box" vectorEffect="non-scaling-stroke" pointerEvents="none"/>
+          <path d={selection.path} className="inlay-selection-outline" vectorEffect="non-scaling-stroke" pointerEvents="none"/>
+          <path d={selection.path} data-region={selected} className="inlay-selection-edge" vectorEffect="non-scaling-stroke"/>
+          <line x1={selection.center.x} y1={selection.box.y} x2={selection.center.x} y2={selection.box.y - handleScale * 9}
+            className="inlay-rotation-stem" vectorEffect="non-scaling-stroke" pointerEvents="none"/>
+          <RotateGrip x={selection.center.x} y={selection.box.y - handleScale * 9} scale={handleScale}/>
+          <g data-design-handle="resize" aria-label={t('Resize shape')}
+            transform={`translate(${selection.box.x + selection.box.w} ${selection.box.y + selection.box.h}) scale(${handleScale})`}>
+            <title>{t('Resize shape')}</title>
+            <path className="inlay-resize-hit" d="M-.01 0H.01" vectorEffect="non-scaling-stroke"/>
+            <rect x={-2.6} y={-2.6} width={5.2} height={5.2} className="inlay-rotation-grip" vectorEffect="non-scaling-stroke"/>
+          </g>
+        </g>}
         {rotation && <g>
           <line x1={rotation.edge.X} y1={rotation.edge.Y} x2={rotation.handle.X} y2={rotation.handle.Y}
             className="inlay-rotation-stem" vectorEffect="non-scaling-stroke" pointerEvents="none"/>
-          <g data-stock-rotation="" transform={`translate(${rotation.handle.X} ${rotation.handle.Y}) scale(${handleScale})`}>
-            <title>{t('Rotate on stock')}</title>
-            <path className="inlay-rotation-hit" d="M-.01 0H.01" vectorEffect="non-scaling-stroke"/>
-            <circle className="inlay-rotation-grip" r={3.1} vectorEffect="non-scaling-stroke"/>
-            <path className="inlay-rotation-icon" d="M1.5 -.65A1.65 1.65 0 1 0 1.5 .75M1.5 -1.65V-.65H.45"
-              vectorEffect="non-scaling-stroke" pointerEvents="none"/>
-          </g>
+          <RotateGrip x={rotation.handle.X} y={rotation.handle.Y} scale={handleScale} stock/>
         </g>}
       </svg>
     </div>
-    <div className="inlay-stage-footer">{t(mode === 'design' ? 'Drag a region to move it. Scroll or pinch to zoom.' :
+    <div className="inlay-stage-footer">{t(mode === 'design' ? 'Drag the shape to move it, the square to resize, or the round handle to rotate.' :
       mode === 'stock' && !isBase ? 'Drag an insert to move it. Drag its round handle to rotate it over the grain.' : 'Stock origin is top left. Dimensions are in millimetres.')}</div>
   </section>;
 }

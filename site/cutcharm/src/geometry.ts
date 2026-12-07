@@ -1,3 +1,4 @@
+import {roundCorners} from '../../shared/round-corners';
 import C, { type PolyNode } from '../../shared/vendor/clipper.js';
 import {
     DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE, DEFAULT_FILIGREE_AXES,
@@ -165,7 +166,11 @@ function fitProfile(outline: Point[], openings: Paths, size: number): Paths {
     return holes.length ? boolean([rim], holes, 'difference') : [rim];
 }
 
-function localOutline(l: ShapeLayer): Paths {
+export function localOutline(l: ShapeLayer): Paths {
+    return roundCorners(rawLocalOutline(l), l.cornerRadius);
+}
+
+function rawLocalOutline(l: ShapeLayer): Paths {
     const r = l.size / 2, n = Math.round(l.points);
     switch (l.shape) {
         case 'svg': {
@@ -236,7 +241,7 @@ function localOutline(l: ShapeLayer): Paths {
 }
 
 export function layerOutline(l: Layer): Paths {
-    return transform(l.type === 'shape' ? localOutline(l) : l.paths, l);
+    return l.type === 'shape' ? transform(localOutline(l), l) : roundCorners(transform(l.paths, l), l.cornerRadius, false);
 }
 
 function radialExtent(paths: Paths, origin: Point = { X: 0, Y: 0 }) {
@@ -708,7 +713,7 @@ function letterGroups(layer: ShapeLayer) {
         const glyph = paths.slice(start, start + count);
         start += count;
         const box = bounds(glyph);
-        return { glyph, x: box.x + box.w / 2, y: box.y + box.h / 2 };
+        return { glyph: roundCorners(glyph, layer.cornerRadius), x: box.x + box.w / 2, y: box.y + box.h / 2 };
     });
 }
 
@@ -731,7 +736,7 @@ function fillPattern(layer: ShapeLayer, pattern: FillPattern, outline: Paths): P
     return boolean(marks);
 }
 
-function shapeScores(l: ShapeLayer, shape: Paths): Paths {
+export function shapeScores(l: Pick<ShapeLayer, 'scoreStyle' | 'scoreAngle' | 'scoreSpacing'>, shape: Paths): Paths {
     if (l.scoreStyle === 'outline') return shape.map(path => [...path, path[0]]);
     const radius = radialExtent(shape) + l.scoreSpacing;
     const lines: Paths = [];

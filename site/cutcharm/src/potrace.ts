@@ -1,20 +1,6 @@
 import { init, potrace } from 'esm-potrace-wasm';
-import { distanceSquaredToSegment } from './curves';
+import { flattenCubic } from './curves';
 import type { Paths, Point } from './model';
-
-const midpoint = (a: Point, b: Point) => ({ X: (a.X + b.X) / 2, Y: (a.Y + b.Y) / 2 });
-
-function flattenCubic(path: Point[], start: Point, a: Point, b: Point, end: Point, toleranceSquared: number) {
-    if (Math.max(distanceSquaredToSegment(a, start, end), distanceSquaredToSegment(b, start, end)) <= toleranceSquared) {
-        path.push(end);
-        return;
-    }
-    const ab = midpoint(a, b), left = midpoint(start, a), right = midpoint(b, end);
-    const leftControl = midpoint(left, ab), rightControl = midpoint(ab, right);
-    const middle = midpoint(leftControl, rightControl);
-    flattenCubic(path, start, left, leftControl, middle, toleranceSquared);
-    flattenCubic(path, middle, rightControl, right, end, toleranceSquared);
-}
 
 function contourPaths(data: string[], height: number, tolerance: number): Paths {
     const paths: Paths = [];

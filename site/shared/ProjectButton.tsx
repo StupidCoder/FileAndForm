@@ -1,6 +1,9 @@
 import type { MouseEventHandler } from 'react';
 
 const icons = {
+    addPart: 'm3 7 6.5-3.5L16 7l-6.5 3.5zM3 7v8l6.5 3.5 4-2.1M9.5 10.5v8M16 7v4m3 2v8m-4-4h8',
+    addAssembly: 'M3 18V5h6l2 3h10v4M3 18h10m5-5v8m-4-4h8',
+    addLayers: 'm2 7 9-4.5L20 7l-9 4.5zM2 11l9 4.5 3-1.5M2 15l9 4.5 2-1m6-6v8m-4-4h8',
     help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm-2.6-12a2.7 2.7 0 0 1 5.3.4c0 2-2.7 2.3-2.7 4.1m0 3h.01',
     new: 'M6 3h8l4 4v14H6zM14 3v5h4m-6 3v6m-3-3h6',
     open: 'M3 19V5h6l2 2h10v3M3 19l3-9h16l-3 9z',

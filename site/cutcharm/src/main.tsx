@@ -615,8 +615,12 @@ function App({ toolbar }: { toolbar: HTMLElement }) {
         }
     }
 
-    function deleteSelection() {
-        if (chosen) patchWood({ layers: activeWood.layers.filter(layer => layer !== chosen) });
+    function deleteSelection(id = selected) {
+        const owner = p.woods.find(wood => wood.layers.some(layer => layer.id === id));
+        if (owner) {
+            update(changeWood(p, owner.id, { layers: owner.layers.filter(layer => layer.id !== id) }));
+            if (id !== selected) return;
+        }
         else if (chosenWood && p.woods.length > 1) {
             const woods = p.woods.filter(wood => wood !== activeWood);
             patch({ woods, stand: p.stand && { ...p.stand, tabLayer: stand.tabLayer === activeWood.id ? undefined : stand.tabLayer, baseLayer: stand.baseLayer === activeWood.id ? undefined : stand.baseLayer }, hangerLayerId: p.hangerLayerId === activeWood.id ? undefined : p.hangerLayerId });

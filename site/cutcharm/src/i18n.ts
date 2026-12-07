@@ -145,6 +145,8 @@ export const t = createTranslator({
         "Cut layout": "Schnittansicht",
         "Dark subject": "Dunkles Motiv",
         "Delete bridge": "Steg löschen",
+        "Corner radius (mm)": "Eckenradius (mm)",
+        "Delete {name}": "{name} löschen",
         "Delete shape": "Form löschen",
         "Delete material layer": "Materialschicht löschen",
         "Design": "Entwurf",

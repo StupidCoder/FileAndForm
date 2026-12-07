@@ -6,7 +6,7 @@ const chromacarve = resolve('site/chromacarve/index.html');
 const slicestack = resolve('site/slicestack/index.html');
 const inlayfit = resolve('site/inlayfit/index.html');
 const meshtinker = resolve('site/meshtinker/index.html');
-const slotscene = resolve('site/slotscene/index.html');
+const panelcraft = resolve('site/panelcraft/index.html');
 const pocketCabinet = resolve('site/pocket-cabinet/index.html');
 
 export default {
@@ -23,6 +23,6 @@ export default {
     outDir: resolve('dist'),
     emptyOutDir: true,
     target: 'es2022',
-    rollupOptions: { input: [home, cutcharm, chromacarve, slicestack, inlayfit, meshtinker, slotscene, pocketCabinet] },
+    rollupOptions: { input: [home, cutcharm, chromacarve, slicestack, inlayfit, meshtinker, panelcraft, pocketCabinet] },
   },
 };

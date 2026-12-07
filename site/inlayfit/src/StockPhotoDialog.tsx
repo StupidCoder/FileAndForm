@@ -9,8 +9,8 @@ import { t } from './i18n';
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 
-export function StockPhotoDialog({ file, stock, max, onClose, onUse }: {
-  file: File; stock: Stock; max: number; onClose: () => void;
+export function StockPhotoDialog({ file, stock, max, fixedSize, onClose, onUse }: {
+  file: File; stock: Stock; max: number; fixedSize?: boolean; onClose: () => void;
   onUse: (patch: Pick<Stock, 'photo' | 'width' | 'height'>) => void;
 }) {
   const [dimensions, setDimensions] = useState({ width: stock.width, height: stock.height });
@@ -81,12 +81,12 @@ export function StockPhotoDialog({ file, stock, max, onClose, onUse }: {
       {preview && <img src={preview} alt={t('Straightened stock')}/>}
     </div></figure>}
     settings={<>
-      <NumberField label={t('Width (mm)')} value={dimensions.width} min={10} max={max} step={.1}
+      {!fixedSize && <><NumberField label={t('Width (mm)')} value={dimensions.width} min={10} max={max} step={.1}
         onChange={width => { if (width >= 10 && width <= max) setDimensions({ ...dimensions, width }); }}/>
       <NumberField label={t('Height (mm)')} value={dimensions.height} min={10} max={max} step={.1}
-        onChange={height => { if (height >= 10 && height <= max) setDimensions({ ...dimensions, height }); }}/>
+        onChange={height => { if (height >= 10 && height <= max) setDimensions({ ...dimensions, height }); }}/></>}
       <button type="button" className="suite-button" onClick={() => setCorners(wholePhoto)}>{t('Reset corners')}</button>
-      <p className="inlay-hint">{t('Start at the top-left corner and follow the stock clockwise. Enter its measured dimensions.')}</p>
+      <p className="inlay-hint">{t(fixedSize ? 'Start at the top-left corner and follow the stock clockwise.' : 'Start at the top-left corner and follow the stock clockwise. Enter its measured dimensions.')}</p>
     </>}
     footer={<><p role="status">{t(error || (!source ? 'Loading photo…' : 'The top-left corner becomes the stock origin.'))}</p>
       <div><button type="button" className="suite-button" onClick={onClose}>{t('Cancel')}</button>

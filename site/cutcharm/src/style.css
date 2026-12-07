@@ -74,6 +74,8 @@
     grid-template-columns: 28px minmax(0, 1fr) 24px 28px;
     background: var(--selected); border-color: var(--accent);
 }
+.wood-children .layer { grid-template-columns: 28px minmax(0, 1fr) 24px 28px; }
+.wood-children .layer.selected { grid-template-columns: 28px minmax(0, 1fr) 24px 28px 28px; }
 .wood-row { background: var(--soft); }
 .wood-row.current-wood { border-color: var(--accent); }
 .wood-row.drop-inside { box-shadow: inset 0 0 0 2px var(--accent); }

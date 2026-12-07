@@ -1,0 +1,228 @@
+import {roundCorners} from '../../shared/round-corners';
+import {markContours, type ScoreMark} from './scoring';
+import {boolean, bounds, stroke, transform} from '../../cutcharm/src/geometry';
+import {flattenCubic} from '../../cutcharm/src/curves';
+import type {Paths, Point} from '../../cutcharm/src/model';
+
+export const operations = {
+  add: 'Add material',
+  subtract: 'Subtract material',
+  score: 'Score outline',
+} as const;
+export type Operation = keyof typeof operations;
+export type Anchor = Point & {smooth?: boolean; tangent?: Point};
+export interface PanelShape {
+  id: string;
+  name: string;
+  operation: Operation | 'outline'; // Older projects could replace the entire outline.
+  face: 1 | -1;
+  x: number;
+  y: number;
+  rotation: number;
+  contours: Anchor[][];
+  open?: boolean;
+  stockContour?: boolean;
+  cornerRadius?: number;
+  lineWidth?: number;
+  annotation?: Pick<ScoreMark, 'kind' | 'text' | 'size'> & {aspect?: number};
+}
+
+export function createPanelShape(
+  name: string,
+  paths: Paths,
+  operation: PanelShape['operation'],
+  face: 1 | -1 = 1
+): PanelShape {
+  const b = bounds(paths);
+  const x = b.x + b.w / 2,
+    y = b.y + b.h / 2;
+  return {
+    id: crypto.randomUUID(),
+    name: name.slice(0, 100),
+    operation,
+    face,
+    x,
+    y,
+    rotation: 0,
+    contours: paths.map((r) => r.map((p) => ({...p, X: p.X - x, Y: p.Y - y}))),
+  };
+}
+
+// Smooth anchors have mirrored Bézier handles. Until dragged, their tangent
+// follows the neighboring anchors so moving a point keeps the curve smooth.
+export function tangentAt(r: Anchor[], i: number, open = false): Point {
+  const a = r[i];
+  const prev = r[i - 1] ?? (open ? a : r[r.length - 1]);
+  const next = r[i + 1] ?? (open ? a : r[0]);
+  return a.tangent ?? {X: (next.X - prev.X) / 6, Y: (next.Y - prev.Y) / 6};
+}
+export function localContours(shape: PanelShape): Paths {
+  return roundCorners(rawLocalContours(shape), shape.cornerRadius, !shape.open);
+}
+export function rawLocalContours(shape: PanelShape): Paths {
+  if (shape.annotation) {
+    return markContours({...shape.annotation, face: shape.face}).map((r) =>
+      r.map((p) => ({...p, X: p.X * (shape.annotation!.aspect ?? 1)}))
+    );
+  }
+  return shape.contours.map((r) => {
+    if (!r.some((p) => p.smooth)) return r;
+    const sampled: Point[] = [r[0]];
+    const count = shape.open ? r.length - 1 : r.length;
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % r.length;
+      const a = r[i],
+        b = r[j],
+        ta = tangentAt(r, i, shape.open),
+        tb = tangentAt(r, j, shape.open);
+      flattenCubic(
+        sampled,
+        a,
+        a.smooth ? {X: a.X + ta.X, Y: a.Y + ta.Y} : a,
+        b.smooth ? {X: b.X - tb.X, Y: b.Y - tb.Y} : b,
+        b,
+        0.03 ** 2
+      );
+    }
+    if (!shape.open) sampled.pop();
+    return sampled;
+  });
+}
+export function designPaths(shape: PanelShape) {
+  return transform(localContours(shape), shape);
+}
+export function annotationShape(mark: ScoreMark): PanelShape {
+  const {id, kind, text, size, x, y, face, angle} = mark;
+  return {
+    id,
+    name: kind === 'arrow' ? 'Arrow' : 'Label',
+    annotation: {kind, text, size},
+    x,
+    y,
+    rotation: angle * face,
+    face,
+    open: true,
+    operation: 'score',
+    contours: [],
+  };
+}
+
+function stockShape(id: string, base: Paths): PanelShape {
+  const b = bounds(base),
+    x = b.x + b.w / 2,
+    y = b.y + b.h / 2;
+  return {
+    id,
+    name: 'Panel outline',
+    x,
+    y,
+    face: 1,
+    rotation: 0,
+    operation: 'add',
+    stockContour: true,
+    contours: base.map((r) => r.map((p) => ({X: p.X - x, Y: p.Y - y}))),
+  };
+}
+
+// Existing panels keep following the stock dimensions and measured wall span until their
+// stock contour is transformed. An explicitly empty list represents an empty panel.
+export function editableShapes(
+  part: {id: string; design?: PanelShape[]; orderedDesign?: boolean; marks?: ScoreMark[]},
+  base: Paths
+) {
+  const stock = stockShape(part.id + '-outline', base);
+  let result: PanelShape[] = part.orderedDesign ? [] : [stock];
+  for (const s of part.design ?? []) {
+    if (s.operation === 'outline') {
+      result = result.filter((p) => p.operation === 'score');
+      result.push({...s, operation: 'add'});
+    } else result.push(s.stockContour ? {...s, contours: stock.contours, x: stock.x, y: stock.y} : s);
+  }
+  return [...result, ...(part.marks ?? []).map(annotationShape)];
+}
+export function resizeShape(shape: PanelShape, sx: number, sy: number): PanelShape {
+  const {annotation} = shape;
+  if (annotation)
+    return {
+      ...shape,
+      annotation: {...annotation, size: annotation.size * sy, aspect: ((annotation.aspect ?? 1) * sx) / sy},
+    };
+  return {
+    ...shape,
+    stockContour: undefined,
+    contours: shape.contours.map((r) =>
+      r.map((a) => ({
+        ...a,
+        X: a.X * sx,
+        Y: a.Y * sy,
+        ...(a.tangent ? {tangent: {X: a.tangent.X * sx, Y: a.tangent.Y * sy}} : {}),
+      }))
+    ),
+  };
+}
+
+export function composePanel(base: Paths, shapes: PanelShape[] = [], ordered = false) {
+  let result = ordered ? [] : base;
+  for (const shape of shapes) {
+    if (shape.operation === 'score') continue;
+    let operand = shape.stockContour ? roundCorners(base, shape.cornerRadius) : designPaths(shape);
+    if (shape.open) operand = boolean(operand.flatMap((line) => stroke(line, shape.lineWidth ?? 1)));
+    result =
+      shape.operation === 'outline'
+        ? boolean(operand)
+        : boolean(result, operand, shape.operation === 'add' ? 'union' : 'difference');
+  }
+  return result;
+}
+
+export function validDesign(shapes: PanelShape[]) {
+  const coord = (n: number) => Number.isFinite(n) && Math.abs(n) <= 10000;
+  return (
+    Array.isArray(shapes) &&
+    shapes.length <= 201 &&
+    shapes.every(
+      (s) =>
+        s &&
+        typeof s.id === 'string' &&
+        s.id.length > 0 &&
+        typeof s.name === 'string' &&
+        s.name.length <= 100 &&
+        (Object.hasOwn(operations, s.operation) || s.operation === 'outline') &&
+        (s.open === undefined || (typeof s.open === 'boolean' && !(s.open && s.operation === 'outline'))) &&
+        [1, -1].includes(s.face) &&
+        [s.x, s.y, s.rotation].every(coord) &&
+        (s.cornerRadius === undefined ||
+          (Number.isFinite(s.cornerRadius) && s.cornerRadius >= 0 && s.cornerRadius <= 1200)) &&
+        Array.isArray(s.contours) &&
+        (s.stockContour === undefined || typeof s.stockContour === 'boolean') &&
+        (s.lineWidth === undefined ||
+          (Number.isFinite(s.lineWidth) && s.lineWidth >= 0.1 && s.lineWidth <= 100)) &&
+        (s.annotation === undefined ||
+          (s.annotation &&
+            s.open &&
+            ['label', 'arrow'].includes(s.annotation.kind) &&
+            typeof s.annotation.text === 'string' &&
+            s.annotation.text.length <= 80 &&
+            s.annotation.size > 0 &&
+            coord(s.annotation.size) &&
+            (s.annotation.aspect === undefined ||
+              (s.annotation.aspect > 0 && coord(s.annotation.aspect))))) &&
+        (!!s.annotation || s.contours.length > 0) &&
+        s.contours.flat().length <= 20000 &&
+        s.contours.every(
+          (r) =>
+            Array.isArray(r) &&
+            r.length >= (s.open ? 2 : 3) &&
+            r.every(
+              (p) =>
+                p &&
+                coord(p.X) &&
+                coord(p.Y) &&
+                (p.tangent === undefined || (p.tangent && coord(p.tangent.X) && coord(p.tangent.Y))) &&
+                (p.smooth === undefined || typeof p.smooth === 'boolean')
+            )
+        )
+    ) &&
+    new Set(shapes.map((s) => s.id)).size === shapes.length
+  );
+}

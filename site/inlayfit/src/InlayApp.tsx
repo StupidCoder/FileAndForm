@@ -1,3 +1,4 @@
+import {TrashButton} from '../../shared/TrashButton';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ShapeFillFields, ProceduralShapeFields } from '../../cutcharm/src/EditorControls';
@@ -14,7 +15,7 @@ import { BoardView, type Placement } from './BoardView';
 import { FitTest } from './FitTest';
 import { StockPhotoDialog } from './StockPhotoDialog';
 import { arrange, compile, exportJob, fabricationNotes, jobSheets } from './fabrication';
-import { finishes, newProject, newStock, palette, parseInlayProject, type Finish, type FitProfile, type InlayProject, type Region, type Stock } from './model';
+import { finishes, newProject, newStock, palette, parseInlayProject, validateInlayProject, type Finish, type FitProfile, type InlayProject, type Region, type Stock } from './model';
 import { artworkShape } from '../../shared/artwork-shape';
 import { restoreInlay, saveInlay } from './storage';
 import { t } from './i18n';
@@ -29,6 +30,7 @@ type ImportKind = keyof typeof accepted;
 type History = { project: InlayProject; undo: InlayProject[]; redo: InlayProject[] };
 type Modal = 'shapes' | 'new';
 const clamp = (n: number, min: number, max: number) => +Math.min(max, Math.max(min, n)).toFixed(2);
+const panelToken = new URLSearchParams(location.search).get('panelcraft');
 const startup = () => ({ project: arrange(newProject(true)), undo: [], redo: [] });
 
 function Field({ title, value, min, max, step = 1, set }: {
@@ -58,6 +60,10 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   const [history, setHistory] = useState<History>(startup);
   const checkpoint = useRef(history.project);
   const [profiles, setProfiles] = useState<FitProfile[]>([]);
+  const draftKey = useRef('current');
+  const [panelLabel,setPanelLabel] = useState<{name:string;side:string}>();
+  const [linkStatus,setLinkStatus] = useState('');
+  const applying = useRef<InlayProject | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState('');
   const [message, setMessage] = useState('');
@@ -75,17 +81,18 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   const localSave = useRef<{ project: InlayProject; profiles: FitProfile[]; promise: Promise<boolean> }>(undefined);
   const confirmation = useRef<HTMLDialogElement>(null);
   const project = draft ?? history.project;
+  const positionLimit = project.panelOutline ? 2400 : 400;
   const geometry = useMemo(() => compile(project), [project]);
   const selected = project.regions.find(region => region.shape.id === selection);
   const selectedPart = geometry.parts.find(part => part.region === selected);
   const loose = useMemo(() => selectedPart ? components(selectedPart.visible) : [], [selectedPart]);
   const active = [project.base, ...project.stocks].find(stock => stock.id === stockId) ?? project.stocks[0];
-  const canExport = !!geometry.parts.length && !geometry.issues.length && !draft;
+  const canExport = (!!geometry.parts.length || !!project.panelOutline) && !geometry.issues.length && !draft;
 
   const saveLocal = useCallback((project: InlayProject, profiles: FitProfile[]) => {
     if (localSave.current?.project === project && localSave.current.profiles === profiles) return localSave.current.promise;
     setStatus('Saving in this browser…');
-    const promise = saveInlay(project, profiles).then(() => {
+    const promise = saveInlay(project, profiles, draftKey.current, panelToken ?? undefined).then(() => {
       if (localSave.current?.promise === promise) setStatus('Project saved in this browser.');
       return true;
     }).catch(() => {
@@ -101,6 +108,36 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
 
   useEffect(() => {
     let cancelled = false;
+    if (panelToken) {
+      const parent = window.opener;
+      let started=false;
+      async function receive(event:MessageEvent) {
+        if(event.source!==parent || event.origin!==location.origin || event.data?.token!==panelToken) return;
+        if(event.data.type==='panel-inlay-applied') {
+          if(applying.current) checkpoint.current=applying.current;
+          applying.current=null; setLinkStatus('Applied to PanelCraft.');return;
+        }
+        if(event.data.type==='panel-inlay-error') {applying.current=null;setLinkStatus(event.data.message);return;}
+        if(event.data.type!=='panel-inlay-open' || started) return;
+        started=true;
+        try {
+          const supplied=validateInlayProject(event.data.project);
+          draftKey.current='panel:'+event.data.part+':'+event.data.side;
+          const saved=event.data.resume ? await restoreInlay(draftKey.current,panelToken!).catch(()=>undefined) : undefined;
+          if(cancelled)return;
+          const design=saved?.project ?? supplied;
+          checkpoint.current=supplied;
+          setHistory({project:design,undo:[],redo:[]});
+          setProfiles(saved?.profiles ?? []);
+          setPanelLabel({name:event.data.panelName ?? supplied.name,side:event.data.side==='back'?'Back face':'Front face'});
+          setLoaded(true);
+        } catch {setLinkStatus('Could not open this panel face.');}
+      }
+      window.addEventListener('message',receive);
+      parent?.postMessage({type:'panel-inlay-ready',token:panelToken},location.origin);
+      const unavailable=window.setTimeout(()=>{if(!started)setLinkStatus('Reopen this face from PanelCraft to connect the editor.');},1500);
+      return ()=>{cancelled=true;window.clearTimeout(unavailable);window.removeEventListener('message',receive);};
+    }
     void restoreInlay().then(data => {
       if (cancelled) return;
       checkpoint.current = data.project ?? working.current.project;
@@ -127,12 +164,14 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   }, [modal]);
 
   function commit(next: InlayProject) {
+    setLinkStatus('');
     setHistory(current => next === current.project ? current : {
       project: next, undo: [...current.undo.slice(-49), current.project], redo: [],
     });
     setMessage('');
   }
   function undo(redo = false) {
+    setLinkStatus('');
     setHistory(current => {
       const previous = (redo ? current.redo : current.undo).at(-1);
       if (!previous) return current;
@@ -145,6 +184,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     if (window.matchMedia('(max-width: 760px)').matches) window.scrollTo(0, 0);
   }
   function updateStock(id: string, patch: Partial<Stock>) {
+    if(id===project.base.id && project.panelOutline) patch={...patch,width:project.base.width,height:project.base.height};
     commit(id === project.base.id ? { ...project, base: { ...project.base, ...patch } } :
       { ...project, stocks: project.stocks.map(stock => stock.id === id ? { ...stock, ...patch } : stock) });
   }
@@ -155,7 +195,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     // All pointer samples are relative to the gesture start; push a single undo entry.
     const next = { ...history.project, regions: history.project.regions.map(region => {
       if (region.shape.id !== id) return region;
-      return mode === 'design' ? { ...region, shape: { ...region.shape, x: clamp(point.x, -400, 400), y: clamp(point.y, -400, 400) } } :
+      return mode === 'design' ? { ...region, shape: { ...region.shape, ...point.shape, x: clamp(point.x, -positionLimit, positionLimit), y: clamp(point.y, -positionLimit, positionLimit) } } :
         { ...region, stockX: clamp(point.x, -1000, 2000), stockY: clamp(point.y, -1000, 2000), grain: point.grain ?? region.grain };
     }) };
     if (temporary) { draftRef.current = next; setDraft(next); }
@@ -211,8 +251,10 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
       if (kind === 'project') {
         if (file.size > 18e6) throw Error('Inlay project is larger than 18 MB.');
         const opened = parseInlayProject(await file.text());
-        checkpoint.current = opened;
-        commit(opened); setSelection(undefined); setStockId(undefined); go('design');
+        const next=panelToken ? {...opened,panelOutline:project.panelOutline,base:{
+          ...opened.base,width:project.base.width,height:project.base.height}} : opened;
+        if(!panelToken) checkpoint.current = opened;
+        commit(next); setSelection(undefined); setStockId(undefined); go('design');
       } else setPhoto({ file, stock: active });
     } catch (error) { setMessage((error as Error).message); }
   }
@@ -234,9 +276,9 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     const stock = newStock(finish, t('Material {count}', { count: project.stocks.length + 1 }));
     commit({ ...project, stocks: [...project.stocks, stock] }); setStockId(stock.id);
   }
-  function deleteRegion() {
-    if (!selected) return;
-    commit({ ...project, regions: project.regions.filter(region => region !== selected) }); setSelection(undefined);
+  function deleteRegion(id: string) {
+    commit({ ...project, regions: project.regions.filter(region => region.shape.id !== id) });
+    if (selection === id) setSelection(undefined);
   }
   function separatePieces() {
     if (!selected || loose.length < 2 || project.regions.length + loose.length - 1 > 40) return;
@@ -245,7 +287,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     const separated = loose.map((paths, index): Region => {
       const frame = bounds(paths);
       const size = clamp(Math.max(frame.w, frame.h), 8, 400);
-      const x = clamp(frame.x + frame.w / 2, -400, 400), y = clamp(frame.y + frame.h / 2, -400, 400);
+      const x = clamp(frame.x + frame.w / 2, -positionLimit, positionLimit), y = clamp(frame.y + frame.h / 2, -positionLimit, positionLimit);
       const dx = x - shape.x, dy = y - shape.y;
       return {
         ...selected,
@@ -280,7 +322,14 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
   return <>
     {createPortal(<div className="project-toolbar" role="group" aria-label={t('Project controls')}>
       <div className="project-tools">
-        <ProjectButton icon="new" label={t('New project')} disabled={!loaded} onClick={() => setModal('new')}/>
+        {panelToken && <button className="suite-button primary" disabled={!loaded || !!draft} onClick={()=>{
+          if (!window.opener || window.opener.closed) {setLinkStatus('Reopen this face from PanelCraft to connect the editor.');return;}
+          applying.current=history.project;
+          setLinkStatus('Applying design…');
+          window.opener.postMessage({type:'panel-inlay-apply',token:panelToken,project:history.project},location.origin);
+          window.setTimeout(()=>{if(applying.current===history.project)setLinkStatus('Reopen this face from PanelCraft to connect the editor.');},4000);
+        }}>{t('Apply to PanelCraft')}</button>}
+        {!panelToken && <ProjectButton icon="new" label={t('New project')} disabled={!loaded} onClick={() => setModal('new')}/>}
         <ProjectButton icon="open" label={t('Open project')} disabled={!loaded} onClick={() => openFile('project')}/>
         <ProjectButton icon="save" label={t('Save project')} disabled={!loaded} onClick={() => {
           downloadFile(JSON.stringify(history.project, null, 2), 'inlay-project.json', 'application/json');
@@ -297,6 +346,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
     </div>, toolbar)}
     <input type="file" ref={fileInput} hidden onChange={event => void filesPicked(event)}/>
     <div className="inlay-workbench">
+      {panelToken && (panelLabel || linkStatus) && <div className="panel-link-status" role="status">{panelLabel && panelLabel.name+' · '+t(panelLabel.side)}{linkStatus && '  '+t(linkStatus)}</div>}
       <WorkspaceTabs prefix="inlay" label={t('InlayFit workflow')} active={view} onSelect={go}
         tabs={views.map(([id, title]) => ({ id, label: t(title) }))}/>
       {!loaded ? <p className="inlay-opening" role="status">{t('Opening InlayFit…')}</p> : <div id="inlay-panel" role="tabpanel"
@@ -315,10 +365,10 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
                   <div className="inlay-list">
                     {[...project.regions].reverse().map(region => {
                       const stock = project.stocks.find(stock => stock.id === region.stockId)!;
-                      return <button type="button" key={region.shape.id} aria-pressed={selection === region.shape.id}
+                      return <div className="inlay-region-row" key={region.shape.id}><button type="button" aria-pressed={selection === region.shape.id}
                         onClick={() => chooseRegion(region.shape.id)}>
                         <i className="inlay-swatch" style={{ background: stock.color }}/><span>{region.shape.name}</span><small>{stock.name}</small>
-                      </button>;
+                      </button><TrashButton label={t('Delete {name}', { name: region.shape.name })} onClick={() => deleteRegion(region.shape.id)}/></div>;
                     })}
                     {!project.regions.length && <p className="inlay-hint">{t('Add a shape or import artwork to start.')}</p>}
                   </div>
@@ -328,7 +378,6 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
                     <div className="inlay-inline">
                       <button type="button" className="suite-button square" aria-label={t('Raise region')} disabled={project.regions.at(-1) === selected} onClick={() => reorder(1)}>↑</button>
                       <button type="button" className="suite-button square" aria-label={t('Lower region')} disabled={project.regions[0] === selected} onClick={() => reorder(-1)}>↓</button>
-                      <button type="button" className="suite-button square" aria-label={t('Delete region')} onClick={deleteRegion}>×</button>
                     </div>
                   </div>
                   <label className="field">{t('Name')}<input value={selected.shape.name} maxLength={80} onChange={event =>
@@ -343,13 +392,15 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
                       set={grain => updateRegion(selected.shape.id, { grain })}/>
                   </div>
                   <div className="inlay-form-row">
-                    <Field title="X (mm)" value={selected.shape.x} min={-400} max={400} step={.5}
+                    <Field title="X (mm)" value={selected.shape.x} min={-positionLimit} max={positionLimit} step={.5}
                       set={x => updateRegion(selected.shape.id, { shape: { ...selected.shape, x } })}/>
-                    <Field title="Y (mm)" value={selected.shape.y} min={-400} max={400} step={.5}
+                    <Field title="Y (mm)" value={selected.shape.y} min={-positionLimit} max={positionLimit} step={.5}
                       set={y => updateRegion(selected.shape.id, { shape: { ...selected.shape, y } })}/>
                   </div>
                   {loose.length > 1 && <button type="button" className="suite-button"
                     disabled={project.regions.length + loose.length - 1 > 40} onClick={separatePieces}>{t('Separate loose pieces')}</button>}
+                  <Field title="Corner radius (mm)" value={selected.shape.cornerRadius ?? 0} min={0} max={1200} step={.1}
+                    set={cornerRadius => updateRegion(selected.shape.id, { shape: { ...selected.shape, cornerRadius } })}/>
                   <ProceduralShapeFields layer={selected.shape} onChange={shape => updateRegion(selected.shape.id, { shape })}/>
                   <details className="shape-fill-options" key={selected.shape.id}><summary>{t('Fill pattern')}</summary>
                     <ShapeFillFields layer={selected.shape} inlays onChange={patch =>
@@ -363,8 +414,8 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
                 <h2>{t('Stock properties')}</h2>
                 <label className="field">{t('Name')}<input value={active.name} maxLength={80} onChange={event => updateStock(active.id, { name: event.currentTarget.value })}/></label>
                 <div className="inlay-form-row">
-                  <Field title="Width (mm)" value={active.width} min={10} max={active === project.base ? 400 : 1000} step={.1} set={width => updateStock(active.id, { width })}/>
-                  <Field title="Height (mm)" value={active.height} min={10} max={active === project.base ? 400 : 1000} step={.1} set={height => updateStock(active.id, { height })}/>
+                  {!(active === project.base && project.panelOutline) && <Field title="Width (mm)" value={active.width} min={10} max={active === project.base ? 400 : 1000} step={.1} set={width => updateStock(active.id, { width })}/>}
+                  {!(active === project.base && project.panelOutline) && <Field title="Height (mm)" value={active.height} min={10} max={active === project.base ? 400 : 1000} step={.1} set={height => updateStock(active.id, { height })}/>}
                   <Field title="Thickness (mm)" value={active.thickness} min={.1} max={100} step={.1} set={thickness => updateStock(active.id, { thickness })}/>
                   <Field title="Measured kerf (mm)" value={active.kerf} min={0} max={2} step={.01} set={kerf => updateStock(active.id, { kerf })}/>
                 </div>
@@ -419,7 +470,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
                   const sheet = jobSheets(project, geometry).find(item => item.name === filename);
                   if (sheet) downloadFile(sheet.contents, sheet.name, 'image/svg+xml');
                 }}>{t('Download selected SVG')}</button>
-                {!geometry.parts.length && <p className="inlay-hint">{t('Add artwork before exporting.')}</p>}
+                {!geometry.parts.length && !project.panelOutline && <p className="inlay-hint">{t('Add artwork before exporting.')}</p>}
               </section>}
               {view === 'cut' && fabricationNotes(project, geometry).map(note => <p key={note} className="inlay-hint">{t(note)}</p>)}
               {view !== 'design' && !!geometry.issues.length && <ul className="inlay-warnings" aria-label={t('Layout issues')}>
@@ -444,7 +495,7 @@ export default function InlayApp({ toolbar }: { toolbar: Element }) {
         append([{ ...layer, x: project.base.width / 2 + offset, y: project.base.height / 2 }]);
         setModal(undefined);
       }}/></Suspense>}
-    {photo && <StockPhotoDialog file={photo.file} stock={photo.stock} max={photo.stock.id === project.base.id ? 400 : 1000}
+    {photo && <StockPhotoDialog file={photo.file} stock={photo.stock} fixedSize={!!project.panelOutline && photo.stock.id===project.base.id} max={photo.stock.id === project.base.id ? 400 : 1000}
       onClose={() => setPhoto(undefined)} onUse={patch => { updateStock(photo.stock.id, patch); setPhoto(undefined); }}/>}
     {modal === 'new' && <dialog className="suite-dialog inlay-confirm" ref={confirmation}
       aria-labelledby="inlay-confirm-title" onCancel={() => setModal(undefined)}>

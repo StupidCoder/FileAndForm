@@ -8,7 +8,7 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "slotscene:test:browser": "node scripts/test-slotscene-browser.mjs",
+    "panelcraft:test:browser": "node scripts/test-panelcraft-browser.mjs",
     "cutcharm:test:browser": "node scripts/test-cutcharm-browser.mjs",
     "chromacarve:test:browser": "node scripts/test-chromacarve-browser.mjs",
     "slicestack:test:browser": "node scripts/test-slicestack-browser.mjs",

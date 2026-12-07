@@ -36,7 +36,8 @@ export function compile(project: InlayProject): InlayGeometry {
   const parts: InlayPart[] = [];
   for (const region of [...project.regions].reverse()) {
     const source = filledShapeOutline(region.shape);
-    const visible = boolean(source, openings, 'difference');
+    const onPanel = project.panelOutline ? boolean(source, project.panelOutline, 'intersection') : source;
+    const visible = boolean(onPanel, openings, 'difference');
     if (!visible.length) continue;
     const stock = project.stocks.find(material => material.id === region.stockId)!;
     const finished = shifted(visible, -project.clearance);
@@ -46,11 +47,13 @@ export function compile(project: InlayProject): InlayGeometry {
     parts.unshift({ region, stock, visible, finished, cut, onStock: toStock(cut, region) });
     openings = boolean(openings, visible);
   }
-  const baseCut = project.mode === 'laser' ? shifted(openings, -project.base.kerf / 2) : openings;
+  const panelBase = project.panelOutline && boolean(project.panelOutline, openings, 'difference');
+  const baseCut = project.mode === 'cnc' ? openings : panelBase
+    ? shifted(panelBase, project.base.kerf / 2) : shifted(openings, -project.base.kerf / 2);
   const inner = [rect(.25, .25, project.base.width - .5, project.base.height - .5)];
-  if (openings.length && boolean(openings, inner, 'difference').length)
+  if (!project.panelOutline && openings.length && boolean(openings, inner, 'difference').length)
     issues.push({ message: 'Move the artwork away from the edge of the base.' });
-  if (geometrySignature(baseCut) !== geometrySignature(openings))
+  if (geometrySignature(baseCut) !== geometrySignature(project.mode === 'laser' && panelBase ? panelBase : openings))
     issues.push({ message: 'Base kerf changes the number of openings. Reduce kerf or enlarge the artwork.' });
   const envelopes = parts.map(part => shifted(part.onStock, part.stock.kerf / 2));
   for (const [i, part] of parts.entries()) {
@@ -108,6 +111,7 @@ export function jobSheets(project: InlayProject, geometry: InlayGeometry) {
   const baseFile = {
     name: pocket ? 'base-pockets.svg' : 'base-openings.svg',
     contents: sheetSvg(base.width, base.height, base.name,
+      (pocket && project.panelOutline ? '<g id="panel-outline">'+cut(project.panelOutline)+'</g>' : '') +
       (project.guide ? guide(base.width, base.height) : '') +
       `<g id="${pocket ? 'pocket-boundaries' : 'cut-openings'}">${cut(geometry.baseCut, pocket ? '#dba462' : 'none')}</g>`,
       pocket ? `Nominal pocket boundaries, depth ${project.depth} mm. Set depth and cutter compensation in CAM.`
@@ -127,7 +131,7 @@ export function jobSheets(project: InlayProject, geometry: InlayGeometry) {
 }
 
 export function exportJob(project: InlayProject, geometry: InlayGeometry) {
-  if (!geometry.parts.length || geometry.issues.length) throw Error('Review the cut layout before exporting.');
+  if ((!geometry.parts.length && !project.panelOutline) || geometry.issues.length) throw Error('Review the cut layout before exporting.');
   const stockSettings = ({ name, thickness, kerf, width, height }: Stock) => ({ name, thickness, kerf, width, height });
   return zipFiles([...jobSheets(project, geometry), { name: 'job-settings.json', contents: JSON.stringify({
     project: project.name, units: 'mm', origin: 'top-left of each stock', clearancePerEdge: project.clearance,

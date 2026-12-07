@@ -2,6 +2,17 @@ import { t as cutCharm } from '../../cutcharm/src/i18n';
 import { createTranslator, language } from '../../shared/locale';
 
 const de: Record<string, string> = {
+  "Start at the top-left corner and follow the stock clockwise.": "Beginne links oben und folge den Ecken im Uhrzeigersinn.",
+  "Apply to PanelCraft": "In PanelCraft übernehmen",
+  "Front face": "Vorderseite",
+  "Back face": "Rückseite",
+  "Applied to PanelCraft.": "In PanelCraft übernommen.",
+  "Applying design…": "Entwurf wird übernommen …",
+  "Reopen this face from PanelCraft to connect the editor.": "Öffne diese Plattenseite erneut in PanelCraft, um den Editor zu verbinden.",
+  "Could not open this panel face.": "Diese Plattenseite konnte nicht geöffnet werden.",
+  "The panel changed. Reopen its face from PanelCraft.": "Die Platte wurde geändert. Öffne ihre Seite erneut in PanelCraft.",
+  "Could not apply this design. Check its dimensions or reduce its photo size.": "Der Entwurf konnte nicht übernommen werden. Prüfe die Maße oder verkleinere die Materialfotos.",
+  "Invalid panel outline.": "Ungültige Plattenkontur.",
   "Separate loose pieces": "Lose Teile einzeln bearbeiten",
   "Export inlay": "Einlage exportieren",
   "Some openings leave loose islands in the base. Assemble them on a backer or use CNC pockets.": "Einige Öffnungen lassen lose Inseln in der Grundplatte zurück. Setze sie auf einer Trägerplatte zusammen oder verwende CNC-Frästaschen.",
@@ -76,7 +87,7 @@ const de: Record<string, string> = {
   "Inlay design preview": "Entwurfsvorschau",
   "Stock placement preview": "Vorschau der Position auf dem Material",
   "Cut layout preview": "Schnittlayoutvorschau",
-  "Drag a region to move it. Scroll or pinch to zoom.": "Ziehe eine Einlage zum Verschieben. Zoome mit dem Mausrad oder zwei Fingern.",
+  "Drag the shape to move it, the square to resize, or the round handle to rotate.": "Ziehe die Form zum Verschieben, das Quadrat zum Skalieren oder den runden Griff zum Drehen.",
   "Drag an insert to move it. Drag its round handle to rotate it over the grain.": "Ziehe eine Einlage zum Verschieben. Drehe sie am runden Griff über der Maserung.",
   "Rotate on stock": "Auf dem Material drehen",
   "Stock origin is top left. Dimensions are in millimetres.": "Der Nullpunkt liegt oben links. Maße sind in Millimetern.",

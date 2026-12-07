@@ -1,3 +1,4 @@
+import {TrashButton} from '../../shared/TrashButton';
 import { t } from './i18n';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import {
@@ -143,7 +144,7 @@ export function LayerStack({ expanded, setExpanded, woods, activeWood, selected,
     onVisibility: (id: string, visible: boolean) => void;
     onDrop: (id: string, target: LayerDrop) => void;
     onDuplicate: () => void;
-    onDelete: () => void;
+    onDelete: (id?: string) => void;
     onAddWood: () => void;
     onAddShape: (materialId: string) => void;
 }) {
@@ -268,6 +269,7 @@ export function LayerStack({ expanded, setExpanded, woods, activeWood, selected,
                         </button>
                         <input className="layer-visible" type="checkbox" checked={layer.visible} aria-label={t("Show {name}", { name: layer.name })}
                             onChange={e => onVisibility(layer.id, e.currentTarget.checked)}/>
+                        <TrashButton label={t("Delete {name}", { name: layer.name })} onClick={() => onDelete(layer.id)}/>
                         {selected === layer.id && <LayerMenu name={layer.name} canDelete
                             onDuplicate={() => runLayerAction(onDuplicate)} onDelete={() => runLayerAction(onDelete)}/>}
                     </li>)}
@@ -546,6 +548,8 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
         {onEditModel && <div className="property-section">
             <button type="button" className="suite-button" aria-haspopup="dialog" onClick={onEditModel}>{t("Edit 3D Model")}</button>
         </div>}
+        <Num label={t("Corner radius (mm)")} value={layer.cornerRadius ?? 0} min={0} max={1200} step={.1}
+            onChange={cornerRadius => onChange({ ...layer, cornerRadius })}/>
         {layer.type === 'shape' && <>
             <ProceduralShapeFields layer={layer} onChange={onChange}/>
             <div className="property-section">

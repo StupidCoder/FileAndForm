@@ -7,8 +7,8 @@ pieces you can make with a laser cutter, UV printer, CNC mill, or 3D printer.
 [ChromaCarve](https://fileandform.app/chromacarve/),
 [SliceStack](https://fileandform.app/slicestack/),
 [InlayFit](https://fileandform.app/inlayfit/),
-[MeshTinker](https://fileandform.app/meshtinker/), and [SlotScene](https://fileandform.app/slotscene/) are available from the landing page.
-InlayFit, MeshTinker, and SlotScene are interactive prototypes.
+[MeshTinker](https://fileandform.app/meshtinker/), and [PanelCraft](https://fileandform.app/panelcraft/) are available from the landing page.
+InlayFit and MeshTinker are interactive prototypes.
 
 ## Develop locally
 
@@ -41,25 +41,78 @@ The same deployment is available at [fileandform.pages.dev](https://fileandform.
 | **SliceStack** | Flat profiles cut from a 3D model and stacked to assemble the original form. This is the standalone ChromaCarve project’s former slicing workspace. |
 | **InlayFit** | Artwork made from fitted pieces of wood, veneer, or acrylic. Export laser inserts and matching openings, or laser inserts and boundaries for CNC pockets. |
 | **MeshTinker** | Pose rigged models, prepare closed meshes, and split parts with alignment connectors for 3D printing. |
-| **SlotScene** | Tab-and-slot dioramas and organizers. Arrange flat parts on supporting faces in four synchronized views and export SVG layers by stock and thickness. |
+| **PanelCraft** | Design sheet assemblies in four synchronized views, check placeholder clearance, and export SVG layers by stock and thickness. |
 
-## SlotScene
+## PanelCraft
 
-The Assemble tab opens on a winter village. Drag parts across their support in
+PanelCraft opens in **Construction**. In an empty project, choose **Add base shape…** to create the first panel.
+The three icon buttons above **Scene parts** add a part, a sub-assembly, or a layered panel.
+Expand an assembly in the tree to browse its contents. Double-click it in the tree or a 3D view to edit its members.
+Select a part elsewhere in the tree to switch editing scope. Moving an assembly in its enclosing workspace moves its contents together.
+
+**New sub-assembly** opens an independent workspace at the current level. Parts on its mounting plane can
+stand upright with tabs or lie flat. In the enclosing workspace, **Mount assembly on** assigns the real panel
+that receives those tabs. **Enclosing assembly** moves a module into a different group and releases its former
+mount. **Group mounted branch** wraps an existing part and its attached components in place. Drag parts across their support in
 any viewport, or enter face coordinates and a rotation. Choose **Pick supporting
 face** to attach the selected part to another panel. **Explode joints** separates
 the parts along their insertion directions. The layout selector switches between
 four views and a single orbit, top, front, or side view. Each pane also has a
 maximize button. Phones start in the orbit view.
 
-Use **New project** to try an organizer or start with an empty base. In Design,
-add an outline from the shared shape picker and choose its dimensions, material,
-and thickness. Each attachment generates one rectangular tab and matching slot.
-Cut layout groups the full-size paths by material and thickness. It reports
-interfering parts and invalid slots before export. The assembly preview shows
-the final positions. Assembly order is left to the maker.
+Select a side wall and choose its opposite under **Shelf between walls**. The shelf spans their facing surfaces
+and generates two tabs and matching slots at each end. Adjust its height to move the shelf, slots, and mounted
+placeholders together. Box and cylinder placeholders take part in clearance checks and are omitted from cut sheets.
 
-Run `npm run slotscene:test:browser -- http://127.0.0.1:4184` against a running
+Double-click a placeholder in the parts tree or its enclosing assembly’s viewport to open its top-view sketch.
+Add box and cylinder primitives, drag them in the sketch, and enter their elevation and dimensions. In the
+nested cabinet example, the hard drive and its USB plug move as one placeholder and both participate in
+clearance checks. Choose **Done** to return.
+
+In the main board sketch, click **Place hole** and click its center, drag an existing center, or select holes
+and press Delete. Select two centers in order and choose **Add dimension**. Drag the dimension label to
+position it, or double-click it to set the spacing while keeping the first center fixed. Dimensions stay
+with the saved placeholder and appear while editing its sketch.
+
+Select **Main board** in the electronics module to edit its **Mounting holes**. The placeholder editor numbers the
+centers, with X and Y measured in millimetres from the middle of the board. **Cut screw holes in support**
+places matching cuts in the supporting panel. The panel hole diameter can be set independently, and moving
+the board moves those cuts. Other box placeholders can start with **Add four mounting holes**.
+
+Choose **New layered panel** to start a stack, or select a fabricated panel and choose **Build layers on
+this panel** to use it as the backing plate with its existing attachments. Open the assembly to edit the
+layers. Use **Layer order (back to front)** to select, add, remove, or reorder sheets in front of the backing
+plate. In **Construction**, set each sheet’s stock and thickness. Edit the **Shared screw pattern** once for the whole
+assembly and choose round, hexagonal, or omitted screw holes per layer. Screw coordinates are in millimetres from the original backing panel center.
+
+In **Design**, choose a panel. Its shape list starts with the panel outline as an additive shape.
+Click a row’s +, −, or pen button to cycle through adding material, subtracting it, and scoring. Drag rows
+to change their order. For a bridged hole, subtract a circle and place an additive rectangle after it.
+Select a shape on the canvas or in the list to see its properties. Drag the shape to move it, a corner
+to scale proportionally, a side handle to change one dimension, or the round handle to rotate it. Use
+**Edit points** to move anchors or turn a corner into a smooth point and drag its Bézier handles. For an
+open scored curve, choose **Score outline** while drawing and then **Finish open line**.
+
+In **Construction**, select a support and choose **Add glued shape**, or change an existing panel’s mounting to
+**Glue to face**. Its outline scores the selected face of the support. Turn off **Score glue outline on support**
+for an unmarked glue joint. Select a cylinder placeholder and choose **Add retaining ring** for a fitted
+ring with a 0.5 mm radial gap and 3 mm rim. In the nested cabinet, **Speaker module** contains the speaker shelf, its two glued rings, and both speaker placeholders. Moving the module carries all five pieces and updates the slots on both cabinet walls. **Lay flat (no joint)** also places a part against its support, for example a loose insert, and produces no glue guide.
+
+A placeholder can also score its projected footprint as an outline or a 4 mm crosshatch on its support.
+In Design, add a score label or arrow to a fabricated panel. Drag the strokes to position the mark, or enter
+coordinates, rotation, and size. Labels use single-stroke A–Z lettering, digits, spaces, periods and hyphens.
+The main SVG groups blue front scores and red cuts by stock. When a panel has back scores, export the mirrored
+back-score SVG as well. Keep both jobs registered to the same page, score the back first, then flip the stock
+left to right about the page center for the front pass.
+
+Select a panel and expand **Veneer** at the bottom of the Construction sidebar. Hover over **Edit front** or
+**Edit back** to highlight the face, then click to design it in InlayFit. Apply the design to preview it on the assembly.
+Export the veneer SVG from InlayFit.
+
+In **Cut layout**, set the stock size to arrange the parts on sheets by material and thickness. Export a page as
+a full-size SVG or download all pages together. Use **Split panel…** when an individual panel exceeds the stock size.
+
+Run `npm run panelcraft:test:browser -- http://127.0.0.1:4184` against a running
 preview to exercise both viewport layouts, placement, project files and export.
 
 ## Landing page

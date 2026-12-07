@@ -15,5 +15,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["vite/client", "node"]
   },
-  "include": ["site/cutcharm/src", "site/chromacarve/src", "site/slicestack/src", "site/inlayfit/src", "site/pocket-cabinet", "site/meshtinker/src", "site/slotscene/src", "site/shared"]
+  "include": ["site/cutcharm/src", "site/chromacarve/src", "site/slicestack/src", "site/inlayfit/src", "site/pocket-cabinet", "site/meshtinker/src", "site/panelcraft/src", "site/shared"]
 }

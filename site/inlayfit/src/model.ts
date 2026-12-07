@@ -1,4 +1,4 @@
-import { initial, shapeLayer, uid, validateProject, type ShapeLayer } from '../../cutcharm/src/model';
+import { initial, shapeLayer, uid, validateProject, type Paths, type ShapeLayer } from '../../cutcharm/src/model';
 
 export const finishes = ['maple', 'walnut', 'oak', 'cherry', 'solid'] as const;
 export type Finish = typeof finishes[number];
@@ -24,6 +24,7 @@ export interface Region {
 }
 
 export interface InlayProject {
+  panelOutline?: Paths; // Panel face in board coordinates, with intentional openings.
   version: 1;
   name: string;
   base: Stock;
@@ -80,10 +81,10 @@ export function newProject(example = false): InlayProject {
 
 const finite = (value: number, min: number, max: number) => Number.isFinite(value) && value >= min && value <= max;
 const name = (value: unknown) => typeof value === 'string' && value.length <= 80;
-function validStock(stock: Stock, max: number) {
+function validStock(stock: Stock, max: number, min = 10) {
   return !!stock && typeof stock.id === 'string' && /^[a-z0-9-]{1,60}$/i.test(stock.id) && name(stock.name) &&
     finishes.includes(stock.finish) && /^#[0-9a-f]{6}$/i.test(stock.color) &&
-    finite(stock.width, 10, max) && finite(stock.height, 10, max) &&
+    finite(stock.width, min, max) && finite(stock.height, min, max) &&
     finite(stock.thickness, .1, 100) && finite(stock.kerf, 0, 2) &&
     (stock.photo === undefined || (typeof stock.photo === 'string' && stock.photo.length <= 2e6 && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(stock.photo)));
 }
@@ -94,13 +95,20 @@ export function parseInlayProject(source: string): InlayProject {
 }
 
 export function validateInlayProject(project: InlayProject): InlayProject {
-  if (!project || project.version !== 1 || !name(project.name) || !validStock(project.base, 400) ||
+  if (!project || project.version !== 1 || !name(project.name) || !validStock(project.base, project.panelOutline ? 2400 : 400, project.panelOutline ? .001 : 10) ||
       !Array.isArray(project.stocks) || project.stocks.length < 1 || project.stocks.length > 6 ||
       !project.stocks.every(stock => validStock(stock, 1000)) ||
       new Set([project.base.id, ...project.stocks.map(stock => stock.id)]).size !== project.stocks.length + 1 ||
       !Array.isArray(project.regions) || project.regions.length > 40 ||
       !finite(project.clearance, -.3, 1) || !finite(project.depth, .1, 50) ||
       !['laser', 'cnc'].includes(project.mode) || typeof project.guide !== 'boolean') throw Error('Choose a valid InlayFit project.');
+  if (project.panelOutline !== undefined) {
+    const paths = project.panelOutline;
+    if (!Array.isArray(paths) || !paths.length || paths.length > 20000 ||
+      !paths.every(r => Array.isArray(r) && r.length >= 3 && r.every(p => p &&
+        finite(p.X, -.001, project.base.width + .001) && finite(p.Y, -.001, project.base.height + .001))) ||
+      paths.reduce((sum,r)=>sum+r.length,0)>200000) throw Error('Invalid panel outline.');
+  }
   for (const region of project.regions) {
     if (!region || !region.shape || region.shape.type !== 'shape' || !project.stocks.some(stock => stock.id === region.stockId) ||
         !finite(region.stockX, -1000, 2000) || !finite(region.stockY, -1000, 2000) ||
@@ -108,7 +116,7 @@ export function validateInlayProject(project: InlayProject): InlayProject {
   }
   // Reuse CutCharm's validation for shape parameters and imported paths. Photo
   // data is validated separately and stays outside the shape payload.
-  const shapes = validateProject(initial(project.regions.map(region => region.shape))).woods[0].layers as ShapeLayer[];
+  const shapes = validateProject(initial(project.regions.map(region => region.shape)), project.panelOutline ? 2400 : 400).woods[0].layers as ShapeLayer[];
   if (shapes.some(shape => !/^[a-z0-9-]{1,60}$/i.test(shape.id))) throw Error('The project contains an invalid region.');
   return { ...project, regions: project.regions.map((region, index) => ({ ...region, shape: shapes[index] })) };
 }

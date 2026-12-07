@@ -1,0 +1,6 @@
+button.shape-trash {
+  display: inline-grid; place-items: center; flex: none; width: 28px; min-height: 28px;
+  padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--muted);
+  cursor: pointer;
+}
+button.shape-trash:is(:hover, :focus-visible) { color: var(--cut, #a33736); }

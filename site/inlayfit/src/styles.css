@@ -52,7 +52,8 @@
 .inlayfit .seed-control { display: grid; grid-template-columns: minmax(0, 1fr) 32px; align-items: end; gap: 5px; }
 .inlayfit .seed-control button { height: 32px; cursor: pointer; color: var(--ink); background: var(--surface); border: 1px solid var(--frame); border-radius: 5px; }
 .inlay-list { display: grid; gap: 4px; min-width: 0; }
-.inlay-list button {
+.inlay-region-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; }
+.inlay-list button:not(.shape-trash) {
   display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 34px; padding: 4px 8px; text-align: left;
   font: inherit; color: var(--ink); border: 1px solid var(--frame); border-radius: 4px; background: var(--surface); cursor: pointer;
 }
@@ -95,15 +96,23 @@
 .inlay-stage--stock .inlay-part { stroke: #f9f2d5; stroke-width: 1.3; }
 .inlay-stage--cut .inlay-part, .inlay-cut { stroke: var(--inlay-cut); stroke-width: 1.1; }
 .inlay-stage--cut .inlay-part { cursor: pointer; }
-.inlay-stage .inlay-part.is-selected { stroke: #40a894; stroke-width: 2; }
+.inlay-stage:not(.inlay-stage--design) .inlay-part.is-selected { stroke: #40a894; stroke-width: 2; }
+.inlay-selection-hit, .inlay-selection-edge { cursor: move; }
+.inlay-selection-edge { fill: none; stroke: transparent; stroke-width: 10px; pointer-events: stroke; }
+.inlay-selection-outline { filter: drop-shadow(0 0 .4px var(--sheet)); fill: none; stroke: var(--inlay-accent); stroke-width: 2px; }
+.inlay-selection-box { fill: none; stroke: var(--inlay-accent); stroke-width: 1px; stroke-dasharray: 4 3; }
+[data-design-handle="rotate"] { cursor: grab; }
+[data-design-handle="resize"] { cursor: nwse-resize; }
 .inlay-rotation-stem { stroke: var(--inlay-accent); stroke-width: 1.5; }
 .inlay-rotation-grip { fill: var(--sheet); stroke: var(--inlay-accent); stroke-width: 2; }
 .inlay-rotation-icon { fill: none; stroke: var(--inlay-accent); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.inlay-rotation-hit { fill: none; stroke: transparent; stroke-width: 36; stroke-linecap: round; }
+.inlay-resize-hit, .inlay-rotation-hit { fill: none; stroke: transparent; stroke-width: 36; stroke-linecap: round; }
+.inlay-resize-hit, [data-design-handle] .inlay-rotation-hit { stroke-width: 20; }
 [data-stock-rotation] { cursor: grab; }
 [data-stock-rotation]:active { cursor: grabbing; }
 @media (pointer: coarse) {
   .inlay-rotation-hit { stroke-width: 44; }
+  .inlay-resize-hit, [data-design-handle] .inlay-rotation-hit { stroke-width: 28; }
   .inlay-rotation-grip { stroke-width: 3; }
 }
 .fit-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
@@ -137,3 +146,5 @@
   .fit-sheets { align-content: start; padding: 10px; gap: 6px; }
   .fit-stage { min-height: auto; }
 }
+
+.panel-link-status { padding: .45rem 1rem; background: var(--label); color: var(--ink); }

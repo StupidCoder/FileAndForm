@@ -16,24 +16,25 @@ function openDb() {
   return database;
 }
 
-export async function restoreInlay(): Promise<{ project?: InlayProject; profiles: FitProfile[]; projectInvalid: boolean }> {
+export async function restoreInlay(key = 'current', session?: string): Promise<{ project?: InlayProject; profiles: FitProfile[]; projectInvalid: boolean }> {
   const db = await openDb();
-  const values = await new Promise<{ project?: InlayProject; profiles?: FitProfile[] } | undefined>((resolve, reject) => {
-    const request = db.transaction('workspace').objectStore('workspace').get('current');
+  const values = await new Promise<{ project?: InlayProject; profiles?: FitProfile[]; session?: string } | undefined>((resolve, reject) => {
+    const request = db.transaction('workspace').objectStore('workspace').get(key);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+  if (session !== values?.session) return {project:undefined,profiles:[],projectInvalid:false};
   let project: InlayProject | undefined;
   try { if (values?.project) project = validateInlayProject(values.project); }
   catch { /* Keep the previous copy in storage until there are new edits. */ }
   return { project, profiles: Array.isArray(values?.profiles) ? values.profiles : [], projectInvalid: !!values?.project && !project };
 }
 
-export async function saveInlay(project: InlayProject, profiles: FitProfile[]) {
+export async function saveInlay(project: InlayProject, profiles: FitProfile[], key = 'current', session?:string) {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction('workspace', 'readwrite');
-    transaction.objectStore('workspace').put({ project, profiles }, 'current');
+    transaction.objectStore('workspace').put({ project, profiles, session }, key);
     transaction.oncomplete = () => resolve();
     transaction.onabort = () => reject(transaction.error);
   });

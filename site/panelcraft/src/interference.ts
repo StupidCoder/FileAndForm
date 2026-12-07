@@ -7,9 +7,10 @@ type Solid = {part: Part; paths: Paths; world: Matrix4};
 const tolerance = 0.01; // Faces may touch at an organizer corner.
 function worldBox(s: Solid) {
   const b = bounds(s.paths);
-  return new Box3(new Vector3(b.x, b.y, -s.part.thickness), new Vector3(b.x + b.w, b.y + b.h, 0)).applyMatrix4(
-    s.world
-  );
+  return new Box3(
+    new Vector3(b.x, b.y, -s.part.thickness),
+    new Vector3(b.x + b.w, b.y + b.h, 0)
+  ).applyMatrix4(s.world);
 }
 function triangles(paths: Paths) {
   return components(paths).flatMap((rings) => {
@@ -65,6 +66,7 @@ function prismOverlap(triangle: Vector2[], transform: Matrix4, thickness: number
   return hull.length >= 3 && boolean([hull], other.paths, 'intersection').length > 0;
 }
 export function interferences(pieces: Solid[]) {
+  const reported = new Set<string>();
   const found: {a: string; b: string}[] = [],
     boxes = pieces.map(worldBox);
   const cached = new Map<Solid, Vector2[][]>();
@@ -72,15 +74,27 @@ export function interferences(pieces: Solid[]) {
     for (let j = i + 1; j < pieces.length; j++) {
       let a = pieces[i],
         b = pieces[j];
-      if (a.part.parent === b.part.id || b.part.parent === a.part.id) continue;
+      if (
+        a.part.id === b.part.id ||
+        a.part.parent === b.part.id ||
+        b.part.parent === a.part.id ||
+        a.part.opposite === b.part.id ||
+        b.part.opposite === a.part.id
+      )
+        continue;
       const overlap = boxes[i].clone().intersect(boxes[j]).getSize(new Vector3());
       if (Math.min(overlap.x, overlap.y, overlap.z) <= tolerance) continue;
-      if (a.paths.reduce((n, r) => n + r.length, 0) > b.paths.reduce((n, r) => n + r.length, 0)) [a, b] = [b, a];
+      const pair = JSON.stringify([a.part.id, b.part.id].sort());
+      if (reported.has(pair)) continue;
+      if (a.paths.reduce((n, r) => n + r.length, 0) > b.paths.reduce((n, r) => n + r.length, 0))
+        [a, b] = [b, a];
       const tris = cached.get(a) ?? triangles(a.paths);
       cached.set(a, tris);
       const relative = b.world.clone().invert().multiply(a.world);
-      if (tris.some((tri) => prismOverlap(tri, relative, a.part.thickness, b)))
+      if (tris.some((tri) => prismOverlap(tri, relative, a.part.thickness, b))) {
         found.push({a: a.part.id, b: b.part.id});
+        reported.add(pair);
+      }
     }
   return found;
 }

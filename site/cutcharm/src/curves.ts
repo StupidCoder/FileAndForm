@@ -40,3 +40,17 @@ export function taperedStroke(path: Point[], startWidth: number, endWidth: numbe
     return [...path.map((_, i) => point(i, 0)), ...cap(path.length - 1, 0),
         ...path.map((_, i) => point(i, Math.PI)).reverse(), ...cap(0, Math.PI)];
 }
+
+const midpoint = (a: Point, b: Point) => ({ X: (a.X + b.X) / 2, Y: (a.Y + b.Y) / 2 });
+
+export function flattenCubic(path: Point[], start: Point, a: Point, b: Point, end: Point, toleranceSquared: number) {
+    if (Math.max(distanceSquaredToSegment(a, start, end), distanceSquaredToSegment(b, start, end)) <= toleranceSquared) {
+        path.push(end);
+        return;
+    }
+    const ab = midpoint(a, b), left = midpoint(start, a), right = midpoint(b, end);
+    const leftControl = midpoint(left, ab), rightControl = midpoint(ab, right);
+    const middle = midpoint(leftControl, rightControl);
+    flattenCubic(path, start, left, leftControl, middle, toleranceSquared);
+    flattenCubic(path, middle, rightControl, right, end, toleranceSquared);
+}

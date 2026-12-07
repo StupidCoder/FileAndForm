@@ -68,6 +68,7 @@ export const PACKED_SHAPES = ['star', 'circle', 'square', 'heart'] as const;
 export type PackedShape = typeof PACKED_SHAPES[number];
 
 interface LayerBase {
+    cornerRadius?: number;
     id: string;
     name: string;
     visible: boolean;
@@ -317,7 +318,7 @@ export function parseProject(text: string): Project {
     return validateProject(JSON.parse(text));
 }
 
-export function validateProject(saved: Project | SingleWoodProject): Project {
+export function validateProject(saved: Project | SingleWoodProject, positionLimit = 400): Project {
     if (!saved || (saved.version !== 2 && saved.version !== 3))
         throw Error('Choose a project saved in the shape editor.');
     let p: Project;
@@ -370,8 +371,9 @@ export function validateProject(saved: Project | SingleWoodProject): Project {
     for (const l of layers) {
         if (!l || typeof l.id !== 'string' || typeof l.name !== 'string' || typeof l.visible !== 'boolean')
             throw Error('Invalid layer.');
-        finite(l.x, -400, 400);
-        finite(l.y, -400, 400);
+        finite(l.x, -positionLimit, positionLimit);
+        finite(l.y, -positionLimit, positionLimit);
+        if (l.cornerRadius !== undefined) finite(l.cornerRadius, 0, 1200);
         finite(l.rotation, -360, 360);
         if (l.type === 'shape') {
             finite(l.size, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE);

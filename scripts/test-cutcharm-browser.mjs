@@ -339,6 +339,13 @@ try {
   await page.screenshot({ path: 'test-results/cutcharm-layer-menu.png' });
   await duplicateCircle.click();
   await expect(stack.first()).toHaveText('Circle copy');
+  await field('Corner radius (mm)').fill('1.5');
+  await field('Corner radius (mm)').blur();
+  await button('Delete Circle').click();
+  await expect(stack).toHaveText(['Circle copy']);
+  await expect(field('Corner radius (mm)')).toHaveValue('1.5');
+  await button('Undo').click();
+  await expect(stack).toHaveCount(2);
   await button('Actions for Circle copy').click();
   await page.getByRole('menuitem', { name: 'Delete shape', exact: true }).click();
   await expect(stack).toHaveText(['Circle']);
