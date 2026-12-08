@@ -772,13 +772,57 @@ try {
   for (const [x, y] of [
     [-25, 10],
     [0, 20],
-    [25, 10],
+    [25, -10],
+    [34, 30],
   ]) {
     const at = await atPoint(drawing, x, y);
     await page.mouse.click(at.x, at.y);
   }
   await button('Finish open line').click();
-  const middle = page.locator('.panel-anchor').nth(1);
+  const anchors = page.locator('.panel-anchor');
+  const middle = anchors.nth(1);
+  async function anchorPosition(index) {
+    return anchors.nth(index).evaluate(el => {
+      const p = new DOMPoint(el.cx.baseVal.value, el.cy.baseVal.value).matrixTransform(el.getScreenCTM());
+      return {x: p.x, y: p.y};
+    });
+  }
+  async function expectAnchor(index, target) {
+    await expect.poll(async () => {
+      const p = await anchorPosition(index);
+      return Math.hypot(p.x - target.x, p.y - target.y);
+    }).toBeLessThan(0.5);
+  }
+  const [first, moving, third, fourth] = await Promise.all([0, 1, 2, 3].map(anchorPosition));
+  const guides = page.locator('.vertex-snap-guide');
+  await page.mouse.move(moving.x, moving.y);
+  await page.mouse.down();
+  // Square both edges in one movement, before acquiring any other point.
+  await page.mouse.move(first.x + 2, third.y - 2);
+  await expectAnchor(1, {x: first.x, y: third.y});
+  await expect(guides.locator('line')).toHaveCount(2);
+  await page.mouse.move(fourth.x + 2, fourth.y + 2);
+  await expectAnchor(1, fourth);
+  await page.mouse.move(first.x + 2, fourth.y + 2);
+  await expectAnchor(1, {x: first.x, y: fourth.y});
+  await page.mouse.move(fourth.x + 2, fourth.y - 25);
+  await expectAnchor(1, {x: fourth.x, y: fourth.y - 25});
+  await page.mouse.up();
+  await expect(guides).toHaveCount(0);
+  await button('Undo').click();
+  await expectAnchor(1, moving);
+
+  // Click to one side of the segment and verify insertion at its perpendicular projection.
+  const projected = {x: first.x * 0.6 + moving.x * 0.4, y: first.y * 0.6 + moving.y * 0.4};
+  const edgeLength = Math.hypot(moving.x - first.x, moving.y - first.y);
+  await page.mouse.dblclick(projected.x - 3 * (moving.y - first.y) / edgeLength,
+    projected.y + 3 * (moving.x - first.x) / edgeLength);
+  await expect(anchors).toHaveCount(5);
+  // MouseEvent client coordinates are rounded to whole CSS pixels for double-clicks.
+  const inserted = await anchorPosition(1);
+  assert.ok(Math.hypot(inserted.x - projected.x, inserted.y - projected.y) < 1.5);
+  await button('Undo').click();
+  await expect(anchors).toHaveCount(4);
   await middle.click();
   await field('Smooth point').check();
   const tang = page.locator('.panel-tangent').last();

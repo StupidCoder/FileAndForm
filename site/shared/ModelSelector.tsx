@@ -2,6 +2,7 @@ import type { FillColors } from './artwork-shape';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Quaternion, Vector3 } from 'three';
 import { ImportDialog } from './ImportDialog';
+import { SeedButton } from './SeedButton';
 import { NumberField } from './NumberField';
 import { PickerStrip } from './PickerStrip';
 import { useTraceControls, type TracedArtwork, type VectorizationSettings } from './TraceDialog';
@@ -64,7 +65,11 @@ function PrimitiveControls({ primitive, onChange, t }: {
     </div>}
     {isProceduralSolid(id) && proceduralControls[id].map(control =>
       <div key={control.key}>{control.key === 'terrainSeed'
-        ? field(control.key, control.label, control.min, control.max, control.step)
+        ? <div className="seed-control">
+            {field(control.key, control.label, control.min, control.max, control.step)}
+            <SeedButton value={parameters.terrainSeed ?? control.value} max={control.max} label={t('Randomize seed')}
+              onChange={terrainSeed => onChange({ ...parameters, terrainSeed })}/>
+          </div>
         : slider(control.key, control.label, control.min, control.max, control.step)}</div>)}
     {id === 'twisted-loft' && <p className="hint">{t('Set wall thickness to 0 for a solid loft.')}</p>}
   </div>;

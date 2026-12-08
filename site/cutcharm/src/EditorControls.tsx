@@ -1,3 +1,4 @@
+import { SeedButton } from '../../shared/SeedButton';
 import {TrashButton} from '../../shared/TrashButton';
 import { t } from './i18n';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
@@ -53,14 +54,7 @@ function SeedControl({ value, onChange, label = 'Random seed', action = 'Randomi
 }) {
     return <div className="seed-control">
         <Num label={t(label)} min={0} max={0xffffffff} value={value} onChange={seed => onChange(Math.round(seed))}/>
-        <button type="button" aria-label={t(action)} title={t(action)} onClick={() => {
-            const [seed] = crypto.getRandomValues(new Uint32Array(1));
-            onChange(seed === value ? (seed + 1) >>> 0 : seed);
-        }}><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-            <rect x="2" y="2" width="16" height="16" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5"/>
-            <circle cx="6" cy="6" r="1.25"/><circle cx="14" cy="6" r="1.25"/><circle cx="10" cy="10" r="1.25"/>
-            <circle cx="6" cy="14" r="1.25"/><circle cx="14" cy="14" r="1.25"/>
-        </svg></button>
+        <SeedButton value={value} max={0xffffffff} label={t(action)} onChange={onChange}/>
     </div>;
 }
 export type LayerDrop = { woodId: string; layerId?: string; after: boolean };
@@ -369,11 +363,15 @@ export function ProceduralShapeFields({ layer, onChange }: { layer: ShapeLayer; 
             onChange={e => onChange({ ...layer, ghostFace: e.currentTarget.checked })}/>{t("Face cutouts")}</label>}
         {layer.shape === 'gingerbread-man' && <label className="check"><input type="checkbox" checked={layer.gingerbreadIcing ?? true}
             onChange={e => onChange({ ...layer, gingerbreadIcing: e.currentTarget.checked })}/>{t("Icing cutouts")}</label>}
-        {layer.shape === 'clover' && <label className="field"><span>{t("Leaflets")}</span>
-            <select value={layer.cloverLeaflets ?? 3} onChange={e => onChange({ ...layer, cloverLeaflets: e.currentTarget.value === '4' ? 4 : 3 })}>
-                <option value="3">3</option><option value="4">4</option>
-            </select>
-        </label>}
+        {layer.shape === 'clover' && <>
+            <label className="field"><span>{t("Leaflets")}</span>
+                <select value={layer.cloverLeaflets ?? 3} onChange={e => onChange({ ...layer, cloverLeaflets: e.currentTarget.value === '4' ? 4 : 3 })}>
+                    <option value="3">3</option><option value="4">4</option>
+                </select>
+            </label>
+            <label className="check"><input type="checkbox" checked={layer.cloverStem ?? true}
+                onChange={e => onChange({ ...layer, cloverStem: e.currentTarget.checked })}/>{t("Add stem")}</label>
+        </>}
         {layer.shape === 'flower' && <Num label={t("Petal rings")} min={1} max={3} value={layer.flowerRings ?? DEFAULT_FLOWER_RINGS}
             onChange={rings => onChange({ ...layer, flowerRings: Math.round(rings) })}/>}
         {layer.shape === 'butterfly' && <label className="check"><input type="checkbox" checked={layer.butterflyAntennae ?? true}

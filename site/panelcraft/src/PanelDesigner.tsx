@@ -23,9 +23,10 @@ import {
   type Anchor,
 } from './panelDesign';
 import {t} from './i18n';
+import {insertVertex} from './insertVertex';
+import {snapVertex, vertexSnapTargets, type NodeIndex, type VertexGuide} from './vertexSnap';
 
 const ShapePicker = lazy(() => import('../../shared/ShapePicker'));
-type NodeIndex = {ring: number; index: number};
 function local(e: PointerEvent<SVGElement>, g: SVGGElement) {
   const pos = new DOMPoint(e.clientX, e.clientY).matrixTransform(g.getScreenCTM()!.inverse());
   return {X: pos.x, Y: pos.y};
@@ -51,6 +52,7 @@ function ShapeHandles({
   shape,
   chosen,
   editNodes,
+  snapShapes,
   node,
   pick,
   commit,
@@ -60,6 +62,7 @@ function ShapeHandles({
   shape: PanelShape;
   chosen: boolean;
   editNodes: boolean;
+  snapShapes?: PanelShape[];
   node: NodeIndex;
   pick: (node?: NodeIndex) => void;
   commit: (s: PanelShape) => void;
@@ -67,6 +70,7 @@ function ShapeHandles({
   unit: number;
 }) {
   const group = useRef<SVGGElement>(null);
+  const [guide, setGuide] = useState<VertexGuide | null>(null);
   const drag = useRef<{
     start: Point;
     shape: PanelShape;
@@ -74,6 +78,8 @@ function ShapeHandles({
     handle?: number;
     pointer: number;
     grip?: Grip;
+    snap?: ReturnType<typeof vertexSnapTargets>;
+    reference?: Point;
   } | null>(null);
   const shown = shape;
   const box = bounds(rawLocalContours(shown));
@@ -81,7 +87,16 @@ function ShapeHandles({
     if (e.button !== 0 || !e.isPrimary || e.shiftKey || drag.current) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = {start: local(e, group.current!), shape, node: at, handle, grip, pointer: e.pointerId};
+    const snap = at && !handle && snapShapes ? vertexSnapTargets(snapShapes, shape, at) : undefined;
+    drag.current = {
+      start: local(e, group.current!),
+      shape,
+      node: at,
+      handle,
+      grip,
+      pointer: e.pointerId,
+      snap,
+    };
     pick(at);
   }
   function moved(e: PointerEvent<SVGElement>) {
@@ -114,17 +129,43 @@ function ShapeHandles({
     }
     if (d.node) {
       const a = d.shape.contours[d.node.ring][d.node.index];
-      const angle = (-d.shape.rotation * Math.PI) / 180;
-      const x = dx * Math.cos(angle) - dy * Math.sin(angle),
-        y = dx * Math.sin(angle) + dy * Math.cos(angle);
-      if (d.handle) {
-        const t = tangentAt(d.shape.contours[d.node.ring], d.node.index, d.shape.open);
-        return replacePoint(d.shape, d.node, {...a, tangent: {X: t.X + x * d.handle, Y: t.Y + y * d.handle}});
+      let delta = {X: dx, Y: dy};
+      if (d.snap) {
+        const {origin, targets, neighbors} = d.snap;
+        const matrix = group.current!.getScreenCTM()!;
+        const snapped = snapVertex(
+          {X: origin.X + dx, Y: origin.Y + dy},
+          targets,
+          neighbors,
+          d.reference,
+          1 / Math.hypot(matrix.a, matrix.b)
+        );
+        d.reference = snapped.reference;
+        setGuide(snapped.guide);
+        delta = {X: snapped.position.X - origin.X, Y: snapped.position.Y - origin.Y};
       }
-      return replacePoint(d.shape, d.node, {...a, X: a.X + x, Y: a.Y + y});
+      const offset = turn(delta, -d.shape.rotation);
+      if (d.handle) {
+        const ring = d.shape.contours[d.node.ring];
+        const old = tangentAt(ring, d.node.index, d.shape.open, d.handle);
+        const tangent = {X: old.X + offset.X * d.handle, Y: old.Y + offset.Y * d.handle};
+        if (!a.incomingTangent) return replacePoint(d.shape, d.node, {...a, tangent});
+        const other = tangentAt(ring, d.node.index, d.shape.open, -d.handle);
+        const length = Math.hypot(old.X, old.Y);
+        const ratio = length ? Math.hypot(other.X, other.Y) / length : 1;
+        const linked = {X: tangent.X * ratio, Y: tangent.Y * ratio};
+        return replacePoint(d.shape, d.node, {
+          ...a,
+          tangent: d.handle > 0 ? tangent : linked,
+          incomingTangent: d.handle < 0 ? tangent : linked,
+        });
+      }
+      return replacePoint(d.shape, d.node, {...a, X: a.X + offset.X, Y: a.Y + offset.Y});
     }
     return {...d.shape, stockContour: undefined, x: d.shape.x + dx, y: d.shape.y + dy};
   }
+  const editingContour = chosen && editNodes;
+  const outline = pathData(editingContour ? rawLocalContours(shown) : localContours(shown), !shown.open);
   const selectedAnchor = shown.contours[node.ring]?.[node.index];
   return (
     <g
@@ -138,16 +179,19 @@ function ShapeHandles({
         const end = local(e, group.current!);
         if (Math.hypot(end.X - d.start.X, end.Y - d.start.Y) > 0.01) commit(moved(e));
         drag.current = null;
+        setGuide(null);
         preview(null);
       }}
-      onPointerCancel={() => {
+      onPointerCancel={(e) => {
+        if (drag.current?.pointer !== e.pointerId) return;
         drag.current = null;
+        setGuide(null);
         preview(null);
       }}
     >
       <g transform={`translate(${shown.x} ${shown.y}) rotate(${shown.rotation})`}>
         <path
-          d={pathData(localContours(shown), !shown.open)}
+          d={outline}
           className={chosen ? 'panel-selected-outline' : 'panel-shape-handle'}
           data-shape={shape.id}
           fill="transparent"
@@ -161,6 +205,29 @@ function ShapeHandles({
         >
           <title>{t(shape.name)}</title>
         </path>
+        {editingContour && (
+          <path
+            d={outline}
+            fill="none"
+            stroke="transparent"
+            strokeWidth={14}
+            pointerEvents="stroke"
+            vectorEffect="non-scaling-stroke"
+            onPointerDown={(e) => {
+              if (e.button === 0 && !e.shiftKey) e.stopPropagation();
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              const matrix = e.currentTarget.getScreenCTM()!;
+              const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+              const result = insertVertex(shape, {X: p.x, Y: p.y}, 7 / Math.hypot(matrix.a, matrix.b));
+              if (result && validDesign([result.shape])) {
+                commit(result.shape);
+                pick(result.node);
+              }
+            }}
+          />
+        )}
         {chosen && !editNodes && (
           <g className="shape-transforms">
             <rect
@@ -229,7 +296,7 @@ function ShapeHandles({
           editNodes &&
           selectedAnchor?.smooth &&
           [-1, 1].map((sign) => {
-            const v = tangentAt(shown.contours[node.ring], node.index, shown.open);
+            const v = tangentAt(shown.contours[node.ring], node.index, shown.open, sign);
             const x = selectedAnchor.X + sign * v.X,
               y = selectedAnchor.Y + sign * v.Y;
             return (
@@ -275,6 +342,23 @@ function ShapeHandles({
             ))
           )}
       </g>
+      {guide && (
+        <g className="vertex-snap-guide" pointerEvents="none" fill="none" stroke="var(--accent)">
+          {guide.references.map((p, index) => (
+            <g key={index}>
+              <line
+                x1={p.X}
+                y1={p.Y}
+                x2={guide.position.X}
+                y2={guide.position.Y}
+                vectorEffect="non-scaling-stroke"
+                strokeDasharray="4 3"
+              />
+              <circle cx={p.X} cy={p.Y} r={guide.radius} vectorEffect="non-scaling-stroke" />
+            </g>
+          ))}
+        </g>
+      )}
     </g>
   );
 }
@@ -682,7 +766,12 @@ export function PanelDesigner({
               </div>
               {nodes && anchor && ring && (
                 <>
-                  <p>{t('Drag a point to reshape the contour.')}</p>
+                  <p>
+                    {t('Double-click an edge to add a point.')}{' '}
+                    {t(
+                      'Drag to straighten either adjoining edge. Touch another point to align with it horizontally or vertically.'
+                    )}
+                  </p>
                   <label className="mount-toggle">
                     <input
                       type="checkbox"
@@ -803,6 +892,7 @@ export function PanelDesigner({
             shape={shape}
             chosen
             editNodes={nodes}
+            snapShapes={shapes.filter((s) => s.operation !== 'score' || s.face === face)}
             node={node}
             pick={(at) => {
               if (at) setNode(at);

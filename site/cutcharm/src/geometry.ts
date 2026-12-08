@@ -190,7 +190,7 @@ function rawLocalOutline(l: ShapeLayer): Paths {
         case 'leaf': return fit([leafOutline(l.leafStyle ?? 'smooth', l.leafSeed ?? 0)], l.size);
         case 'christmas-tree': return fit([l.treeStyle === 'detailed' ? detailedChristmasTree(l.treeSeed ?? 0, l.treeTrunk ?? false) : classicChristmasTree], l.size);
         case 'egg': return fit([egg()], l.size);
-        case 'clover': return boolean(fit(cloverParts(l.cloverLeaflets ?? 3, l.shapeSeed ?? 0), l.size).map(solid));
+        case 'clover': return boolean(fit(cloverParts(l.cloverLeaflets ?? 3, l.shapeSeed ?? 0, l.cloverStem ?? true), l.size).map(solid));
         case 'cloud': return boolean(fit(cloudParts(Math.round(l.cloudPuffs ?? DEFAULT_CLOUD_PUFFS),
             l.cloudFlatBase ?? false, l.shapeSeed ?? 0), l.size).map(solid));
         case 'tree': {

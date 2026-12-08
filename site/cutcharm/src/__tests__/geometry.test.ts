@@ -266,7 +266,7 @@ describe('shape layers', () => {
         const saved = parseProject(JSON.stringify(project([{ ...star, points: 6 }])));
         expect(layerOutline(saved.woods[0].layers[0])[0]).toHaveLength(12);
         expect(shapeLayer('polygon').points).toBe(6);
-        expect(shapeLayer('gear').points).toBe(6);
+        expect(shapeLayer('gear')).toMatchObject({ points: 8, depth: .7, toothWallAngle: 15 });
     });
 
     it.each([
@@ -308,7 +308,7 @@ describe('shape layers', () => {
 
     it('saves seeded Christmas tree silhouettes and preserves the classic tree geometry', () => {
         const tree = { ...shapeLayer('christmas-tree'), size: 90 };
-        const classic = layerOutline(tree);
+        const classic = layerOutline({ ...tree, treeStyle: undefined, treeTrunk: undefined });
         expect(layerOutline({ ...tree, treeStyle: 'classic', treeSeed: 17 })).toEqual(classic);
 
         const outlines = [0, 17, 0xffffffff].map(treeSeed => {
@@ -334,7 +334,7 @@ describe('shape layers', () => {
         const p = parseProject(JSON.stringify(project([{ ...tree, treeTrunk: true }])));
         const outline = layerOutline(p.woods[0].layers[0]);
         const result = compile(p);
-        const bare = bounds(layerOutline(tree));
+        const bare = bounds(layerOutline({ ...tree, treeTrunk: false }));
         const b = bounds(outline);
         const bottom = outline[0].filter(point => point.Y === b.y + b.h);
         expect(result.parts).toHaveLength(1);
@@ -407,7 +407,7 @@ describe('shape layers', () => {
     });
 
     it('preserves the tooth profile and rotation of a saved gear without the new settings', () => {
-        const gear = { ...shapeLayer('gear'), gearToothAtTop: undefined, points: 7, depth: .72 };
+        const gear = { ...shapeLayer('gear'), gearToothAtTop: undefined, toothWallAngle: undefined, points: 7, depth: .72 };
         const saved = parseProject(JSON.stringify(project([gear])));
         const [outline] = layerOutline(saved.woods[0].layers[0]);
         expect(outline).toHaveLength(gear.points * 4);

@@ -10,7 +10,7 @@ export const operations = {
   score: 'Score outline',
 } as const;
 export type Operation = keyof typeof operations;
-export type Anchor = Point & {smooth?: boolean; tangent?: Point};
+export type Anchor = Point & {smooth?: boolean; tangent?: Point; incomingTangent?: Point};
 export interface PanelShape {
   id: string;
   name: string;
@@ -48,13 +48,30 @@ export function createPanelShape(
   };
 }
 
-// Smooth anchors have mirrored Bézier handles. Until dragged, their tangent
-// follows the neighboring anchors so moving a point keeps the curve smooth.
-export function tangentAt(r: Anchor[], i: number, open = false): Point {
+// Handles are mirrored by default. Splitting a curve can give the incoming handle a different length.
+export function tangentAt(r: Anchor[], i: number, open = false, side = 1): Point {
   const a = r[i];
+  if (side < 0 && a.incomingTangent) return a.incomingTangent;
   const prev = r[i - 1] ?? (open ? a : r[r.length - 1]);
   const next = r[i + 1] ?? (open ? a : r[0]);
   return a.tangent ?? {X: (next.X - prev.X) / 6, Y: (next.Y - prev.Y) / 6};
+}
+export function segmentControls(
+  ring: Anchor[],
+  index: number,
+  open: boolean
+): [Point, Point, Point, Point] {
+  const next = (index + 1) % ring.length;
+  const a = ring[index],
+    b = ring[next];
+  const outgoing = tangentAt(ring, index, open),
+    incoming = tangentAt(ring, next, open, -1);
+  return [
+    a,
+    a.smooth ? {X: a.X + outgoing.X, Y: a.Y + outgoing.Y} : a,
+    b.smooth ? {X: b.X - incoming.X, Y: b.Y - incoming.Y} : b,
+    b,
+  ];
 }
 export function localContours(shape: PanelShape): Paths {
   return roundCorners(rawLocalContours(shape), shape.cornerRadius, !shape.open);
@@ -70,19 +87,8 @@ export function rawLocalContours(shape: PanelShape): Paths {
     const sampled: Point[] = [r[0]];
     const count = shape.open ? r.length - 1 : r.length;
     for (let i = 0; i < count; i++) {
-      const j = (i + 1) % r.length;
-      const a = r[i],
-        b = r[j],
-        ta = tangentAt(r, i, shape.open),
-        tb = tangentAt(r, j, shape.open);
-      flattenCubic(
-        sampled,
-        a,
-        a.smooth ? {X: a.X + ta.X, Y: a.Y + ta.Y} : a,
-        b.smooth ? {X: b.X - tb.X, Y: b.Y - tb.Y} : b,
-        b,
-        0.03 ** 2
-      );
+      const [a, b, c, d] = segmentControls(r, i, !!shape.open);
+      flattenCubic(sampled, a, b, c, d, 0.03 ** 2);
     }
     if (!shape.open) sampled.pop();
     return sampled;
@@ -155,6 +161,9 @@ export function resizeShape(shape: PanelShape, sx: number, sy: number): PanelSha
         ...a,
         X: a.X * sx,
         Y: a.Y * sy,
+        ...(a.incomingTangent
+          ? {incomingTangent: {X: a.incomingTangent.X * sx, Y: a.incomingTangent.Y * sy}}
+          : {}),
         ...(a.tangent ? {tangent: {X: a.tangent.X * sx, Y: a.tangent.Y * sy}} : {}),
       }))
     ),
@@ -218,6 +227,8 @@ export function validDesign(shapes: PanelShape[]) {
                 p &&
                 coord(p.X) &&
                 coord(p.Y) &&
+                (p.incomingTangent === undefined ||
+                  (p.incomingTangent && coord(p.incomingTangent.X) && coord(p.incomingTangent.Y))) &&
                 (p.tangent === undefined || (p.tangent && coord(p.tangent.X) && coord(p.tangent.Y))) &&
                 (p.smooth === undefined || typeof p.smooth === 'boolean')
             )

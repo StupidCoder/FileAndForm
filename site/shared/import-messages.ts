@@ -64,6 +64,7 @@ export const importMessages = {
     "Wall thickness (%)": "Wandstärke (%)",
     "Set wall thickness to 0 for a solid loft.": "Setze die Wandstärke für einen massiven Körper auf 0.",
     "Seed": "Startwert",
+    "Randomize seed": "Neuen Startwert würfeln",
     "Peaks": "Gipfel",
     "Ridges (%)": "Grate (%)",
     "Flatten edges (%)": "Ränder abflachen (%)",

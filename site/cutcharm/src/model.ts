@@ -148,6 +148,7 @@ export interface ShapeLayer extends LayerBase, ShapeFill {
     ghostFace?: boolean;
     gingerbreadIcing?: boolean;
     cloverLeaflets?: 3 | 4;
+    cloverStem?: boolean;
     flowerRings?: number;
     butterflyAntennae?: boolean;
     cloudPuffs?: number;
@@ -272,8 +273,11 @@ function layerBase(name: string): LayerBase {
 export function shapeLayer(shape: Shape): ShapeLayer {
     return {
         ...layerBase(label(shape)), type: 'shape', shape, size: 65, aspect: shape === 'circle' ? 1 : .65,
-        points: shape === 'star' ? 5 : 6, depth: .55,
-        uniformScaling: shape === 'circle' || shape === 'rectangle' ? true : undefined,
+        points: shape === 'star' ? 5 : shape === 'gear' ? 8 : 6, depth: shape === 'gear' ? .7 : .55,
+        toothWallAngle: shape === 'gear' ? 15 : undefined,
+        treeStyle: shape === 'christmas-tree' ? 'detailed' : undefined,
+        treeTrunk: shape === 'christmas-tree' ? true : undefined,
+        uniformScaling: shape === 'circle' || shape === 'rectangle' ? false : undefined,
         gearToothAtTop: shape === 'gear' ? true : undefined,
         leafStyle: shape === 'leaf' ? 'smooth' : undefined,
         design: 'solid', border: 3, pattern: 'none', count: 8, width: 2, turns: .75,
@@ -426,6 +430,7 @@ export function validateProject(saved: Project | SingleWoodProject, positionLimi
             if (l.shapeSeed !== undefined && !validSeed(l.shapeSeed)) throw Error('Invalid shape seed.');
             if (l.ghostFace !== undefined && typeof l.ghostFace !== 'boolean') throw Error('Invalid ghost face setting.');
             if (l.gingerbreadIcing !== undefined && typeof l.gingerbreadIcing !== 'boolean') throw Error('Invalid gingerbread icing setting.');
+            if (l.cloverStem !== undefined && typeof l.cloverStem !== 'boolean') throw Error('Invalid clover stem setting.');
             if (l.cloverLeaflets !== undefined && l.cloverLeaflets !== 3 && l.cloverLeaflets !== 4) throw Error('Invalid clover leaflet count.');
             if (l.flowerRings !== undefined) finite(l.flowerRings, 1, 3);
             if (l.butterflyAntennae !== undefined && typeof l.butterflyAntennae !== 'boolean') throw Error('Invalid antennae setting.');

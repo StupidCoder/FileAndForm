@@ -43,20 +43,18 @@ and leave at any step with **×** or **Escape**.
 - Open **⋯** on the selected row for **Duplicate shape**, **Delete shape**, or
   **Delete material layer**. Right-clicking a row opens the same actions.
   Press **Backspace** or **Delete** in Design to remove a selected shape.
-- **Uniform scaling** in Properties links the width and height of a Circle or
-  Rectangle. Turn it off to edit the dimensions independently or drag the
-  corner along either of the shape's axes. Start with a Circle to make an
+- Circles and rectangles start with independent width and height. Enable
+  **Uniform scaling** in Properties to preserve their proportions while resizing. Start with a Circle to make an
   ellipse. Saved ellipses keep their dimensions and open with scaling unlocked.
 - Drag a material row by its grip to reorder the stack. Drag a shape by its grip
   onto a material row or into its shape list to move it to that sheet. You can also
   move a selected shape with the **Material layer** field in Properties.
-- New gears start with a tooth centered at the top. **Tooth wall angle** is
+- New gears start with eight teeth, a 0.7 inner radius ratio, and a 15° tooth wall
+  angle, with one tooth centered at the top. **Tooth wall angle** is
   measured from each tooth's centerline. Positive angles narrow the tip.
 - New stars start with five points. Adjust **Points** in Properties.
-- Set a Christmas tree's **Tree style** to **Classic** for a straight-edged
-  silhouette with a trunk, or **Detailed** for grouped, curved branches and
-  a flat base. Turn on **Add trunk** to give a Detailed tree a short, curved
-  trunk. Enter a **Tree seed** to reproduce a silhouette, or click the dice to
+- Christmas trees start in **Detailed** style with grouped, curved branches and a short trunk.
+  Clear **Add trunk** for a flat base, or choose **Classic** for a straight-edged silhouette. Enter a **Tree seed** to reproduce a silhouette, or click the dice to
   vary the branch groups and curves.
 - **Leaf style** offers **Smooth**, **Heart shaped**, **Ivy**, and **Maple**.
   Smooth and Heart shaped have symmetric blades. Use the **Leaf seed** or
@@ -70,7 +68,7 @@ and leave at any step with **×** or **Escape**.
   has independent controls for scallop count and depth.
 - **Gingerbread Man** has rounded arms and legs, with optional cutouts for
   the eyes, smile, and buttons.
-- **Clover** has three or four heart-shaped leaflets and a curved stem.
+- **Clover** has three or four heart-shaped leaflets. **Add stem** is enabled by default.
   Use the seed or dice to vary the leaflets and the bend of the stem.
 - **Ghost** has a curved hood, a wavy hem, and optional face cutouts.
   **Flower** has a petal-shaped edge and one to three rings of petal openings.

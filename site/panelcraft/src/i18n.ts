@@ -171,7 +171,8 @@ const de: Record<string, string> = {
   'Remove shape': 'Form entfernen',
   'Click to place contour points.': 'Klicke, um Konturpunkte zu setzen.',
   'Finish open line': 'Offene Linie abschließen',
-  'Drag a point to reshape the contour.': 'Ziehe einen Punkt, um die Kontur zu ändern.',
+  'Double-click an edge to add a point.': 'Doppelklicke auf eine Kante, um einen Punkt einzufügen.',
+  'Drag to straighten either adjoining edge. Touch another point to align with it horizontally or vertically.': 'Ziehe einen Punkt, um eine angrenzende Kante waagerecht oder senkrecht auszurichten. Berühre beim Ziehen einen anderen Punkt, um ihn als Bezugspunkt zu verwenden.',
   'Draw a closed area with at least three points.':
     'Zeichne eine geschlossene Fläche mit mindestens drei Punkten.',
   'Ribbon cable opening': 'Öffnung für Flachbandkabel',

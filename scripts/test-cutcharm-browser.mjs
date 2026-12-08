@@ -244,7 +244,12 @@ try {
   const add = async (shape, name, size) => {
     await pickShape(page, shape);
     if (name) await field('Name').fill(name);
-    if (size) await field(shape === 'Circle' || shape === 'Rectangle' ? 'Width (mm)' : 'Size (mm)').fill(String(size));
+    if (size && (shape === 'Circle' || shape === 'Rectangle')) {
+      const width = field('Width (mm)'), height = field('Height (mm)');
+      const aspect = Number(await height.inputValue()) / Number(await width.inputValue());
+      await width.fill(String(size));
+      await height.fill(String(size * aspect));
+    } else if (size) await field('Size (mm)').fill(String(size));
     await ready();
   };
   const openControls = async title => {
@@ -512,6 +517,13 @@ try {
   const clover = preview.locator('[data-canvas-layer]');
   const shamrock = await clover.getAttribute('d');
   await expect(select('Leaflets')).toHaveValue('3');
+  await expect(field('Add stem')).toBeChecked();
+  await field('Add stem').uncheck();
+  await expect(clover).not.toHaveAttribute('d', shamrock);
+  await page.reload();
+  await expect(field('Add stem')).not.toBeChecked();
+  await field('Add stem').check();
+  await expect(clover).toHaveAttribute('d', shamrock);
   await select('Leaflets').selectOption('4');
   await expect(clover).not.toHaveAttribute('d', shamrock);
   const fourLeaf = await clover.getAttribute('d');
@@ -741,11 +753,14 @@ try {
   const treeSeed = field('Tree seed');
   const trunk = field('Add trunk');
   const treeOutline = preview.locator('[data-canvas-layer]');
+  await expect(treeStyle).toHaveValue('detailed');
+  await expect(trunk).toBeChecked();
+  await treeStyle.selectOption('classic');
   const classicTree = await treeOutline.getAttribute('d');
-  await expect(treeStyle).toHaveValue('classic');
   await expect(treeSeed).toHaveCount(0);
   await expect(trunk).toHaveCount(0);
   await treeStyle.selectOption('detailed');
+  await trunk.uncheck();
   const detailedTree = await treeOutline.getAttribute('d');
   assert.notEqual(detailedTree, classicTree);
   await expectConnected();
@@ -793,9 +808,12 @@ try {
   const toothWallAngle = field('Tooth wall angle (°)');
   const gearOutline = preview.locator('[data-canvas-layer]');
   const originalGear = await gearOutline.getAttribute('d');
-  await toothWallAngle.fill('15');
-  await toothWallAngle.press('Enter');
+  await expect(field('Teeth')).toHaveValue('8');
+  await expect(field('Inner radius ratio')).toHaveValue('0.7');
   await expect(toothWallAngle).toHaveValue('15');
+  await toothWallAngle.fill('10');
+  await toothWallAngle.press('Enter');
+  await expect(toothWallAngle).toHaveValue('10');
   await expect(gearOutline).not.toHaveAttribute('d', originalGear);
   await ready();
   await expectConnected();
@@ -982,6 +1000,7 @@ try {
 
   console.log('Checking outline, solid and crosshatch scoring, SVG files, and project recovery');
   await button('New').click();
+  await openControls('Mounting');
   await field('Mount type').selectOption('none');
   await add('Rectangle', 'Stock', 120);
   await expectConnected();
@@ -1300,7 +1319,8 @@ try {
     assert(Math.abs(Number(await height.inputValue()) - h) < .4, `Expected height near ${h} mm`);
   };
   await add('Circle', 'Circle to ellipse', 80);
-  await expect(uniformScaling).toBeChecked();
+  await expect(uniformScaling).not.toBeChecked();
+  await uniformScaling.check();
   await expect(height).toHaveValue('80');
   await height.fill('100');
   await expect(width).toHaveValue('100');
@@ -1316,7 +1336,7 @@ try {
 
   await button('New').click();
   await add('Rectangle', 'Rotated rectangle', 80);
-  await expect(uniformScaling).toBeChecked();
+  await expect(uniformScaling).not.toBeChecked();
   await field('Rotation (°)').fill('90');
   await uniformScaling.uncheck();
   await button('Fit').click();

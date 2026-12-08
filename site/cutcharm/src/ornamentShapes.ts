@@ -87,7 +87,7 @@ export function gingerbreadProfile() {
     return { outline, openings };
 }
 
-export function cloverParts(leaflets: 3 | 4, seed: number): Paths {
+export function cloverParts(leaflets: 3 | 4, seed: number, withStem: boolean): Paths {
     const vary = seededRange(seed);
     const angles = leaflets === 3 ? [-90, -7, 187] : [-135, -45, 45, 135];
     const leaves = angles.map(direction => {
@@ -104,6 +104,7 @@ export function cloverParts(leaflets: 3 | 4, seed: number): Paths {
             [point(.39, right * .96), point(.17, right * .30), root],
         ]).slice(0, -1).map(({ X, Y }) => point(X * reach * c - Y * s, X * reach * s + Y * c));
     });
+    if (!withStem) return leaves;
     const bend = (vary(0, 1) < .5 ? -1 : 1) * vary(.20, .52);
     const length = (leaflets === 3 ? 1 : 1.25) * vary(.91, 1.13);
     const stem = cubicPoints(point(0, -.035), point(bend * .08, length * .31),
