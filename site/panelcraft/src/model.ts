@@ -1,4 +1,14 @@
 import {
+  bendFits,
+  bendRange,
+  bendSolids,
+  foldFrame,
+  foldedPoint,
+  hingeCuts,
+  validBend,
+  type Bend,
+} from './bends';
+import {
   applyPanelJoint,
   contactBetween,
   crossingAtFoot,
@@ -21,6 +31,7 @@ import {
   type WorkArea,
   type SplitResult,
 } from './panelSplits';
+import {matchingTrials, trialFor, validTrials, wrapCorrections, type BendTrial} from './bendTrials';
 import {resolveProfile} from './profiles';
 import {roundCorners} from '../../shared/round-corners';
 import {composePanel, createPanelShape, designPaths, validDesign, type PanelShape} from './panelDesign';
@@ -51,14 +62,8 @@ import {
 } from '../../cutcharm/src/geometry';
 import type {Paths} from '../../cutcharm/src/model';
 
-export const finishes = {
-  Birch: '#e5c592',
-  MDF: '#b89265',
-  Pine: '#648978',
-  Cherry: '#c08458',
-  Walnut: '#836149',
-  Snow: '#eae2cd',
-};
+import {defaultStock, finishes, migrateStockFits, stockAllowance, validStockFits, type StockFit} from './stockFits';
+export {finishes} from './stockFits';
 export interface Primitive {
   kind: 'box' | 'cylinder';
   name: string;
@@ -125,6 +130,7 @@ export function primitivePaths(p: Primitive) {
   return movePaths([path], p.x, p.y, p.angle);
 }
 export interface Part {
+  bend?: Bend;
   mountJoint?: MountJoint;
   oppositeJoint?: MountJoint;
   inlays?: Partial<Record<'front' | 'back', InlayProject>>;
@@ -166,7 +172,10 @@ export interface Project {
   workArea?: WorkArea;
   version: 1;
   parts: Part[];
-  allowance: number;
+  stockFits?: StockFit[];
+  bendTrials?: BendTrial[];
+  /** Legacy project-wide allowance, migrated when opening an older scene. */
+  allowance?: number;
 }
 export const movePaths = (paths: Paths, x: number, y: number, rotation = 0) =>
   transform(paths, {x, y, rotation});
@@ -190,8 +199,7 @@ export function makePart(
     height,
     parent,
     face: 1,
-    stock: 'Birch',
-    thickness: 3,
+    ...defaultStock,
     angle: 0,
     u: 0,
     v: 0,
@@ -342,7 +350,7 @@ function cabinetExample(): Project {
   };
   return {
     version: 1,
-    allowance: 0,
+    stockFits: [],
     parts: [
       base,
       left,
@@ -451,7 +459,7 @@ function nestedCabinet(): Project {
 }
 
 export function emptyScene(): Project {
-  return {version: 1, parts: [], allowance: 0};
+  return {version: 1, parts: [], stockFits: []};
 }
 
 export function example(
@@ -569,7 +577,7 @@ export function example(
       'Snow'
     );
   }
-  return {version: 1, parts, allowance: 0};
+  return {version: 1, parts, stockFits: []};
 }
 
 export function descendants(parts: Part[], id: string) {
@@ -586,12 +594,15 @@ export function readProject(text: string): Project {
   if (
     p?.version !== 1 ||
     (p.workArea !== undefined && !validWorkArea(p.workArea)) ||
-    !num(p.allowance, -0.4, 2) ||
+    (p.allowance === undefined && p.stockFits === undefined) ||
+    (p.allowance !== undefined && !num(p.allowance, -0.4, 2)) ||
+    (p.bendTrials !== undefined && !validTrials(p.bendTrials)) ||
+    (p.stockFits !== undefined && !validStockFits(p.stockFits)) ||
     !Array.isArray(p.parts) ||
     p.parts.length > 60 || !validJoints(p)
   )
     throw Error('Invalid scene file.');
-  if (!p.parts.length) return p;
+  if (!p.parts.length) return migrateStockFits(p);
   for (const q of p.parts) {
     if (q?.inlays !== undefined) {
       if (
@@ -610,7 +621,8 @@ export function readProject(text: string): Project {
     if (q && q.owner === undefined) q.owner = null;
     if (
       !q ||
-      (q.oppositeJoint !== undefined && (q.kind!=='shelf' || !validMount(q.oppositeJoint))) ||
+      (q.bend !== undefined && (!['panel', 'shelf'].includes(q.kind) || !validBend(q.bend))) ||
+      (q.oppositeJoint !== undefined && (q.kind !== 'shelf' || !validMount(q.oppositeJoint))) ||
       (q.mountJoint !== undefined && !validMount(q.mountJoint)) ||
       typeof q.id !== 'string' ||
       !q.id ||
@@ -775,7 +787,7 @@ export function readProject(text: string): Project {
         throw Error('Invalid scene file.');
     } else if (q.opposite !== null) throw Error('Invalid scene file.');
   }
-  return p;
+  return migrateStockFits(p);
 }
 
 export function outline(p: Part) {
@@ -803,6 +815,8 @@ function mountMatrix(p: Part, thickness: number) {
   return new Matrix4().makeBasis(x, y, z).setPosition(at);
 }
 export type Piece = {
+  wrapCorrection?: {front: number; back: number};
+  kerfs?: Paths;
   designPaths: Paths;
   veneerPaths: Paths;
   part: Part;
@@ -842,6 +856,7 @@ export function oppositeWalls(scene: {pieces: Piece[]}, first: Piece, excluded: 
 }
 
 export function compile(project: Project) {
+  project = migrateStockFits(project);
   const nodes: Piece[] = project.parts
     .map((part) => resolveProfile(project, part))
     .map((part) => {
@@ -869,6 +884,13 @@ export function compile(project: Project) {
     }
     return mounting;
   }
+  function supportPlane(support: Piece, child: Piece) {
+    const bend = support.part.bend;
+    if (!bend || child.part.parent !== support.part.id) return support.world;
+    return support.world
+      .clone()
+      .multiply(foldFrame(bend, support.part.thickness, child.part.u, child.part.v));
+  }
   function position(child: Piece, parent?: Piece) {
     const p = child.part;
     if (p.kind === 'assembly') {
@@ -879,7 +901,9 @@ export function compile(project: Project) {
       child.world.multiplyMatrices(parent?.world ?? ground, local);
     } else if (parent) {
       const thickness = supportFor(p)?.part.thickness ?? 0;
-      child.world.multiplyMatrices(parent.world, mountMatrix(p, thickness));
+      const local = mountMatrix(p, thickness);
+      if (parent.part.bend) local.premultiply(foldFrame(parent.part.bend, thickness, p.u, p.v));
+      child.world.multiplyMatrices(parent.world, local);
     } else child.world.copy(ground).multiply(new Matrix4().makeTranslation(p.u, p.v, 0));
     for (const next of nodes) if (positionParent(next.part) === p.id) position(next, child);
   }
@@ -929,7 +953,6 @@ export function compile(project: Project) {
       if (p.kind === 'shelf') issues.push({id: p.id, message: 'Mount the assembly to the first wall.'});
       continue;
     }
-    const width = p.thickness + project.allowance;
     if (p.kind === 'shelf' && child.span === undefined) {
       issues.push({id: p.id, message: 'Choose a parallel wall on the other side of the shelf.'});
       continue;
@@ -940,16 +963,31 @@ export function compile(project: Project) {
       const config = edge === 0 ? p.mountJoint : p.oppositeJoint;
       const blocked = (edge === 0 ? reservations : oppositeReservations).get(p.id) ?? [];
       const depth = support.part.thickness;
-      const toWall = support.world.clone().invert().multiply(child.world);
+      const width = p.thickness + stockAllowance(project, support.part);
+      const toWall = supportPlane(support, child).clone().invert().multiply(child.world);
       function addTab(tab: Paths, left: number, tabWidth: number) {
+        if (p.bend) {
+          const [lo, hi] = bendRange(p.bend, p.thickness);
+          const box = bounds(tab);
+          const min = p.bend.axis === 'X' ? box.x : box.y,
+            max = min + (p.bend.axis === 'X' ? box.w : box.h);
+          if (min < hi && max > lo)
+            issues.push({id: p.id, message: 'Move mounting tabs outside the bend band.'});
+          if (p.bend.axis === 'Y' && Math.abs(foldedPoint(0, edge, 0, p.bend, p.thickness).y - edge) > 0.01)
+            issues.push({id: p.id, message: 'The folded mounting edge no longer reaches its support.'});
+        }
         child.tabs.push(...tab);
         child.paths = boolean(child.paths, tab);
         const slot = [
           rect(left, -(p.thickness + width) / 2, tabWidth, width).map(({X, Y}) => {
-            const point = new Vector3(X, edge, Y).applyMatrix4(toWall);
+            const local = p.bend ? foldedPoint(X, edge, Y, p.bend, p.thickness) : new Vector3(X, edge, Y);
+            const point = local.applyMatrix4(toWall);
             return {X: point.x, Y: point.y};
           }),
         ];
+        if (p.bend && !boolean(slot, support.designPaths, 'intersection').length) {
+          issues.push({id:p.id, message:'A folded tab misses its support.'});
+        }
         joints.push({child, wall: support, slot});
       }
       if (config) {
@@ -990,8 +1028,9 @@ export function compile(project: Project) {
     if (!contact) continue;
     const a = byId.get(joint.a)!,
       b = byId.get(joint.b)!;
-    const cuts: [Paths, Paths] | undefined = project.allowance < 0 ? [[], []] : undefined;
-    if (!applyPanelJoint(a, b, contact, joint, project.allowance, cuts))
+    const allowances: [number, number] = [stockAllowance(project, a.part), stockAllowance(project, b.part)];
+    const cuts: [Paths, Paths] | undefined = allowances.some((value) => value < 0) ? [[], []] : undefined;
+    if (!applyPanelJoint(a, b, contact, joint, allowances, cuts))
       issues.push({id: joint.a, message: 'The joint span is too short.'});
     else if (cuts) pressFits.set(pairKey(joint.a, joint.b), {a, b, cuts});
   }
@@ -1061,7 +1100,7 @@ export function compile(project: Project) {
     if (!mount) continue;
     const id = board.part.id;
     const support = supportFor(board.part);
-    const toSupport = support?.world.clone().invert().multiply(board.world);
+    const toSupport = support && supportPlane(support, board).clone().invert().multiply(board.world);
     const problems = new Set<string>();
     if (mount.mounted && !support) problems.add('Attach the board to a panel to cut mounting holes.');
     for (const [index, {x, y}] of mount.centers.entries()) {
@@ -1136,7 +1175,7 @@ export function compile(project: Project) {
       });
       continue;
     }
-    const relative = support.world.clone().invert().multiply(piece.world);
+    const relative = supportPlane(support, piece).clone().invert().multiply(piece.world);
     const face = relative.elements[10] > 0 ? 1 : -1;
     const surface = face === 1 ? -support.part.thickness : 0;
     function projectPaths(paths: Paths): Paths {
@@ -1173,14 +1212,16 @@ export function compile(project: Project) {
     }
   }
   for (const hit of interferences(
-    solids.map((piece) => ({
-      ...piece,
-      // A placeholder can touch its support, but a protruding connector must still clear it.
-      part: {
-        ...piece.part,
-        parent: isPlaceholder(piece.part) ? null : (supportFor(piece.part)?.part.id ?? null),
-      },
-    }))
+    solids
+      .flatMap((piece) => bendSolids(piece))
+      .map((piece) => ({
+        ...piece,
+        // A placeholder can touch its support, but a protruding connector must still clear it.
+        part: {
+          ...piece.part,
+          parent: isPlaceholder(piece.part) ? null : (supportFor(piece.part)?.part.id ?? null),
+        },
+      }))
   )) {
     // A negative fit allowance deliberately compresses the mating edges. Recheck
     // this pair at nominal size so intersections elsewhere still get reported.
@@ -1199,6 +1240,24 @@ export function compile(project: Project) {
       clearance,
       message: 'Intersects {other}. Move or rotate one part.',
     });
+  }
+  for (const piece of pieces) {
+    const {bend, thickness, id} = piece.part;
+    if (!bend) continue;
+    if (!bendFits(bend, thickness, piece.designPaths)) {
+      issues.push({id, message: 'The bend band extends past the panel.'});
+      continue;
+    }
+    piece.kerfs = hingeCuts(piece.paths, bend, thickness);
+    if (!piece.kerfs.length) issues.push({id, message: 'The bend band has no room for hinge cuts.'});
+    const trials = matchingTrials(project.bendTrials ?? [], trialFor(piece.part, bend));
+    const exact = trials.find((v) => v.radius === bend.radius);
+    piece.wrapCorrection = wrapCorrections(exact, bend);
+    const minimum = trials.find((v) => v.result === 'pass')?.radius ?? bend.testedRadius;
+    if (exact?.result === 'fail')
+      issues.push({id, message: 'This radius failed the bend test.', clearance: true});
+    else if (minimum && bend.radius < minimum)
+      issues.push({id, message: 'Inside radius is below the tested minimum.', clearance: true});
   }
   const splits = new Map<string, SplitResult>();
   for (const piece of pieces) {

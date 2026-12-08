@@ -1,3 +1,5 @@
+import {bendGeometry} from './bendGeometry';
+import {bendStations, divideEdge, facePaths, foldedPoint} from './bends';
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
@@ -52,7 +54,7 @@ function drawing(
   const focusBox = new T.Box3();
   const panelFaces = new Map<string, {group: T.Group; center: T.Vector3; normal: T.Vector3; size: number}>();
 
-  for (const {part, paths, veneerPaths, world, scores} of model.solids) {
+  for (const {part, paths, veneerPaths, world, scores, kerfs} of model.solids) {
     const concealed = hidden.has(part.id);
     if (concealed && !translucent) continue;
     const group = new T.Group();
@@ -111,8 +113,9 @@ function drawing(
     for (const [outer, ...holes] of components(paths)) {
       const shape = new T.Shape(ring(outer));
       shape.holes = holes.map((h) => new T.Path(ring(h)));
-      const geo = new T.ExtrudeGeometry(shape, {depth: part.thickness, bevelEnabled: false});
-      geo.translate(0, 0, -part.thickness);
+      const flat = new T.ExtrudeGeometry(shape, {depth: part.thickness, bevelEnabled: false});
+      flat.translate(0, 0, -part.thickness);
+      const geo = part.bend ? bendGeometry(flat, part.bend, part.thickness) : flat;
       resources.push(geo);
       const mesh = new T.Mesh(geo, [face, edge]);
       mesh.userData.id = part.id;
@@ -123,7 +126,9 @@ function drawing(
       for (const side of ['front', 'back'] as const) {
         const design = part.inlays[side];
         if (!design || !veneerPaths.length) continue;
-        const geo = veneerGeometry(veneerPaths, side, part.thickness);
+        const correction = model.byId.get(part.id)?.wrapCorrection?.[side];
+        const developed = facePaths(veneerPaths, part.bend, part.thickness, side === 'front', correction);
+        const geo = veneerGeometry(veneerPaths, side, part.thickness, part.bend, correction);
         const material = new T.MeshStandardMaterial({
           color: design.base.color,
           // Keep the finish in front of the panel and flush tab ends at oblique angles.
@@ -139,7 +144,7 @@ function drawing(
         mesh.userData = {id: part.id, pickId, veneer: true};
         group.add(mesh);
         resources.push(geo, material);
-        void veneerImage(design, veneerPaths, side)
+        void veneerImage(design, developed, side)
           .then((image) => {
             if (disposed) return;
             const map = new T.CanvasTexture(image);
@@ -157,6 +162,7 @@ function drawing(
     }
     const seams = model.splits.get(part.id);
     const surfaceLines: {face: number; paths: typeof paths}[] = [...scores];
+    if (kerfs?.length) surfaceLines.push({face: 1, paths: kerfs}, {face: -1, paths: kerfs});
     if (seams)
       for (const line of seams.lines.values()) {
         surfaceLines.push({face: 1, paths: line}, {face: -1, paths: line});
@@ -168,10 +174,17 @@ function drawing(
         const z = mark.face === 1 ? -part.thickness - 0.015 : 0.015;
         for (const line of mark.paths)
           for (let i = 1; i < line.length; i++) {
-            points.push(
-              new T.Vector3(line[i - 1].X, line[i - 1].Y, z),
-              new T.Vector3(line[i].X, line[i].Y, z)
+            const bend = part.bend;
+            const edge = bend
+              ? [
+                  ...divideEdge(line[i - 1], line[i], bend.axis, bendStations(bend, part.thickness)),
+                  line[i],
+                ]
+              : [line[i - 1], line[i]];
+            const vertices = edge.map((p) =>
+              bend ? foldedPoint(p.X, p.Y, z, bend, part.thickness) : new T.Vector3(p.X, p.Y, z)
             );
+            for (let j = 1; j < vertices.length; j++) points.push(vertices[j - 1], vertices[j]);
           }
       }
       const ink = new T.LineSegments(
@@ -595,9 +608,25 @@ function ViewPane({
       const piece = m.byId.get(hit.object.userData.id)!;
       if (a.placing) {
         e.stopImmediatePropagation();
-        if (Math.abs(hit.face?.normal.z ?? 0) < 0.99) return;
-        const pt = hit.point.clone().applyMatrix4(piece.world.clone().invert());
-        a.onPlace({parent: piece.part.id, u: pt.x, v: pt.y, face: hit.face!.normal.z < 0 ? 1 : -1});
+        const tri = hit.face;
+        if (!tri) return;
+        const flat = hit.object instanceof T.Mesh && hit.object.geometry.getAttribute('blankPosition');
+        if (flat && hit.barycoord) {
+          const vertices = [tri.a, tri.b, tri.c].map((k) => new T.Vector3().fromBufferAttribute(flat, k));
+          if (Math.max(...vertices.map((v) => v.z)) - Math.min(...vertices.map((v) => v.z)) > 0.001) return;
+          const pt = new T.Vector3();
+          vertices.forEach((v, i) => pt.addScaledVector(v, hit.barycoord!.getComponent(i)));
+          a.onPlace({
+            parent: piece.part.id,
+            u: pt.x,
+            v: pt.y,
+            face: pt.z < -piece.part.thickness / 2 ? 1 : -1,
+          });
+        } else {
+          if (Math.abs(tri.normal.z) < 0.99) return;
+          const pt = hit.point.clone().applyMatrix4(piece.world.clone().invert());
+          a.onPlace({parent: piece.part.id, u: pt.x, v: pt.y, face: tri.normal.z < 0 ? 1 : -1});
+        }
         return;
       }
       const picked = m.byId.get(hit.object.userData.pickId)!;
@@ -803,7 +832,7 @@ export function Views({
     const {part, veneerPaths} = model.byId.get(actions.selected)!;
     const overlay = new T.Group();
     overlay.applyMatrix4(panel.group.matrix);
-    const geometry = veneerGeometry(veneerPaths, previewSide, part.thickness);
+    const geometry = veneerGeometry(veneerPaths, previewSide, part.thickness, part.bend, model.byId.get(part.id)?.wrapCorrection?.[previewSide]);
     const material = new T.MeshBasicMaterial({
       color: 0x00bca3,
       transparent: true,
@@ -820,14 +849,13 @@ export function Views({
     const origin = panel.center.clone();
     origin.z = sign < 0 ? -part.thickness : 0;
     const length = T.MathUtils.clamp(panel.size * 0.22, 5, 45);
-    const arrow = new T.ArrowHelper(
-      new T.Vector3(0, 0, sign),
-      origin,
-      length,
-      0x087d70,
-      length * 0.25,
-      length * 0.14
-    );
+    const direction = new T.Vector3(0, 0, sign);
+    if (part.bend) {
+      const tip = foldedPoint(origin.x, origin.y, origin.z + sign, part.bend, part.thickness);
+      origin.copy(foldedPoint(origin.x, origin.y, origin.z, part.bend, part.thickness));
+      direction.subVectors(tip, origin).normalize();
+    }
+    const arrow = new T.ArrowHelper(direction, origin, length, 0x087d70, length * 0.25, length * 0.14);
     for (const lines of [arrow.line, arrow.cone]) {
       (lines.material as T.Material).depthTest = false;
       (lines.material as T.Material).depthWrite = false;

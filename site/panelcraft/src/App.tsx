@@ -1,3 +1,6 @@
+import {defaultStock, stockAllowance, withStockFit, type Stock} from './stockFits';
+import {MaterialTests} from './MaterialTests';
+import {BendEditor} from './BendEditor';
 import {SidebarSection} from './SidebarSection';
 import {JointEditor} from './JointEditor';
 import type {AssemblyEdit} from './assemblyResize';
@@ -254,6 +257,15 @@ function Drawing({
                     {item.section}
                   </text>
                 )}
+                {!!item.kerfs.length && (
+                  <path
+                    d={pathData(item.kerfs, false)}
+                    fill="none"
+                    stroke="var(--cut)"
+                    vectorEffect="non-scaling-stroke"
+                    pointerEvents="none"
+                  />
+                )}
                 <ScoreOverlay lines={item.scores.filter((s) => s.face === face)} />
               </g>
             ))}
@@ -332,6 +344,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     });
   }
   const [previewFace, setPreviewFace] = useState<Face>(1);
+  const [showTests, setShowTests] = useState(false);
+  const [bending, setBending] = useState(false);
   const [jointEditor, setJointEditor] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [requestedPage, setPage] = useState(0);
@@ -415,6 +429,10 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     remember(live.current);
     apply(next);
     setMessage('');
+  }
+  function applyStockFit(stock: Stock, value: number) {
+    const next = withStockFit(project, stock, value);
+    if (next !== project) change(next);
   }
   const inlayEditor = useInlayEditor(live, change, setMessage);
   const actions = {
@@ -523,6 +541,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
             />
           </div>
           <div className="project-tools">
+            <ProjectButton icon="caliper" label={t('Material tests')} onClick={() => setShowTests(true)} />
             <ProjectButton
               icon="undo"
               label={t('Undo')}
@@ -604,6 +623,9 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
           />
         </Suspense>
       )}
+      {showTests && <MaterialTests project={project}
+        initial={panels.find(part=>part.id===selectedPiece?.part.id) ?? panels[0] ?? project.stockFits?.[0] ?? project.bendTrials?.[0] ?? defaultStock}
+        initialBend={selectedPiece?.part.bend} update={change} close={()=>setShowTests(false)}/>}
       <WorkspaceTabs
         prefix="panelcraft"
         active={base ? step : 'Construction'}
@@ -648,6 +670,13 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     emptyScope = visible.length === 0;
   const children = descendants(project.parts, p.id);
   function edit(changes: Partial<Part>) {
+    if (
+      p.bend?.testedRadius &&
+      ((changes.thickness !== undefined && changes.thickness !== p.thickness) ||
+        (changes.stock !== undefined && changes.stock !== p.stock))
+    ) {
+      changes = {...changes, bend: {...p.bend, testedRadius: undefined}};
+    }
     change({...project, parts: project.parts.map((q) => (q.id === p.id ? {...q, ...changes} : q))});
   }
   function travel(back: boolean) {
@@ -677,6 +706,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     setEditingPlaceholder(null);
     setPicking(null);
     setJointEditor(false);
+    setBending(false);
+    setShowTests(false);
     setSplitting(false);
     setPreviewFace(1);
     setPage(0);
@@ -936,6 +967,19 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   return (
     <div className="scene-workbench">
       {projectControls}
+      {bending && (
+        <BendEditor
+          key={p.id}
+          scene={model}
+          piece={piece}
+          close={() => setBending(false)}
+          project={project}
+          save={(bend, testedProject) => {
+            change({...testedProject, parts: testedProject.parts.map((part) => part.id === p.id ? {...part, bend} : part)});
+            setBending(false);
+          }}
+        />
+      )}
       {jointEditor && (
         <JointEditor
           project={project}
@@ -1267,6 +1311,11 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                     <button onClick={() => enterAssembly(p.id)}>{t('Edit placeholder')}</button>
                   )}
                   {!placeholder && <button onClick={() => setJointEditor(true)}>{t('Edit joints')}</button>}
+                  {!placeholder && (
+                    <button onClick={() => setBending(true)}>
+                      {t(p.bend ? 'Edit bend…' : 'Bend panel…')}
+                    </button>
+                  )}
                   {!placeholder && <button onClick={() => setSplitting(true)}>{t('Split panel…')}</button>}
                   <label>
                     {t('Name')}
@@ -1314,7 +1363,19 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                     placeholder ? 'Placeholder height (mm)' : 'Stock thickness (mm)',
                     0.5,
                     placeholder ? 600 : 20,
-                    0.1
+                    placeholder ? 0.1 : 0.01
+                  )}
+                  {!placeholder && (
+                    <NumberField
+                      label={t('Slot allowance for {stock} · {thickness} mm', {stock: t(p.stock), thickness: p.thickness})}
+                      min={-0.4}
+                      max={2}
+                      step={0.01}
+                      value={stockAllowance(project, p)}
+                      onChange={(v) => {
+                        if (v >= -0.4 && v <= 2) applyStockFit(p, v);
+                      }}
+                    />
                   )}
                   <div className="scene-fields">
                     {p.parent && !p.layer && (
@@ -1397,7 +1458,9 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                             aria-label={t('Score footprint on support')}
                             value={p.footprintScore ?? ''}
                             onChange={(e) =>
-                              edit({footprintScore: (e.target.value || undefined) as Part['footprintScore']})
+                              edit({
+                                footprintScore: (e.target.value || undefined) as Part['footprintScore'],
+                              })
                             }
                           >
                             <option value="">{t('Off')}</option>
@@ -1487,16 +1550,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                                 {number('tabWidth', 'Tab width (mm)', 1, 200, 0.5)}
                                 {p.kind !== 'shelf' && number('tabOffset', 'Tab offset (mm)', -300, 300, 0.5)}
                               </div>
-                              <NumberField
-                                label={t('Scene slot allowance (mm)')}
-                                min={-0.4}
-                                max={2}
-                                step={0.05}
-                                value={project.allowance}
-                                onChange={(v) => {
-                                  if (v >= -0.4 && v <= 2) change({...project, allowance: v});
-                                }}
-                              />
                             </details>
                           )}
                     </>
@@ -1565,6 +1618,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
               )}
               {step === 'Cut layout' && (
                 <SidebarSection title="Cut sheets">
+                  <button onClick={() => setShowTests(true)}>{t('Joint fit test…')}</button>
                   {!assembly && !placeholder && (
                     <button onClick={() => setSplitting(true)}>{t('Split panel…')}</button>
                   )}

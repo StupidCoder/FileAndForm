@@ -1,3 +1,4 @@
+import {bendRange, foldFrame} from './bends';
 import {Matrix4, Vector3} from 'three';
 import {boolean, bounds, clipLines, components, rect, solid} from '../../cutcharm/src/geometry';
 import type {Paths} from '../../cutcharm/src/model';
@@ -232,13 +233,13 @@ export function applyPanelJoint(
   b: Piece,
   c: Contact,
   j: PanelJoint,
-  allowance: number,
+  allowances: [number, number],
   nominalCuts?: [Paths, Paths]
 ) {
   const {A, B, ar, br} = c;
   if (j.type === 'cross') {
     const seam = c.lo + (c.hi - c.lo) * j.split;
-    const cut = (piece: Piece, side: Side, range: Range, fromTop: boolean) => {
+    const cut = (piece: Piece, side: Side, range: Range, fromTop: boolean, allowance: number) => {
       const notch = side.band(
         fromTop ? range[0] - 0.02 : seam,
         fromTop ? seam : range[1] + 0.02,
@@ -249,8 +250,8 @@ export function applyPanelJoint(
         ...side.band(fromTop ? range[0] - 0.02 : seam, fromTop ? seam : range[1] + 0.02)
       );
     };
-    cut(a, A, ar, !j.flip);
-    cut(b, B, br, j.flip);
+    cut(a, A, ar, !j.flip, allowances[0]);
+    cut(b, B, br, j.flip, allowances[1]);
   } else {
     const lo = c.lo + j.start,
       hi = c.hi - j.end;
@@ -260,9 +261,9 @@ export function applyPanelJoint(
     for (let i = 0; i < count; i++) {
       const l = lo + i * pitch,
         h = lo + (i + 1) * pitch;
-      for (const [piece, side, keep] of [
-        [a, A, (i % 2 === 0) !== j.flip],
-        [b, B, (i % 2 === 1) !== j.flip],
+      for (const [piece, side, keep, allowance] of [
+        [a, A, (i % 2 === 0) !== j.flip, allowances[0]],
+        [b, B, (i % 2 === 1) !== j.flip, allowances[1]],
       ] as const) {
         const band = side.band(l, h);
         if (keep) {
@@ -295,12 +296,29 @@ export function applyPanelJoint(
 export function mountingContact(child: Piece, support: Piece, edge: number, toFace: Matrix4) {
   const available: Range[] = [],
     outside: Range[] = [];
-  const fromFace = toFace.clone().invert();
-  for (const [lo, hi] of footRanges(child.designPaths, edge)) {
+  const bend = child.part.bend;
+  let ranges = footRanges(child.designPaths, edge);
+  if (bend?.axis === 'X') {
+    const [start, end] = bendRange(bend, child.part.thickness);
+    ranges = ranges
+      .flatMap(
+        ([lo, hi]) =>
+          [
+            [lo, Math.min(hi, start)],
+            [Math.max(lo, end), hi],
+          ] as Range[]
+      )
+      .filter(([lo, hi]) => hi > lo);
+  }
+  for (const [lo, hi] of ranges) {
+    const frame = bend
+      ? toFace.clone().multiply(foldFrame(bend, child.part.thickness, (lo + hi) / 2, edge))
+      : toFace;
+    const fromFace = frame.clone().invert();
     const strip = [
       solid(
         rect(lo, -child.part.thickness, hi - lo, child.part.thickness).map(({X, Y}) => {
-          const pt = new Vector3(X, edge, Y).applyMatrix4(toFace);
+          const pt = new Vector3(X, edge, Y).applyMatrix4(frame);
           return {X: pt.x, Y: pt.y};
         })
       ),

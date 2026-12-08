@@ -1,8 +1,14 @@
+import {bendStations, divideEdge, foldFrame, foldedPoint} from './bends';
 import {Box3, Matrix4, Vector2, Vector3} from 'three';
 import {descendants, isPlaceholder, memberAtScope, positionParent, type Part, type Scene} from './model';
 
 export function mountingFrame(model: Scene, part: Part) {
-  return model.byId.get(positionParent(part) ?? '')?.world ?? new Matrix4().makeRotationX(Math.PI / 2);
+  const parent = model.byId.get(positionParent(part) ?? '');
+  if (parent?.part.bend && part.kind !== 'assembly')
+    return parent.world
+      .clone()
+      .multiply(foldFrame(parent.part.bend, parent.part.thickness, part.u, part.v));
+  return parent?.world ?? new Matrix4().makeRotationX(Math.PI / 2);
 }
 
 export const limitPosition = (value: number) => Math.max(-600, Math.min(600, Number(value.toFixed(8))));
@@ -31,8 +37,18 @@ export function placementSnaps(model: Scene, part: Part, hidden: Set<string>) {
     // Use the finished panel edges, excluding projecting joint tabs. Placeholder
     // primitives have their own outline and thickness.
     const paths = isPlaceholder(solid.part) ? solid.paths : solid.veneerPaths;
+    const bend = solid.part.bend,
+      thickness = solid.part.thickness;
+    const stations = bend ? bendStations(bend, thickness) : [];
     for (const path of paths)
-      for (const {X, Y} of path) {
+      for (const {X, Y} of bend
+        ? path.flatMap((p, i) => divideEdge(p, path[(i + 1) % path.length], bend.axis, stations))
+        : path) {
+        if (bend) {
+          for (const z of [0, -thickness])
+            box.expandByPoint(foldedPoint(X, Y, z, bend, thickness).applyMatrix4(relative));
+          continue;
+        }
         box.expandByPoint(point.set(X, Y, 0).applyMatrix4(relative));
         box.expandByPoint(point.set(X, Y, -solid.part.thickness).applyMatrix4(relative));
       }

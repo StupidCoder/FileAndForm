@@ -6,6 +6,138 @@ import {readFile} from 'node:fs/promises';
 
 const origin = process.argv[2] || 'http://127.0.0.1:4184';
 const browser = await chromium.launch({channel: 'chrome'});
+async function checkBendLab(browser, origin) {
+  const page = await browser.newPage({locale: 'en-US'});
+  try {
+    await page.goto(origin + '/panelcraft/');
+    const open = page.getByRole('button', {name:'Material tests', exact:true});
+    await open.click();
+    const lab = page.getByRole('dialog',{name:'Material tests'});
+    const button = name => lab.getByRole('button',{name,exact:true});
+    const tab = name => lab.getByRole('tab',{name,exact:true});
+    const download = async () => {
+      const panel = lab.getByRole('tabpanel');
+      await expect(panel.locator('.test-results svg')).toHaveCount(0);
+      await panel.evaluate(node => { node.scrollTop = node.scrollHeight; });
+      const exportButton = button('Download SVG');
+      await expect(exportButton).toBeInViewport({ratio: 1});
+      await expect(button('Close')).toBeInViewport({ratio: 1});
+      const [file] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
+      return readFile(await file.path(), 'utf8');
+    };
+    await expect(lab.getByRole('tab')).toHaveCount(3);
+    await expect(lab.getByRole('img',{name:'Testing a tab in a numbered slot'})).toBeVisible();
+    await lab.getByLabel('Material',{exact:true}).selectOption('MDF');
+    assert((await download()).includes('0.00'));
+    await lab.getByLabel('Best-fitting wall').selectOption('2');
+    await button('Save joint fit').click();
+    await expect(lab.getByRole('status')).toContainText('-0.10 mm');
+    await tab('Joint fit').press('ArrowRight');
+    await expect(tab('Bend radius')).toBeFocused();
+    await expect(lab.getByRole('img',{name:'Assembled former'})).toBeVisible();
+    await lab.getByLabel('Trial inside radius (mm)').fill('20');
+    await lab.getByLabel('Row spacing (mm)').fill('1.6');
+    const wood=await download();
+    assert(wood.includes('Score front') && wood.includes('Kerf bends'));
+    await button('Save passing bend settings').click();
+    await expect(lab.getByRole('status')).toContainText('R20 · Passed');
+    await lab.getByLabel('Bend angle (°)').fill('60');
+    await expect(lab.getByLabel('Saved jig settings')).toHaveCount(0);
+    await lab.getByLabel('Bend angle (°)').fill('90');
+    await tab('Veneer length').click();
+    await expect(lab.locator('.wrap-guide svg')).toHaveCount(3);
+    await expect(lab.getByRole('img',{name:'One full row and five exposed dashes at the stepped edge'})).toBeVisible();
+    await expect(lab.getByLabel('Jig inside radius (mm)')).toHaveValue('20');
+    const paper=await download();
+    assert(!paper.includes('Score front') && !paper.includes('Kerf bends'));
+    const dashes=lab.getByRole('spinbutton',{name:'Visible dashes'});
+    for(const n of ['0','40','-1','1.5','41','']) {
+      await dashes.fill(n);
+      await expect(button('Record measurement')).toBeDisabled();
+    }
+    for(const name of ['Wengé 0.6 mm','Light veneer 0.6 mm']) {
+      await lab.getByLabel('Tested facing (material and thickness)').fill(name);
+      await dashes.fill('19');
+      await expect(lab.getByLabel('Length correction')).toHaveText('+1.4 mm');
+      await button('Record measurement').click();
+      await expect(lab.getByText(name+' · +1.4 mm',{exact:true})).toBeVisible();
+    }
+    await button('Close').click();
+    const [json] = await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save project',exact:true}).click()]);
+    const project=JSON.parse(await readFile(await json.path(),'utf8'));
+    assert.equal(project.stockFits[0].allowance,-.1);
+    assert.deepEqual(project.bendTrials.map(v=>[v.stock,v.thickness,v.angle,v.radius,v.pitch,v.slit,v.bridge,v.wraps.length]),[['MDF',3,90,20,1.6,12,2,2]]);
+    await page.locator('input[type=file]').setInputFiles({name:'tests.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+    await open.click();
+    await tab('Veneer length').click();
+    await expect(lab.getByText('Wengé 0.6 mm · +1.4 mm',{exact:true})).toBeVisible();
+    await lab.getByLabel('Stock thickness (mm)').fill('4');
+    await expect(lab.getByLabel('Saved jig settings')).toHaveCount(0);
+    await expect(lab.getByText('Wengé 0.6 mm · +1.4 mm',{exact:true})).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+}
+async function checkBendSample(browser, origin) {
+  const page = await browser.newPage({locale: 'en-US', viewport: {width: 1360, height: 900}});
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await page.goto(origin + '/panelcraft/');
+    await page.locator('input[type=file]').setInputFiles('public/panelcraft/bend-test.json');
+    await page.getByRole('treeitem').filter({hasText: 'Bend test strip'}).locator('.tree-name').click();
+    await expandSection(page, 'Part properties');
+    const button = (name) => page.getByRole('button', {name, exact: true});
+    await button('Edit bend…').click();
+    const dialog = page.getByRole('dialog', {name: 'Bend panel · Bend test strip'});
+    await expect(dialog.getByLabel('First flat (mm)')).toHaveValue('50');
+    await dialog.getByRole('spinbutton', {name: 'Inside radius (mm)', exact: true}).fill('150');
+    await expect(dialog.getByRole('button', {name: 'Apply'})).toBeDisabled();
+    await dialog.getByRole('spinbutton', {name: 'Inside radius (mm)', exact: true}).fill('25');
+    const knob = dialog.locator('circle[aria-label="Bend angle"]');
+    const grip = await knob.boundingBox();
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + grip.width / 2 + 6, grip.y + grip.height / 2 - 9, {steps: 4});
+    await page.mouse.up();
+    await expect(dialog.getByLabel('Bend angle (°)', {exact: true})).not.toHaveValue('-90');
+    await dialog.getByLabel('Bend angle (°)').fill('-80');
+    await dialog.getByRole('button', {name: 'Apply'}).click();
+    await button('Undo').click();
+    await expandSection(page, 'Veneer');
+    for (const [side, width] of [
+      ['front', 139.27],
+      ['back', 145.18],
+    ]) {
+      const [editor] = await Promise.all([
+        page.waitForEvent('popup'),
+        button('Edit ' + side + ' in InlayFit').click(),
+      ]);
+      await expect(editor.getByLabel('Project name')).toHaveValue('Bend test strip');
+      const [file] = await Promise.all([
+        editor.waitForEvent('download'),
+        editor.getByRole('button', {name: 'Save project', exact: true}).click(),
+      ]);
+      const project = JSON.parse(await readFile(await file.path(), 'utf8'));
+      assert(Math.abs(project.base.width - width) < 0.02);
+      assert.equal(project.panelOutline.length, 3);
+      await editor.close();
+    }
+    await page.getByRole('tab', {name: 'Cut layout'}).click();
+    await expandSection(page, 'Cut sheets');
+    const choice = page.getByRole('combobox', {name: 'Stock page'});
+    let cuts = false;
+    for (let i = 0; i < (await choice.locator('option').count()); i++) {
+      await choice.selectOption(String(i));
+      const [file] = await Promise.all([page.waitForEvent('download'), button('Export page SVG').click()]);
+      cuts ||= (await readFile(await file.path(), 'utf8')).includes('inkscape:label="Kerf bends"');
+    }
+    assert(cuts);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
 async function checkEmptyScene(page) {
   const button = (name) => page.getByRole('button', {name, exact: true});
   const rows = page.getByRole('treeitem');
@@ -954,6 +1086,8 @@ try {
   await mobileSplit.getByRole('button', {name: 'Cancel'}).click();
   assert.deepEqual(errors, []);
   await checkPanelInlayLink(browser, origin);
+  await checkBendLab(browser, origin);
+  await checkBendSample(browser, origin);
   console.log(
     'PASS: clean and unsaved New, scene tree reordering and reparenting, nested module and cage dragging, assembly creation and mounting, cabinet shelf placement, placeholder clearance, landing artwork, four and single views, dragging, undo, face placement, shared picker, nested supports, recovery, organizer SVG, shape list and canvas selection, drag ordering, operation cycling, canvas transforms, editable splines, ordered cut and bridge, back-face scoring, layer ordering, shared screen screws, four-sheet screen export, puzzle seam dragging, stock fit, single-piece SVG, project round-trip, German and mobile.'
   );

@@ -1,3 +1,5 @@
+import {bendGeometry} from './bendGeometry';
+import {facePaths, type Bend} from './bends';
 import * as T from 'three';
 import {bounds, components, pathData} from '../../cutcharm/src/geometry';
 import type {Paths} from '../../cutcharm/src/model';
@@ -64,7 +66,7 @@ export function veneerImage(design: InlayProject, paths: Paths, side: PanelSide)
   cache.set(design, {outline: signature, image});
   return image;
 }
-export function veneerGeometry(paths: Paths, side: PanelSide, thickness: number) {
+export function veneerGeometry(paths: Paths, side: PanelSide, thickness: number, bend?: Bend, correction = 0) {
   const b = bounds(paths);
   const ring = (r: Paths[number]) => r.map((p) => new T.Vector2(p.X, p.Y));
   const shapes = components(paths).map(([outer, ...holes]) => {
@@ -90,5 +92,11 @@ export function veneerGeometry(paths: Paths, side: PanelSide, thickness: number)
     geo.computeVertexNormals();
   }
   geo.translate(0, 0, side === 'front' ? -thickness - 0.01 : 0.01);
-  return geo;
+  return bend
+    ? bendGeometry(geo, bend, thickness, {
+        front: side === 'front',
+        paths: facePaths(paths, bend, thickness, side === 'front', correction),
+        correction,
+      })
+    : geo;
 }

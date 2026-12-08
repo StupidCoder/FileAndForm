@@ -6,14 +6,14 @@ import type {ScoreLines} from './scoring';
 import {fitsArea, type WorkArea} from './panelSplits';
 
 type PieceRef = {id: string; section: string};
-type Item = PieceRef & {name: string; stock: string; paths: Paths; scores: ScoreLines[]};
+type Item = PieceRef & {name: string; stock: string; paths: Paths; kerfs: Paths; scores: ScoreLines[]};
 type Sheet = {stock: string; items: Item[]};
 type Oversized = PieceRef & {width: number; height: number};
 export type CutLayout = WorkArea & {sheets: Sheet[]; oversized: Oversized[]};
 const gap = 2; // Space between neighbouring cut paths in millimetres.
 
 function cutItems(scene: Scene, only?: PieceRef): Item[] {
-  return scene.pieces.flatMap(({part, paths, scores}) => {
+  return scene.pieces.flatMap(({part, paths, scores, kerfs = []}) => {
     if ((part.kind !== 'panel' && part.kind !== 'shelf') || (only && only.id !== part.id)) return [];
     const leaves = scene.splits.get(part.id)?.leaves ?? [{id: '', paths}];
     return leaves
@@ -24,6 +24,7 @@ function cutItems(scene: Scene, only?: PieceRef): Item[] {
         name: leaf.id ? part.name + ' · ' + leaf.id : part.name,
         stock: part.stock + ' · ' + part.thickness + ' mm',
         paths: leaf.paths,
+        kerfs: leaf.id ? clipLines(kerfs, leaf.paths) : kerfs,
         scores: leaf.id
           ? scores.map((score) => ({...score, paths: clipLines(score.paths, leaf.paths)}))
           : scores,
@@ -37,7 +38,12 @@ function place(item: Item, b: Rect, x: number, y: number, rotated: boolean): Ite
         rotated ? {X: x + (b.y + b.h - p.Y), Y: y + (p.X - b.x)} : {X: x + (p.X - b.x), Y: y + (p.Y - b.y)}
       )
     );
-  return {...item, paths: move(item.paths), scores: item.scores.map((s) => ({...s, paths: move(s.paths)}))};
+  return {
+    ...item,
+    paths: move(item.paths),
+    kerfs: move(item.kerfs),
+    scores: item.scores.map((s) => ({...s, paths: move(s.paths)})),
+  };
 }
 type PackingSheet = Sheet & {free: Rect[]};
 function placement(sheet: PackingSheet, box: Rect, allowRotation: boolean) {
@@ -146,7 +152,14 @@ export function pageSvg(layout: CutLayout, index: number, pass: 'front' | 'back'
     ' ' +
     height +
     '" fill="none" stroke="#ff0000" stroke-width="0.01">' +
-    layer(page.stock, scoreLayer + layer('Cut', cuts)) +
+    layer(
+      page.stock,
+      scoreLayer +
+        (pass === 'front'
+          ? layer('Kerf bends', page.items.map((item) => taggedPath(item.kerfs, item.name, false)).join(''))
+          : '') +
+        layer('Cut', cuts)
+    ) +
     '</svg>'
   );
 }

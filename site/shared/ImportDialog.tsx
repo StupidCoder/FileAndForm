@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import './import-dialog.css';
 
-export function ImportDialog({ title, fileName, closeLabel, onClose, source, output, settings, footer, body, className }: {
+export function ImportDialog({ title, fileName, closeLabel, onClose, source, output, settings, footer, body, className, headerAction }: {
   title: string;
   fileName: string;
   closeLabel: string;
@@ -9,7 +9,8 @@ export function ImportDialog({ title, fileName, closeLabel, onClose, source, out
   source?: ReactNode;
   output?: ReactNode;
   settings?: ReactNode;
-  footer: ReactNode;
+  footer?: ReactNode;
+  headerAction?: ReactNode;
   body?: ReactNode;
   className?: string;
 }) {
@@ -32,12 +33,13 @@ export function ImportDialog({ title, fileName, closeLabel, onClose, source, out
     }}>
     <div className="bitmap-header">
       <div><h2 id={titleId}>{title}</h2><p id={subtitleId} className="hint">{fileName}</p></div>
+      {headerAction}
       <button type="button" className="suite-button" onClick={onClose} aria-label={closeLabel} autoFocus>✕</button>
     </div>
     {body ?? <div className="bitmap-body">
       <div className={output ? "bitmap-previews" : "bitmap-previews bitmap-previews--single"}>{source}{output}</div>
       {settings && <div className="bitmap-options">{settings}</div>}
     </div>}
-    <div className="bitmap-footer">{footer}</div>
+    {footer != null && <div className="bitmap-footer">{footer}</div>}
   </dialog>;
 }

@@ -1,3 +1,4 @@
+import {facePaths} from './bends';
 import {bounds} from '../../cutcharm/src/geometry';
 import type {Paths} from '../../cutcharm/src/model';
 import {newProject, type InlayProject} from '../../inlayfit/src/model';
@@ -13,10 +14,11 @@ export function boardOutline(paths: Paths, side: PanelSide): Paths {
   });
 }
 export function faceDesign(piece: Scene['pieces'][number], side: PanelSide): InlayProject {
-  const b = bounds(piece.veneerPaths);
+  const paths = facePaths(piece.veneerPaths, piece.part.bend, piece.part.thickness, side === 'front', piece.wrapCorrection?.[side]);
+  const b = bounds(paths);
   const old = piece.part.inlays?.[side];
   const design = old ?? newProject();
-  const panelOutline = boardOutline(piece.veneerPaths, side);
+  const panelOutline = boardOutline(paths, side);
   return {
     ...design,
     name: old?.name ?? piece.part.name.slice(0, 80),

@@ -136,6 +136,23 @@ describe('Panel joinery', () => {
       compile(p).issues.some((i) => i.message.startsWith('Intersects') && (i.id === q.id || i.other === q.id))
     ).toBe(true);
   });
+  it.each([['cross-laps', cross], ['finger joints', box]] as const)(
+    'compensates the cuts in each material independently for %s',
+    (_, example) => {
+      const project = example();
+      const receivingWall = project.parts[1];
+      receivingWall.stock = 'MDF';
+      const nominal = compile(project);
+      const tighter = compile({...project, allowance: -0.1});
+      const mixed = compile({...project, stockFits: [{stock: 'MDF', thickness: 3, allowance: -0.1}]});
+      for (const piece of mixed.pieces) {
+        const expected = piece.part.stock === 'MDF' ? tighter : nominal;
+        expect(piece.paths).toEqual(expected.byId.get(piece.part.id)!.paths);
+      }
+      expect(mixed.byId.get(receivingWall.id)!.paths).not.toEqual(nominal.byId.get(receivingWall.id)!.paths);
+      expect(mixed.issues).toEqual([]);
+    }
+  );
   it('lets each end of a spanning shelf have its own pattern', () => {
     const p = box();
     p.joints = [];
