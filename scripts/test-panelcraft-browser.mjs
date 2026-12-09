@@ -62,6 +62,18 @@ async function checkBendLab(browser, origin) {
       await button('Record measurement').click();
       await expect(lab.getByText(name+' · +1.4 mm',{exact:true})).toBeVisible();
     }
+    const light = lab.getByRole('group', {name:'Light veneer 0.6 mm'});
+    await light.getByText('Fine-tune saved correction').click();
+    await light.getByRole('button', {name:'Shorten by 0.05 mm'}).click();
+    await expect(light.getByRole('status')).toContainText('+1.35 mm');
+    await light.getByRole('button', {name:'Lengthen by 0.05 mm'}).click();
+    await light.getByRole('button', {name:'Lengthen by 0.05 mm'}).click();
+    await expect(light.getByRole('status')).toContainText('+1.45 mm');
+    await expect(lab.getByRole('group', {name:'Wengé 0.6 mm'}).getByRole('status')).toContainText('+1.4 mm');
+    const [strip] = await Promise.all([page.waitForEvent('download'),light.getByRole('button',{name:'Download verification strip (SVG)'}).click()]);
+    assert(strip.suggestedFilename().includes('1.45mm.svg'));
+    const stripSvg = await readFile(await strip.path(), 'utf8');
+    assert(stripSvg.includes('outer verification R20') && !stripSvg.includes('Score front'));
     await button('Close').click();
     const [json] = await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save project',exact:true}).click()]);
     const project=JSON.parse(await readFile(await json.path(),'utf8'));
@@ -71,6 +83,7 @@ async function checkBendLab(browser, origin) {
     await open.click();
     await tab('Veneer length').click();
     await expect(lab.getByText('Wengé 0.6 mm · +1.4 mm',{exact:true})).toBeVisible();
+    await expect(lab.getByRole('group',{name:'Light veneer 0.6 mm'}).getByRole('status')).toContainText('+1.45 mm');
     await lab.getByLabel('Stock thickness (mm)').fill('4');
     await expect(lab.getByLabel('Saved jig settings')).toHaveCount(0);
     await expect(lab.getByText('Wengé 0.6 mm · +1.4 mm',{exact:true})).toHaveCount(0);

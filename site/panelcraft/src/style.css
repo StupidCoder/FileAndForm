@@ -624,6 +624,11 @@
 .wrap-reading input::-webkit-inner-spin-button { opacity: 1; }
 .wrap-reading output { align-self: end; padding-block: .35rem; font-variant-numeric: tabular-nums; }
 
+.wrap-verification { display: grid; gap: .45rem; padding-block-start: .7rem; border-top: 1px solid var(--frame); }
+.wrap-verification p { font-weight: 600; overflow-wrap: anywhere; }
+.wrap-verification summary { width: fit-content; cursor: pointer; }
+.wrap-nudges { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .35rem; }
+
 .bitmap-dialog.material-tests[open] {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);

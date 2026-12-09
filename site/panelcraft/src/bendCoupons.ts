@@ -1,12 +1,13 @@
 import {boolean, bounds, offset, circle, rect, transform} from '../../cutcharm/src/geometry';
 import type {Paths, Point} from '../../cutcharm/src/model';
 import {bandLength, hingeCuts, type Bend} from './bends';
-import type {BendTrial, WrapSide} from './bendTrials';
+import {wrapArcLength, type BendTrial, type WrapSide, type WrapTest} from './bendTrials';
 import {pageSvg, type CutLayout} from './cutPages';
 import {markContours} from './scoring';
 
 const flat = 24;
 const holeAt = 6;
+const registrationHole = (x: number, width: number) => circle(2, x, width / 2).reverse();
 type CouponPart = {name: string; paths: Paths; kerfs?: Paths; marks?: Paths};
 function place(part: CouponPart, x: number, y: number, rotation = 0) {
   const move = (p: Paths) => transform(p, {x, y, rotation});
@@ -142,7 +143,7 @@ function markedStrip(v: BendTrial): CouponPart | undefined {
   for (const x of [tabInset, length - tabInset - tabWidth]) {
     blank = boolean(blank, [rect(x, ledge - v.thickness, tabWidth, gap + 2 * v.thickness)], 'union');
   }
-  blank.push(circle(2, holeAt, width / 2).reverse(), circle(2, length - holeAt, width / 2).reverse());
+  blank.push(registrationHole(holeAt, width), registrationHole(length - holeAt, width));
   const kerfs = hingeCuts(blank, bend, v.thickness);
   if (!kerfs.length) return;
   const title = 'R' + v.radius;
@@ -236,8 +237,7 @@ export function staircaseCorrection(count: number) {
 
 export function staircaseWrapCoupon(v: BendTrial, side: WrapSide) {
   const {gap: width} = jigDimensions(v.thickness);
-  const r = v.radius + (side === 'outer' ? v.thickness : 0);
-  const length = 2 * flat + (r * Math.PI * v.angle) / 180;
+  const length = 2 * flat + wrapArcLength(v, side);
   // With the far hole registered, excess wrap length shifts the stepped edge toward +X.
   // Half-step thresholds keep the witness strokes clear of the edge at each nominal reading.
   const steps = staircaseLanes(width).flatMap((lane) => {
@@ -249,6 +249,18 @@ export function staircaseWrapCoupon(v: BendTrial, side: WrapSide) {
   });
   const outline = [{X: length, Y: 0}, {X: length, Y: width}, ...steps.reverse()];
   const name = side + ' staircase R' + v.radius;
-  const wrap = {name, paths: [outline, circle(2, length - holeAt, width / 2).reverse()]};
+  const wrap = {name, paths: [outline, registrationHole(length - holeAt, width)]};
   return couponSvg(name, [[wrap]]);
+}
+
+export function verificationWrapCoupon(v: BendTrial, wrap: WrapTest) {
+  const {gap: width} = jigDimensions(v.thickness);
+  const length = 2 * flat + wrapArcLength(v, wrap.side, wrap.gap);
+  const paths = [
+    rect(0, 0, length, width),
+    registrationHole(holeAt, width),
+    registrationHole(length - holeAt, width),
+  ];
+  const name = wrap.facing + ' · ' + wrap.side + ' verification R' + v.radius + ' · ' + wrap.gap + ' mm';
+  return couponSvg(name, [[{name, paths}]]);
 }

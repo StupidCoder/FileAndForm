@@ -8,9 +8,17 @@ import {
   formerProfile,
   staircaseCorrection,
   staircaseWrapCoupon,
+  verificationWrapCoupon,
   witnessCount,
 } from './bendCoupons';
-import {matchingTrials, recordTrial, trialFor, type BendTrial, type WrapSide} from './bendTrials';
+import {
+  matchingTrials,
+  recordTrial,
+  trialFor,
+  validWrapCorrection,
+  type BendTrial,
+  type WrapSide,
+} from './bendTrials';
 import type {Bend} from './bends';
 import {finishes, stockAllowance, stockKey, projectStocks, withStockFit, type Stock} from './stockFits';
 import {t} from './i18n';
@@ -235,12 +243,7 @@ export function MaterialTests({
     update({...project, bendTrials: recordTrial(trials, target, value)});
   const count = dashInput === '' ? NaN : Number(dashInput);
   const delta = staircaseCorrection(count);
-  const canRecord =
-    !!sheet &&
-    !!facing.trim() &&
-    Number.isFinite(delta) &&
-    delta + ((target.angle * Math.PI) / 180) * (target.radius + (side === 'outer' ? target.thickness : 0)) >
-      0;
+  const canRecord = !!sheet && !!facing.trim() && validWrapCorrection(target, side, delta);
   const mm = (value: number) =>
     value.toLocaleString(language(), {
       signDisplay: 'exceptZero',
@@ -456,15 +459,56 @@ export function MaterialTests({
                         onClick={() => {
                           const material = facing.trim();
                           save({side, facing: material, gap: delta});
+                          setDashInput('');
                           if (canUse) useFacing(side, material);
                         }}
                       >
                         {t(canUse ? 'Record and use measurement' : 'Record measurement')}
                       </button>
-                      {previous.map((w) => (
-                        <p role="status" key={w.facing}>
-                          {w.facing} · {mm(w.gap)}
+                      {previous.length > 0 && (
+                        <p>
+                          {t(
+                            'Seat the verification strip against the backstop and align the first hole. Wrap it smoothly. If the far hole stops short of the jig hole, lengthen the strip. If it passes the hole, shorten it.',
+                          )}
                         </p>
+                      )}
+                      {previous.map((w) => (
+                        <div className="wrap-verification" role="group" aria-label={w.facing} key={w.facing}>
+                          <p role="status">
+                            {w.facing} · {mm(w.gap)}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const material = w.facing.replace(/[^\p{L}\p{N}._-]+/gu, '-');
+                              downloadFile(
+                                verificationWrapCoupon(target, w),
+                                'verify-' + material + '-' + w.side + '-' + filename + '-' + w.gap + 'mm.svg',
+                                'image/svg+xml',
+                              );
+                            }}
+                          >
+                            {t('Download verification strip (SVG)')}
+                          </button>
+                          <details>
+                            <summary>{t('Fine-tune saved correction')}</summary>
+                            <div className="wrap-nudges">
+                              {[-0.05, 0.05].map((step) => {
+                                const gap = Math.round((w.gap + step) * 100) / 100;
+                                return (
+                                  <button
+                                    type="button"
+                                    key={step}
+                                    disabled={!validWrapCorrection(target, w.side, gap)}
+                                    onClick={() => save({...w, gap})}
+                                  >
+                                    {step < 0 ? t('Shorten by 0.05 mm') : t('Lengthen by 0.05 mm')}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </details>
+                        </div>
                       ))}
                     </>
                   )}

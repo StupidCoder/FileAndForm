@@ -6,6 +6,7 @@ import {
   formerProfile,
   staircaseWrapCoupon,
   staircaseCorrection,
+  verificationWrapCoupon,
 } from './bendCoupons';
 import {matchingTrials, recordTrial, validTrials, wrapCorrections, type BendTrial} from './bendTrials';
 import {compile, readProject} from './model';
@@ -245,6 +246,35 @@ describe('bend test records', () => {
       }
     }
   });
+
+  it.each([
+    ['outer', 1.45],
+    ['inner', -0.15],
+  ] as const)(
+    'registers the %s verification strip with both jig holes after a %s mm correction',
+    (side, gap) => {
+      const v = {...trial, radius: 20, angle: 65};
+      const wood = svgParts(bendCoupon(v)!, 'Cut')[0];
+      const svg = verificationWrapCoupon(v, {side, facing: 'Beech', gap});
+      expect(svg).not.toMatch(/Score front|Kerf bends/);
+      const [piece] = svgParts(svg, 'Cut');
+      const [outline, ...holes] = components(piece.paths)[0].map((p) => bounds([p]));
+      const [, ...jigHoles] = components(wood.paths)[0].map((p) => bounds([p]));
+      const byX = (a: typeof outline, b: typeof outline) => a.x - b.x;
+      holes.sort(byX);
+      jigHoles.sort(byX);
+      expect(holes).toHaveLength(2);
+      expect(outline.h).toBeCloseTo(formerProfile(v, 0).gap);
+      const length = 48 + ((side === 'outer' ? 23 : 20) * 65 * Math.PI) / 180 + gap;
+      expect(outline.w).toBeCloseTo(length, 2);
+      for (const [i, h] of holes.entries()) {
+        expect(h.w).toBeCloseTo(jigHoles[i].w);
+        expect(h.h).toBeCloseTo(jigHoles[i].h);
+        expect(h.y + h.h / 2 - outline.y).toBeCloseTo(outline.h / 2);
+        expect(h.x + h.w / 2 - outline.x).toBeCloseTo(i === 0 ? 6 : length - 6, 2);
+      }
+    },
+  );
 
   it('generates a scored strip and two formers, and independent nominal wrap templates', () => {
     const svg = bendCoupon(trial)!;

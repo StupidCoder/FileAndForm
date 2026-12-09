@@ -39,11 +39,13 @@ export function recordTrial(trials: BendTrial[], target: BendTrial, measured: Wr
   const same = (v: BendTrial) => patternKey(v) === patternKey(target) && v.radius === target.radius;
   const trial = {...target, ...trials.find(same)};
   if (typeof measured === 'string') trial.result = measured;
-  else
-    trial.wraps = [
-      ...(trial.wraps ?? []).filter((w) => w.side !== measured.side || w.facing !== measured.facing),
-      measured,
-    ];
+  else {
+    const wraps = [...(trial.wraps ?? [])];
+    const index = wraps.findIndex((w) => w.side === measured.side && w.facing === measured.facing);
+    if (index < 0) wraps.push(measured);
+    else wraps[index] = measured;
+    trial.wraps = wraps;
+  }
   return [...trials.filter((v) => !same(v)), trial];
 }
 export function wrapSide(b: Bend, front: boolean): WrapSide {
@@ -55,6 +57,13 @@ export function wrapCorrections(trial: BendTrial | undefined, bend: Bend) {
     return trial?.wraps?.find((w) => w.side === side && w.facing === bend.facing?.[side])?.gap ?? 0;
   }
   return {front: correction(true), back: correction(false)};
+}
+export function wrapArcLength(v: BendTrial, side: WrapSide, correction = 0) {
+  const radius = v.radius + (side === 'outer' ? v.thickness : 0);
+  return (radius * v.angle * Math.PI) / 180 + correction;
+}
+export function validWrapCorrection(v: BendTrial, side: WrapSide, correction: number) {
+  return Number.isFinite(correction) && Math.abs(correction) <= 100 && wrapArcLength(v, side, correction) > 0;
 }
 export function validTrials(trials: BendTrial[]) {
   const within = (n: number, lo: number, hi: number) => Number.isFinite(n) && n >= lo && n <= hi;
@@ -81,8 +90,7 @@ export function validTrials(trials: BendTrial[]) {
                 typeof w.facing === 'string' &&
                 w.facing.trim().length > 0 &&
                 w.facing.length <= 80 &&
-                within(w.gap, -100, 100) &&
-                w.gap + ((v.radius + (w.side === 'outer' ? v.thickness : 0)) * v.angle * Math.PI) / 180 > 0,
+                validWrapCorrection(v, w.side, w.gap),
             ) &&
             new Set(v.wraps.map((w) => w.side + ':' + w.facing)).size === v.wraps.length)),
     ) &&
