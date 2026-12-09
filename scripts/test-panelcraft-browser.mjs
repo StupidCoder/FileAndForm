@@ -112,6 +112,25 @@ async function checkBendSample(browser, origin) {
       await page.mouse.down();
       await page.mouse.move(start.x+dx,start.y+dy,{steps:5});
     };
+    await button('Add bend').click();
+    // Work in screen coordinates on the projected leading flat, as a user would.
+    const station = await page.locator('.bend-section').evaluate(path => {
+      const [x0, y0, x1, y1] = path.getAttribute('d').match(/[-.\d]+/g).map(Number);
+      const point = new DOMPoint((x0 + x1) / 2, (y0 + y1) / 2).matrixTransform(path.getScreenCTM());
+      return {x: point.x, y: point.y};
+    });
+    await page.mouse.click(station.x, station.y);
+    await button('Rotate first flat').hover();
+    await expect(page.locator('.bend-moving-side')).toHaveAttribute('d', /L/);
+    await drag('Rotate first flat', 90, 0);
+    await expect(page.locator('.bend-band-preview')).toHaveAttribute('d', /L/);
+    await page.mouse.up();
+    await expect(page.getByLabel('Select bend')).toHaveValue('1');
+    await button('Edit bend…').click();
+    await expect(page.getByRole('dialog').getByLabel('Bend angle (°)', {exact:true})).toHaveValue('45');
+    await button('Cancel').click();
+    await button('Undo').click();
+    await expect(page.getByLabel('Select bend')).toHaveCount(0);
     const feedback=page.locator('.assembly-snap-feedback');
     for (const control of ['Rotate first flat','Rotate last flat']) {
       await drag(control,58,18);

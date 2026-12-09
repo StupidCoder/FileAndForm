@@ -1,4 +1,12 @@
-import {scrubValue, flatPreview, editGrip, gripValue, isAngleGrip, type BendGrip} from './bendControls';
+import {
+  scrubValue,
+  flatPreview,
+  changePanelBend,
+  straightInterval,
+  gripValue,
+  isAngleGrip,
+  type BendGrip,
+} from './bendControls';
 import {MaterialTests} from './MaterialTests';
 import {stockKey} from './stockFits';
 import {matchingTrials, trialFor} from './bendTrials';
@@ -9,6 +17,9 @@ import {Vector3} from 'three';
 import {compile, type Piece, type Scene, type Project} from './model';
 import type {AssemblyEdit} from './assemblyResize';
 import {
+  combineBends,
+  panelBends,
+  placementAtStation,
   bandLength,
   bendPlacementMatrix,
   bendFits,
@@ -23,12 +34,14 @@ import {t} from './i18n';
 const mm = (v: number) => Number(v.toFixed(2));
 export function BendEditor({
   piece: original,
+  index,
   scene,
   project,
   save,
   close,
 }: {
   piece: Piece;
+  index: number;
   scene: Scene;
   project: Project;
   save: (fields: AssemblyEdit, project: Project) => void;
@@ -46,9 +59,16 @@ export function BendEditor({
   }, [original, project, stock]);
   const box = bounds(piece.designPaths),
     thickness = piece.part.thickness;
+  const bands = panelBends(original.part.bend);
+  function combined(focus?: Bend) {
+    const next = [...bands];
+    if (focus) next[index] = focus;
+    else next.splice(index, 1);
+    return combineBends(next);
+  }
   const [b, set] = useState<Bend>(
     () =>
-      piece.part.bend ?? {
+      bands[index] ?? {
         axis: 'X',
         reverse: false,
         start: box.x + box.w / 3,
@@ -80,18 +100,21 @@ export function BendEditor({
     lead = (b.start - from) * dir,
     arc = bandLength(b, thickness);
   const cuts = useMemo(() => hingeCuts(piece.paths, b, thickness), [piece, b, thickness]);
-  const fits = bendFits(b, thickness, piece.designPaths),
-    hasRows = cuts.length > 0;
+  const profile = combined(b)!;
+  const interval = bands.length > 1 ? straightInterval(original, bands[index], index) : undefined;
   const [lo, hi] = bendRange(b, thickness);
+  const local = bands.length < 2 || (interval && lo >= interval.low - 0.001 && hi <= interval.high + 0.001);
+  const fits = local && bendFits(profile, thickness, piece.designPaths),
+    hasRows = cuts.length > 0;
   const scale = Math.max(length, 2 * (b.radius + thickness), 10),
     pad = scale * 0.12;
   const stationPoints = [
     from,
-    ...bendStations(b, thickness).sort((a, c) => (a - c) * dir),
+    ...bendStations(profile, thickness).sort((a, c) => (a - c) * dir),
     from + dir * length,
   ];
   function sidePoint(s: number, z: number) {
-    const v = foldedPoint(alongX ? s : 0, alongX ? 0 : s, z, b, thickness).applyMatrix4(previewFrame);
+    const v = foldedPoint(alongX ? s : 0, alongX ? 0 : s, z, profile, thickness).applyMatrix4(previewFrame);
     return {X: ((alongX ? v.x : v.y) - from) * dir, Y: -v.z};
   }
   const supports = useMemo(() => {
@@ -132,7 +155,7 @@ export function BendEditor({
   }
   function grip(e: PointerEvent<SVGElement>, control: BendGrip) {
     if (e.button !== 0) return;
-    const initial = {...piece, part: {...piece.part, bend: b, bendPlacement: placement}};
+    const initial = {...piece, part: {...piece.part, bend: profile, bendPlacement: placement}};
     drag.current = {
       grip: control,
       bend: b,
@@ -146,7 +169,7 @@ export function BendEditor({
     e.currentTarget.setPointerCapture(e.pointerId);
   }
   function applyGrip(initial: Piece, bend: Bend, grip: BendGrip, value: number) {
-    const fields = editGrip(initial, bend, grip, value);
+    const fields = changePanelBend(initial, bend, index, grip, value);
     if (fields.width !== undefined || fields.height !== undefined) {
       setStock({
         width: fields.width ?? initial.part.width,
@@ -154,7 +177,11 @@ export function BendEditor({
         stockOffset: fields.stockOffset,
       });
     }
-    set(fields.bend ?? flatPreview(initial, bend, grip));
+    set(
+      panelBends(fields.bend).length < panelBends(initial.part.bend).length
+        ? flatPreview(initial, bend, grip)
+        : (panelBends(fields.bend)[index] ?? flatPreview(initial, bend, grip))
+    );
     setPlacement(fields.bendPlacement);
   }
   function move(e: PointerEvent<SVGElement>) {
@@ -206,12 +233,14 @@ export function BendEditor({
     >
       <h2 id="bend-heading">
         {t('Bend panel')} · {t(piece.part.name)}
+        {bands.length > 1 ? ' · ' + t('Bend {n}', {n: String(index + 1)}) : ''}
       </h2>
       <div className="split-editor-body">
         <div className="split-controls">
           <label>
             {t('Bend along')}
             <select
+              disabled={bands.length > 1}
               value={b.axis}
               onChange={(e) => {
                 const axis = e.target.value as Bend['axis'],
@@ -227,13 +256,19 @@ export function BendEditor({
           <label className="reverse-key">
             <input
               type="checkbox"
+              disabled={bands.length > 1}
               checked={b.reverse}
               onChange={(e) => set({...b, reverse: e.target.checked, start: lo + hi - b.start})}
             />
             {t('Anchor opposite end')}
           </label>
           {field('First flat (mm)', lead, 0, 600, (n) =>
-            applyGrip({...piece, part: {...piece.part, bendPlacement: placement}}, b, 'startLine', n)
+            applyGrip(
+              {...piece, part: {...piece.part, bend: profile, bendPlacement: placement}},
+              b,
+              'startLine',
+              n
+            )
           )}
           {field('Inside radius (mm)', b.radius, 1, 600, (radius) => set({...b, radius}))}
           {field('Bend angle (°)', b.angle, -175, 175, (angle) => {
@@ -304,7 +339,15 @@ export function BendEditor({
           <p>
             {t('Bend band')} {mm(arc)} mm · {t('Second flat')} {mm(length - lead - arc)} mm
           </p>
-          {!fits && <p role="alert">{t('The bend band extends past the panel.')}</p>}
+          {!fits && (
+            <p role="alert">
+              {t(
+                local
+                  ? 'The bend band extends past the panel.'
+                  : 'The bend must fit between the adjacent bends.'
+              )}
+            </p>
+          )}
           {b.angle !== 0 && !hasRows && <p role="alert">{t('The bend band has no room for hinge cuts.')}</p>}
           {!minimum && <p>{t('Minimum radius is untested for this stock and pattern.')}</p>}
           {!!minimum && (
@@ -426,7 +469,18 @@ export function BendEditor({
       </div>
       <div className="split-actions">
         {piece.part.bend && (
-          <button onClick={() => save({...stock, bend: undefined, bendPlacement: placement}, testedProject)}>
+          <button
+            onClick={() =>
+              save(
+                {
+                  ...stock,
+                  bend: combined(),
+                  bendPlacement: placementAtStation(placement, profile, combined(), thickness, from),
+                },
+                testedProject
+              )
+            }
+          >
             {t('Remove bend')}
           </button>
         )}
@@ -434,7 +488,10 @@ export function BendEditor({
         <button
           disabled={!fits || (b.angle !== 0 && !hasRows)}
           onClick={() =>
-            save({...stock, bend: b.angle === 0 ? undefined : b, bendPlacement: placement}, testedProject)
+            save(
+              {...stock, bend: combined(b.angle === 0 ? undefined : b), bendPlacement: placement},
+              testedProject
+            )
           }
         >
           {t('Apply')}

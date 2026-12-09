@@ -21,14 +21,16 @@ export function bendPlacementMatrix(p?: BendPlacement) {
 }
 export function placementAtStation(
   placement: BendPlacement | undefined,
-  previous: Bend,
-  next: Bend,
+  previous: Bend | undefined,
+  next: Bend | undefined,
   thickness: number,
   at: number
 ): BendPlacement | undefined {
-  const x = previous.axis === 'X' ? at : 0,
-    y = previous.axis === 'Y' ? at : 0;
-  const delta = foldFrame(previous, thickness, x, y).multiply(foldFrame(next, thickness, x, y).invert());
+  const axis = (previous ?? next)?.axis;
+  const x = axis === 'X' ? at : 0,
+    y = axis === 'Y' ? at : 0;
+  const frame = (b?: Bend) => (b ? foldFrame(b, thickness, x, y) : new Matrix4());
+  const delta = frame(previous).multiply(frame(next).invert());
   const transform = bendPlacementMatrix(placement).multiply(delta);
   const position = new Vector3().setFromMatrixPosition(transform);
   const q = new Quaternion().setFromRotationMatrix(transform).normalize();
@@ -38,6 +40,7 @@ export function placementAtStation(
 
 // start is a station in the original panel coordinates. Lengths are measured on the mid-surface.
 export interface Bend {
+  additional?: Bend[];
   axis: 'X' | 'Y';
   start: number;
   reverse: boolean;
@@ -49,11 +52,36 @@ export interface Bend {
   testedRadius?: number;
   facing?: Partial<Record<'inner' | 'outer', string>>;
 }
-export function validBend(b: Bend) {
+// Document order gives each control a stable index. Geometry is composed in
+// station order, starting at the anchored end of the original panel.
+export function panelBends(b?: Bend): Bend[] {
+  if (!b) return [];
+  if (!b.additional) return [b];
+  const {additional, ...first} = b;
+  return [first, ...additional];
+}
+export function combineBends(bands: Bend[]): Bend | undefined {
+  return bands.length > 1 ? {...bands[0], additional: bands.slice(1)} : bands[0];
+}
+function orderedBands(b: Bend) {
+  return panelBends(b).sort((a, c) => (b.reverse ? -1 : 1) * (a.start - c.start));
+}
+export function separateBands(bands: Bend[], t: number) {
+  const ranges = bands.map((b) => bendRange(b, t)).sort((a, c) => a[0] - c[0]);
+  return ranges.every((r, i) => !i || r[0] >= ranges[i - 1][1] - 1e-7);
+}
+export type FaceCorrection = number | number[];
+export function validBend(b: Bend): boolean {
   const within = (n: number, lo: number, hi: number) => Number.isFinite(n) && n >= lo && n <= hi;
   return (
     b &&
     ['X', 'Y'].includes(b.axis) &&
+    (b.additional === undefined ||
+      (Array.isArray(b.additional) &&
+        b.additional.every(
+          (a) =>
+            a && a.additional === undefined && a.axis === b.axis && a.reverse === b.reverse && validBend(a)
+        ))) &&
     typeof b.reverse === 'boolean' &&
     within(b.start, -10000, 10000) &&
     within(b.radius, 1, 600) &&
@@ -84,19 +112,26 @@ export function bendRange(b: Bend, thickness: number) {
   const end = b.start + (b.reverse ? -1 : 1) * bandLength(b, thickness);
   return [Math.min(b.start, end), Math.max(b.start, end)];
 }
-export function bendStations(b: Bend, thickness: number) {
+export function bendStations(b: Bend, thickness: number): number[] {
+  if (b.additional)
+    return [...new Set(panelBends(b).flatMap((a) => bendStations(a, thickness)))].sort((a, c) => a - c);
   const [lo, hi] = bendRange(b, thickness);
   const count = Math.max(1, Math.ceil(Math.abs(b.angle) / 4));
   return Array.from({length: count + 1}, (_, i) => lo + ((hi - lo) * i) / count);
 }
-export function bendFits(b: Bend, thickness: number, paths: Paths) {
+export function bendFits(b: Bend, thickness: number, paths: Paths): boolean {
+  if (b.additional)
+    return (
+      panelBends(b).every((a) => bendFits(a, thickness, paths)) && separateBands(panelBends(b), thickness)
+    );
   const box = bounds(paths),
     [lo, hi] = bendRange(b, thickness);
   const min = b.axis === 'X' ? box.x : box.y,
     length = b.axis === 'X' ? box.w : box.h;
   return lo >= min - 0.001 && hi <= min + length + 0.001;
 }
-export function foldedPoint(x: number, y: number, z: number, b: Bend, thickness: number) {
+export function foldedPoint(x: number, y: number, z: number, b: Bend, thickness: number): Vector3 {
+  if (b.additional) return new Vector3(x, y, z).applyMatrix4(foldFrame(b, thickness, x, y));
   const dir = b.reverse ? -1 : 1,
     sign = Math.sign(b.angle);
   const s = ((b.axis === 'X' ? x : y) - b.start) * dir;
@@ -122,22 +157,44 @@ export function divideEdge(a: Point, c: Point, axis: Bend['axis'], stations: num
     .sort((u, v) => u - v);
   return [a, ...ts.map((t) => ({X: a.X + (c.X - a.X) * t, Y: a.Y + (c.Y - a.Y) * t}))];
 }
-export function facePoint(p: Point, b: Bend, thickness: number, front: boolean, correction = 0) {
+export function facePoint(
+  p: Point,
+  b: Bend,
+  thickness: number,
+  front: boolean,
+  correction: FaceCorrection = 0
+): Point {
+  if (b.additional) {
+    let shift = 0;
+    for (const [i, band] of panelBends(b).entries()) {
+      const byBand = Array.isArray(correction) ? correction[i] ?? 0 : i === 0 ? correction : 0;
+      shift += facePoint(p, band, thickness, front, byBand)[b.axis] - p[b.axis];
+    }
+    return {...p, [b.axis]: p[b.axis] + shift};
+  }
+  const allowance = Array.isArray(correction) ? (correction[0] ?? 0) : correction;
   const dir = b.reverse ? -1 : 1;
   const arc = Math.max(0, Math.min((p[b.axis] - b.start) * dir, bandLength(b, thickness)));
   const extra = (arc * (front ? 1 : -1) * Math.sign(b.angle) * thickness) / (2 * b.radius + thickness);
-  return {...p, [b.axis]: p[b.axis] + dir * (extra + correction * (arc / bandLength(b, thickness)))};
+  return {...p, [b.axis]: p[b.axis] + dir * (extra + allowance * (arc / bandLength(b, thickness)))};
 }
-export function facePaths(paths: Paths, b: Bend | undefined, thickness: number, front: boolean, correction = 0) {
+export function facePaths(
+  paths: Paths,
+  b: Bend | undefined,
+  thickness: number,
+  front: boolean,
+  correction: FaceCorrection = 0
+) {
   if (!b) return paths;
-  const stations = bendRange(b, thickness);
+  const stations = panelBends(b).flatMap((a) => bendRange(a, thickness));
   return paths.map((r) =>
     r
       .flatMap((p, i) => divideEdge(p, r[(i + 1) % r.length], b.axis, stations))
       .map((p) => facePoint(p, b, thickness, front, correction))
   );
 }
-export function hingeCuts(paths: Paths, b: Bend, thickness: number) {
+export function hingeCuts(paths: Paths, b: Bend, thickness: number): Paths {
+  if (b.additional) return panelBends(b).flatMap((a) => hingeCuts(paths, a, thickness));
   if (!paths.length) return [];
   const box = bounds(paths),
     [lo, hi] = bendRange(b, thickness);
@@ -175,7 +232,12 @@ export function hingeCuts(paths: Paths, b: Bend, thickness: number) {
   return lines;
 }
 
-export function foldFrame(b: Bend, thickness: number, x: number, y: number) {
+export function foldFrame(b: Bend, thickness: number, x: number, y: number): Matrix4 {
+  if (b.additional) {
+    const result = new Matrix4();
+    for (const band of orderedBands(b)) result.multiply(foldFrame(band, thickness, x, y));
+    return result;
+  }
   const dir = b.reverse ? -1 : 1;
   const station = ((b.axis === 'X' ? x : y) - b.start) * dir;
   const arc = Math.max(0, Math.min(station, bandLength(b, thickness)));
@@ -186,9 +248,9 @@ export function foldFrame(b: Bend, thickness: number, x: number, y: number) {
 }
 
 // Approximate the bend with short planar strips for the existing solid interference test.
-export function bendSolids<
-  T extends {part: {bend?: Bend; thickness: number}; world: Matrix4; paths: Paths},
->(piece: T): T[] {
+export function bendSolids<T extends {part: {bend?: Bend; thickness: number}; world: Matrix4; paths: Paths}>(
+  piece: T
+): T[] {
   const b = piece.part.bend;
   if (!b || !piece.paths.length) return [piece];
   const box = bounds(piece.paths),
@@ -199,9 +261,7 @@ export function bendSolids<
   return cuts.slice(1).flatMap((hi, i) => {
     const lo = cuts[i],
       mid = (hi + lo) / 2;
-    const strip = alongX
-      ? rect(lo, box.y - 1, hi - lo, box.h + 2)
-      : rect(box.x - 1, lo, box.w + 2, hi - lo);
+    const strip = alongX ? rect(lo, box.y - 1, hi - lo, box.h + 2) : rect(box.x - 1, lo, box.w + 2, hi - lo);
     const paths = boolean(piece.paths, [strip], 'intersection');
     return paths.length
       ? [

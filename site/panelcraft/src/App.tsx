@@ -1,3 +1,4 @@
+import {panelBends, combineBends} from './bends';
 import {defaultStock, stockAllowance, withStockFit, type Stock} from './stockFits';
 import {MaterialTests} from './MaterialTests';
 import {BendEditor} from './BendEditor';
@@ -345,6 +346,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   }
   const [previewFace, setPreviewFace] = useState<Face>(1);
   const [showTests, setShowTests] = useState(false);
+  const [activeCurve, setActiveCurve] = useState({id: '', index: 0});
   const [bending, setBending] = useState(false);
   const [jointEditor, setJointEditor] = useState(false);
   const [splitting, setSplitting] = useState(false);
@@ -398,6 +400,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const selectedPiece = model.byId.get(
     (step === 'Design' ? profileSource?.id : undefined) ?? panel?.id ?? ''
   );
+  const panelCurves = panelBends(selectedPiece?.part.bend);
+  const curveIndex = activeCurve.id === selectedPiece?.part.id ? Math.min(activeCurve.index, Math.max(0, panelCurves.length - 1)) : 0;
   const outward = useMemo(() => selectedPiece && outwardFace(selectedPiece, model), [model,selectedPiece]);
   const designBase = useMemo(() => {
     if (step !== 'Design' || !selectedPiece) return [];
@@ -502,6 +506,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     redoButton = redo.current.length > 0;
   const sceneViews = (
     <Views
+      curveIndex={curveIndex}
+      onCurveIndex={(index) => setActiveCurve({id: actions.selected, index})}
       model={model}
       actions={actions}
       revision={revision}
@@ -626,7 +632,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       )}
       {showTests && <MaterialTests project={project}
         initial={panels.find(part=>part.id===selectedPiece?.part.id) ?? panels[0] ?? project.stockFits?.[0] ?? project.bendTrials?.[0] ?? defaultStock}
-        initialBend={selectedPiece?.part.bend} update={change} close={()=>setShowTests(false)}/>}
+        initialBend={panelCurves[curveIndex]} update={change} close={()=>setShowTests(false)}/>}
       <WorkspaceTabs
         prefix="panelcraft"
         active={base ? step : 'Construction'}
@@ -672,11 +678,11 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const children = descendants(project.parts, p.id);
   function edit(changes: Partial<Part>) {
     if (
-      p.bend?.testedRadius &&
+      p.bend && panelBends(p.bend).some((b) => b.testedRadius) &&
       ((changes.thickness !== undefined && changes.thickness !== p.thickness) ||
         (changes.stock !== undefined && changes.stock !== p.stock))
     ) {
-      changes = {...changes, bend: {...p.bend, testedRadius: undefined}};
+      changes = {...changes, bend: combineBends(panelBends(p.bend).map((b) => ({...b, testedRadius: undefined})))};
     }
     change({...project, parts: project.parts.map((q) => (q.id === p.id ? {...q, ...changes} : q))});
   }
@@ -971,6 +977,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       {bending && (
         <BendEditor
           key={p.id}
+          index={curveIndex}
           scene={model}
           piece={piece}
           close={() => setBending(false)}

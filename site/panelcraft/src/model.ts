@@ -1,4 +1,6 @@
 import {
+  panelBends,
+  type FaceCorrection,
   bendFits,
   bendPlacementMatrix,
   validBendPlacement,
@@ -824,7 +826,7 @@ function mountMatrix(p: Part, thickness: number) {
   return new Matrix4().makeBasis(x, y, z).setPosition(at);
 }
 export type Piece = {
-  wrapCorrection?: {front: number; back: number};
+  wrapCorrection?: {front: FaceCorrection; back: FaceCorrection};
   kerfs?: Paths;
   designPaths: Paths;
   veneerPaths: Paths;
@@ -977,11 +979,11 @@ export function compile(project: Project) {
       const toWall = supportPlane(support, child).clone().invert().multiply(child.world);
       function addTab(tab: Paths, left: number, tabWidth: number) {
         if (p.bend) {
-          const [lo, hi] = bendRange(p.bend, p.thickness);
+          const ranges = panelBends(p.bend).map((b) => bendRange(b, p.thickness));
           const box = bounds(tab);
           const min = p.bend.axis === 'X' ? box.x : box.y,
             max = min + (p.bend.axis === 'X' ? box.w : box.h);
-          if (min < hi && max > lo)
+          if (ranges.some(([lo, hi]) => min < hi && max > lo))
             issues.push({id: p.id, message: 'Move mounting tabs outside the bend band.'});
           if (p.bend.axis === 'Y' && Math.abs(foldedPoint(0, edge, 0, p.bend, p.thickness).y - edge) > 0.01)
             issues.push({id: p.id, message: 'The folded mounting edge no longer reaches its support.'});
@@ -1258,16 +1260,24 @@ export function compile(project: Project) {
       issues.push({id, message: 'The bend band extends past the panel.'});
       continue;
     }
-    piece.kerfs = hingeCuts(piece.paths, bend, thickness);
-    if (!piece.kerfs.length) issues.push({id, message: 'The bend band has no room for hinge cuts.'});
-    const trials = matchingTrials(project.bendTrials ?? [], trialFor(piece.part, bend));
-    const exact = trials.find((v) => v.radius === bend.radius);
-    piece.wrapCorrection = wrapCorrections(exact, bend);
-    const minimum = trials.find((v) => v.result === 'pass')?.radius ?? bend.testedRadius;
-    if (exact?.result === 'fail')
-      issues.push({id, message: 'This radius failed the bend test.', clearance: true});
-    else if (minimum && bend.radius < minimum)
-      issues.push({id, message: 'Inside radius is below the tested minimum.', clearance: true});
+    const bands = panelBends(bend);
+    const cuts = bands.map((band) => hingeCuts(piece.paths, band, thickness));
+    piece.kerfs = cuts.flat();
+    if (cuts.some((lines) => !lines.length))
+      issues.push({id, message: 'The bend band has no room for hinge cuts.'});
+    const corrections = bands.map((band) => {
+      const trials = matchingTrials(project.bendTrials ?? [], trialFor(piece.part, band));
+      const exact = trials.find((v) => v.radius === band.radius);
+      const minimum = trials.find((v) => v.result === 'pass')?.radius ?? band.testedRadius;
+      if (exact?.result === 'fail')
+        issues.push({id, message: 'This radius failed the bend test.', clearance: true});
+      else if (minimum && band.radius < minimum)
+        issues.push({id, message: 'Inside radius is below the tested minimum.', clearance: true});
+      return wrapCorrections(exact, band);
+    });
+    piece.wrapCorrection = corrections.length === 1 ? corrections[0] : {
+      front: corrections.map((v) => v.front), back: corrections.map((v) => v.back)
+    };
   }
   const splits = new Map<string, SplitResult>();
   for (const piece of pieces) {

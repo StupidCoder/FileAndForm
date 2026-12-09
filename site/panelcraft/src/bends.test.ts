@@ -3,8 +3,25 @@ import {readFileSync} from 'node:fs';
 import {Vector3} from 'three';
 import {bounds, components} from '../../cutcharm/src/geometry';
 import {compile, readProject} from './model';
-import {bandLength, bendRange, facePoint, foldedPoint} from './bends';
-import {angleForDrag, editGrip, gripValue, radiusForDrag, profileDimensions, bendPoint} from './bendControls';
+import {
+  combineBends,
+  panelBends,
+  hingeCuts,
+  foldFrame,
+  bandLength,
+  bendRange,
+  facePoint,
+  foldedPoint,
+} from './bends';
+import {
+  changePanelBend,
+  angleForDrag,
+  editGrip,
+  gripValue,
+  radiusForDrag,
+  profileDimensions,
+  bendPoint,
+} from './bendControls';
 import {faceDesign} from './panelInlays';
 import {cutSheets, pageSvg} from './cutPages';
 import {veneerGeometry} from './veneerPreview';
@@ -225,5 +242,93 @@ describe('single-bend fabrication sample', () => {
     );
     b.pitch = 0;
     expect(() => readProject(JSON.stringify(project))).toThrow();
+  });
+});
+
+describe('inserting a parallel bend on a formed panel', () => {
+  for (const leading of [true, false]) {
+    it(
+      'holds the whole opposite side fixed while folding the ' + (leading ? 'first' : 'last') + ' flat',
+      () => {
+        const project = readProject(sample);
+        const old = compile(project).byId.get('strip')!;
+        const first = old.part.bend!,
+          thickness = old.part.thickness;
+        const d = profileDimensions(old, first);
+        const station = leading ? first.start - 12 : d.after + 12;
+        const draft = {...first, start: station, angle: 0, radius: 8};
+        const next = changePanelBend(old, draft, 1, leading ? 'startAngle' : 'endAngle', 45, true);
+        const scene = compile(
+          readProject(
+            JSON.stringify({
+              ...project,
+              parts: project.parts.map((p) => (p.id === 'strip' ? {...p, ...next} : p)),
+            })
+          )
+        );
+        const piece = scene.byId.get('strip')!,
+          whole = piece.part.bend!;
+        const [original, added] = panelBends(whole);
+        expect(original).toEqual(first);
+        expect(added.angle).toBe(45);
+        expect(piece.kerfs).toEqual([
+          ...hingeCuts(piece.paths, first, thickness),
+          ...hingeCuts(piece.paths, added, thickness),
+        ]);
+        for (const at of [first.start, (first.start + d.after) / 2, d.after, leading ? d.last : d.first]) {
+          const before = old.world.clone().multiply(foldFrame(first, thickness, at, d.mid));
+          const after = piece.world.clone().multiply(foldFrame(whole, thickness, at, d.mid));
+          expect(after.elements.every((v, i) => Math.abs(v - before.elements[i]) < 1e-8)).toBe(true);
+        }
+        const movingEnd = leading ? d.first : d.last;
+        expect(
+          bendPoint(old, first, movingEnd, d.mid).distanceTo(bendPoint(piece, whole, movingEnd, d.mid))
+        ).toBeGreaterThan(1);
+        const edit = changePanelBend(piece, added, 1, leading ? 'endAngle' : 'startAngle', 174);
+        const [a, z] = bendRange(panelBends(edit.bend)[1], thickness),
+          [lo, hi] = bendRange(first, thickness);
+        expect(leading ? z <= lo + 1e-7 : a >= hi - 1e-7).toBe(true);
+        const line = leading ? 'endLine' : 'startLine';
+        const tip = leading ? 'first' : 'last';
+        const moved = changePanelBend(piece, first, 0, line, gripValue(piece, first, line) + 2);
+        const revised = compile({
+          ...project,
+          parts: project.parts.map((p) => (p.id === 'strip' ? {...piece.part, ...moved} : p)),
+        }).byId.get('strip')!;
+        const endBefore = profileDimensions(piece, first)[tip];
+        const endAfter = profileDimensions(revised, panelBends(revised.part.bend)[0])[tip];
+        const position = bendPoint(piece, whole, endBefore, d.mid);
+        const tangent = bendPoint(piece, whole, endBefore + (leading ? -1 : 1), d.mid)
+          .sub(position)
+          .normalize();
+        expect(
+          bendPoint(revised, revised.part.bend!, endAfter, d.mid).sub(position).dot(tangent)
+        ).toBeCloseTo(0, 4);
+        const flattened = changePanelBend(piece, added, 1, leading ? 'startAngle' : 'endAngle', 0);
+        expect(flattened.bend).toEqual(first);
+      }
+    );
+  }
+  it('sums the developed veneer allowance for each face on a reverse Y-axis S-bend', () => {
+    const b = {
+      axis: 'Y' as const,
+      reverse: true,
+      start: 50,
+      radius: 8,
+      angle: 90,
+      pitch: 1.5,
+      slit: 12,
+      bridge: 2,
+    };
+    const c = {...b, start: 10, angle: -45},
+      p = {X: 7, Y: -20},
+      whole = combineBends([c, b])!;
+    for (const front of [true, false]) {
+      const one = facePoint(p, b, 3, front, 0.4).Y - p.Y,
+        two = facePoint(p, c, 3, front, 0.2).Y - p.Y;
+      expect(facePoint(p, whole, 3, front, [0.2, 0.4]).Y).toBeCloseTo(p.Y + one + two, 8);
+      const expected = foldedPoint(p.X, p.Y, -0.3, c, 3).applyMatrix4(foldFrame(b, 3, p.X, p.Y));
+      expect(foldedPoint(p.X, p.Y, -0.3, whole, 3).distanceTo(expected)).toBeLessThan(1e-8);
+    }
   });
 });

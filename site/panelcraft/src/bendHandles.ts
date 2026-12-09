@@ -1,12 +1,14 @@
 import {Group, Mesh, Raycaster, Vector2, Vector3} from 'three';
 import {type Piece, type Scene} from './model';
-import {type Bend} from './bends';
+import {panelBends, bendStations, divideEdge, type Bend} from './bends';
+import {rect, boolean} from '../../cutcharm/src/geometry';
 import {
   scrubValue,
   bendGrips,
   bendPoint,
   canExtend,
-  editGrip,
+  changePanelBend,
+  straightInterval,
   flatPreview,
   gripStation,
   gripValue,
@@ -20,7 +22,12 @@ import {t} from './i18n';
 export interface BendTools {
   editing: boolean;
   draft?: Bend;
-  editCurve: () => void;
+  index: number;
+  placing?: Bend;
+  station?: number;
+  hover: (station?: number) => void;
+  place: (station: number) => void;
+  editCurve: (index?: number) => void;
   created: () => void;
   flattened: () => void;
 }
@@ -96,6 +103,7 @@ export function installBendHandles(
   const section = overlay.querySelector('path')!;
   const entry = overlay.querySelector('form')!;
   const input = entry.querySelector('input')!;
+  let moving: BendGrip | undefined;
   let numeric: {id: string; grip: BendGrip; piece: Piece; b: Bend} | undefined;
   let active:
     | {
@@ -113,35 +121,85 @@ export function installBendHandles(
   }
   function paint() {
     const {piece: p, tools} = session(),
-      b = p?.part.bend ?? active?.flat ?? tools.draft;
+      live = panelBends(p?.part.bend)[tools.index],
+      b = tools.placing
+        ? tools.station === undefined
+          ? undefined
+          : {...tools.placing, start: tools.station}
+        : (active?.flat ?? live ?? tools.draft);
     const points: Vector2[] = [];
     if (!p || numeric?.id !== p.part.id) {
       numeric = undefined;
       entry.hidden = true;
     }
     for (const line of [...lines, ...leaders]) line.style.display = 'none';
-    if (p && b && (tools.editing || tools.draft)) {
+    if (p && b && (tools.editing || tools.draft || tools.placing)) {
       const {mid, across, after} = profileDimensions(p, b);
       for (const line of lines) {
         const atStart = line.dataset.boundary === 'startLine';
-        if (tools.draft && (!atStart || line.dataset.grip)) continue;
+        if ((tools.draft || tools.placing) && (line.dataset.grip || (!atStart && !b.angle))) continue;
         const at = atStart ? b.start : after;
-        drawLine(
-          line,
-          screen(bendPoint(p, b, at, mid - across / 2)),
-          screen(bendPoint(p, b, at, mid + across / 2))
-        );
+        const left = screen(bendPoint(p, b, at, mid - across / 2)),
+          right = screen(bendPoint(p, b, at, mid + across / 2));
+        if (left.distanceTo(right) < 4) {
+          const normal = screen(bendPoint(p, b, at + 1, mid))
+            .sub(screen(bendPoint(p, b, at, mid)))
+            .normalize();
+          const tick = new Vector2(-normal.y, normal.x).multiplyScalar(8);
+          left.sub(tick);
+          right.add(tick);
+        }
+        drawLine(line, left, right);
       }
     }
+    const shade = (selector: string, a?: number, z?: number) => {
+      const path = overlay.querySelector<SVGPathElement>(selector)!;
+      if (!p || !b || a === undefined || z === undefined || a === z) {
+        path.removeAttribute('d');
+        return;
+      }
+      const {mid, across} = profileDimensions(p, b);
+      const lo = Math.min(a, z),
+        span = Math.abs(z - a);
+      const window =
+        b.axis === 'X' ? rect(lo, mid - across / 2, span, across) : rect(mid - across / 2, lo, across, span);
+      const stations = p.part.bend ? bendStations(p.part.bend, p.part.thickness) : [];
+      const data = boolean(p.designPaths, [window], 'intersection')
+        .map(
+          (r) =>
+            r
+              .flatMap((v, i) => divideEdge(v, r[(i + 1) % r.length], b.axis, stations))
+              .map((v, i) => {
+                const u = screen(bendPoint(p, b, v[b.axis], v[b.axis === 'X' ? 'Y' : 'X']));
+                return (i ? 'L' : 'M') + u.x + ' ' + u.y;
+              })
+              .join(' ') + 'Z'
+        )
+        .join(' ');
+      path.setAttribute('d', data);
+    };
+    const d = p && b ? profileDimensions(p, b) : undefined;
+    const showSide = tools.draft && moving && d && b;
+    shade(
+      '.bend-moving-side',
+      showSide ? (moving === 'startAngle' ? d.first : d.last) : undefined,
+      showSide ? (moving === 'startAngle' ? b.start : d.after) : undefined
+    );
+    shade('.bend-band-preview', tools.draft ? b?.start : undefined, d?.after);
     section.style.display = 'none';
-    if (p && b && sideView) {
-      const {first, last, mid, dir, arc} = profileDimensions(p, b);
-      const stations = [first, ...Array.from({length: 25}, (_, i) => b.start + (dir * arc * i) / 24), last];
+    const sectionBend = p?.part.bend ?? b ?? tools.placing;
+    if (p && sectionBend && sideView) {
+      const {first, last, mid, dir} = profileDimensions(p, sectionBend);
+      const stations = [
+        first,
+        ...(p.part.bend ? bendStations(sectionBend, p.part.thickness).sort((a, c) => (a - c) * dir) : []),
+        last,
+      ];
       section.setAttribute(
         'd',
         stations
           .map((at, i) => {
-            const v = screen(bendPoint(p, b, at, mid));
+            const v = screen(bendPoint(p, sectionBend, at, mid));
             return (i ? 'L' : 'M') + v.x + ' ' + v.y;
           })
           .join(' ')
@@ -154,12 +212,16 @@ export function installBendHandles(
       button.hidden =
         !p ||
         !b ||
-        (end
-          ? !tools.draft && !canExtend(p, b, g)
-          : !!tools.draft || (g === 'curve' ? tools.editing : !tools.editing));
+        !!tools.placing ||
+        (tools.draft
+          ? !isAngleGrip(g)
+          : end
+            ? !canExtend(p, b, g)
+            : g === 'curve'
+              ? tools.editing
+              : !tools.editing);
       if (button.hidden || !p || !b) continue;
-      const physicalGrip = tools.draft && b.reverse && end ? (g === 'first' ? 'last' : 'first') : g;
-      const anchor = location(p, b, physicalGrip);
+      const anchor = location(p, b, g);
       const pos = anchor.clone();
       if (isAngleGrip(g)) {
         const {dir, mid} = profileDimensions(p, b);
@@ -189,7 +251,7 @@ export function installBendHandles(
     const a = active;
     active = undefined;
     if (a.button.hasPointerCapture(a.pointer)) a.button.releasePointerCapture(a.pointer);
-    session().finish(commit);
+    session().finish(commit && !(a.create && a.flat));
     if (commit && a.changed && a.angleGesture) {
       if (a.create && !a.flat) session().tools.created();
       if (!a.create && a.flat) session().tools.flattened();
@@ -202,21 +264,25 @@ export function installBendHandles(
       g = button.dataset.grip as BendGrip;
     const s = session(),
       p = s.piece;
-    const initial = p?.part.bend ?? s.tools.draft;
+    const initial = s.tools.draft ?? panelBends(p?.part.bend)[s.tools.index];
     if (!p || !initial || !g || active || e.button !== 0) return;
     if (g === 'curve') {
       s.tools.editCurve();
       return;
     }
     const creation = !!s.tools.draft;
-    const b = creation ? {...s.tools.draft!, reverse: g === 'first'} : initial;
-    const {mid, dir, last} = profileDimensions(p, b);
-    if (creation)
-      b.radius = Math.max(
-        1,
-        Math.min(b.radius, (Math.abs(last - b.start) * 2) / Math.PI - p.part.thickness / 2)
-      );
-    const kind = creation ? 'endAngle' : g;
+    const b = {...initial};
+    const {mid, dir} = profileDimensions(p, b);
+    if (creation) {
+      const span = straightInterval(p, b);
+      if (!span) return;
+      const towardsHigh = (g === 'endAngle') !== b.reverse;
+      const room = towardsHigh ? span.high - b.start : b.start - span.low;
+      if (!p.part.bend)
+        b.radius = Math.max(1, Math.min(b.radius, (room * 2) / Math.PI - p.part.thickness / 2));
+      moving = g;
+    }
+    const kind = g;
     const angular = isAngleGrip(kind);
     const horizontal = angular || kind === 'radius';
     const start = new Vector2(e.clientX, e.clientY);
@@ -261,12 +327,16 @@ export function installBendHandles(
           }
           value += delta;
         }
-        const fields = editGrip(p, b, kind, value);
-        if (active.angleGesture) active.flat = fields.bend ? undefined : flatPreview(p, b, kind);
+        const fields = changePanelBend(p, b, s.tools.index, kind, value, creation);
+        const appliedBand =
+          panelBends(fields.bend).length < panelBends(p.part.bend).length
+            ? undefined
+            : panelBends(fields.bend)[s.tools.index];
+        if (active.angleGesture) active.flat = appliedBand ? undefined : flatPreview(p, b, kind);
         s.change(p.part.id, fields, true);
         active.changed = true;
-        const applied = fields.bend
-          ? gripValue(p, fields.bend, kind)
+        const applied = appliedBand
+          ? gripValue(p, appliedBand, kind)
           : active.flat
             ? gripValue(p, active.flat, kind)
             : scalar +
@@ -290,7 +360,7 @@ export function installBendHandles(
     const button = e.target as HTMLButtonElement,
       g = button.dataset.grip as BendGrip;
     const {piece: p, tools} = session();
-    const b = p?.part.bend;
+    const b = panelBends(p?.part.bend)[tools.index];
     if (!p || !b || !g || g === 'curve' || tools.draft) return;
     numeric = {id: p.part.id, grip: g, piece: p, b};
     entry.hidden = false;
@@ -303,9 +373,10 @@ export function installBendHandles(
     e.preventDefault();
     if (!numeric || !Number.isFinite(input.valueAsNumber)) return;
     const {id, grip, piece, b} = numeric;
-    const fields = editGrip(piece, b, grip, input.valueAsNumber);
+    const fields = changePanelBend(piece, b, session().tools.index, grip, input.valueAsNumber);
     session().change(id, fields, false);
-    if ('bend' in fields && !fields.bend) session().tools.flattened();
+    if ('bend' in fields && panelBends(fields.bend).length < panelBends(piece.part.bend).length)
+      session().tools.flattened();
     numeric = undefined;
     entry.hidden = true;
     canvas.focus();
@@ -325,6 +396,14 @@ export function installBendHandles(
     if (grip === 'curve') session().tools.editCurve();
     else exact(e);
   }
+  function highlight(e: PointerEvent) {
+    if (!session().tools.draft || active) return;
+    const grip = (e.target as HTMLElement).dataset.grip as BendGrip;
+    moving = e.type === 'pointerover' && isAngleGrip(grip) ? grip : undefined;
+    paint();
+  }
+  overlay.addEventListener('pointerover', highlight);
+  overlay.addEventListener('pointerout', highlight);
   overlay.addEventListener('keydown', key);
   overlay.addEventListener('pointerdown', down);
   overlay.addEventListener('pointermove', move);
@@ -340,6 +419,8 @@ export function installBendHandles(
     busy: () => !!active,
     dispose() {
       stop(false);
+      overlay.removeEventListener('pointerover', highlight);
+      overlay.removeEventListener('pointerout', highlight);
       overlay.removeEventListener('keydown', key);
       overlay.removeEventListener('pointerdown', down);
       overlay.removeEventListener('pointermove', move);

@@ -670,7 +670,7 @@
 }
 
 .bend-overlay > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.bend-overlay line, .bend-line-picker line { stroke: #087c68; stroke-width: 2; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; }
+.bend-overlay line { stroke: #087c68; stroke-width: 2; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; }
 .bend-handle { position:absolute; transform:translate(-50%,-50%); pointer-events:auto; touch-action:none; cursor:grab; border:1.5px solid #176a59; background:#fff; color:#155645; font:bold 13px/1 sans-serif; border-radius:50%; padding:0; width:22px; height:22px; }
 .bend-first, .bend-last { width:13px; height:13px; border-radius:2px; }
 .bend-handle::after { content:''; position:absolute; inset:-4px; }
@@ -678,14 +678,14 @@
 .bend-exact { position:absolute; z-index:2; bottom:.5rem; left:.5rem; padding:.45rem; background:var(--surface); color:var(--ink); pointer-events:auto; border:1px solid var(--frame); }
 .bend-exact label { margin-right:.4rem; }
 .bend-exact input { width:5rem; margin-inline-start:.3rem; }
-.bend-line-picker { height:100%; min-height:0; display:flex; flex-direction:column; padding:.7rem; }
-.bend-line-picker p { margin:0; }
-.bend-line-picker svg { flex:1; min-height:0; width:100%; touch-action:none; cursor:crosshair; }
-.bend-line-picker path { fill:#c6a47b; stroke:#725840; stroke-width:1.5; vector-effect:non-scaling-stroke; }
-.bend-prompt { position:absolute; left:50%; top:1.8rem; transform:translateX(-50%); background:var(--surface); padding:.3rem .6rem; pointer-events:none; }
 
 .bend-section { fill:none; stroke:#176a59; stroke-width:2; pointer-events:none; }
 .bend-overlay .bend-station-hit { stroke:transparent; stroke-width:12; stroke-dasharray:none; pointer-events:stroke; cursor:grab; touch-action:none; }
 
 .bend-overlay .bend-leader { stroke: #176a59; stroke-width: 1; stroke-dasharray: none; pointer-events: none; }
 .bend-startAngle, .bend-endAngle, .bend-radius { cursor: ew-resize; }
+
+.bend-overlay .bend-moving-side { fill: #10978042; stroke: #137563; stroke-width: 3; pointer-events: none; }
+.bend-overlay .bend-band-preview { fill: #d78a284f; stroke: #b16a18; stroke-width: 3; pointer-events: none; }
+
+.scene-pane[data-place-bend] canvas { cursor:crosshair; }

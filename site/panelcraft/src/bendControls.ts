@@ -1,5 +1,14 @@
 import {bounds} from '../../cutcharm/src/geometry';
-import {bandLength, foldedPoint, placementAtStation, type Bend} from './bends';
+import {
+  bandLength,
+  bendPlacementMatrix,
+  bendRange,
+  combineBends,
+  panelBends,
+  foldedPoint,
+  placementAtStation,
+  type Bend,
+} from './bends';
 import {resizeFrame, type AssemblyEdit} from './assemblyResize';
 import type {Piece} from './model';
 
@@ -67,7 +76,7 @@ export function bendPoint(piece: Piece, b: Bend, station: number, across: number
     x ? station : across,
     x ? across : station,
     -piece.part.thickness / 2,
-    b,
+    piece.part.bend ?? b,
     piece.part.thickness
   ).applyMatrix4(piece.world);
 }
@@ -204,4 +213,109 @@ export function editGrip(piece: Piece, b: Bend, grip: BendGrip, value: number): 
   else if (fromStart) anchor = last;
   const bendPlacement = placementAtStation(piece.part.bendPlacement, b, next, t, anchor);
   return {bend: Math.abs(next.angle) < 1e-8 ? undefined : next, bendPlacement};
+}
+
+// Find the limits of the straight portion containing this station in blank coordinates.
+export function straightInterval(piece: Piece, bend: Bend, skip = -1) {
+  const {first, last} = profileDimensions(piece, bend);
+  let low = Math.min(first, last),
+    high = Math.max(first, last);
+  for (const [i, other] of panelBends(piece.part.bend).entries()) {
+    if (i === skip) continue;
+    const [a, z] = bendRange(other, piece.part.thickness);
+    if (z <= bend.start + 1e-7) low = Math.max(low, z);
+    else if (a >= bend.start - 1e-7) high = Math.min(high, a);
+    else return;
+  }
+  return {low, high};
+}
+
+export function changePanelBend(
+  piece: Piece,
+  b: Bend,
+  index: number,
+  grip: BendGrip,
+  value: number,
+  creating = false
+): AssemblyEdit {
+  const existing = panelBends(piece.part.bend);
+  if (creating && value === 0) return {bend: piece.part.bend, bendPlacement: piece.part.bendPlacement};
+  if (!creating && existing.length < 2) return editGrip(piece, b, grip, value);
+  const interval = straightInterval(piece, b, index);
+  if (!interval) return {};
+  const {low, high} = interval;
+  const t = piece.part.thickness;
+  const {first, last, after} = profileDimensions(piece, b);
+  const anchor =
+    grip === 'radius' ? (b.start + after) / 2 : grip === 'startAngle' || grip === 'endLine' ? last : first;
+  const initial = gripValue(piece, b, grip);
+  function tryValue(v: number): AssemblyEdit | undefined {
+    const fields = editGrip(piece, b, grip, v);
+    const changed = 'bend' in fields;
+    const next = changed ? fields.bend : b;
+    const bands = [...existing];
+    if (next) bands[index] = next;
+    else bands.splice(index, 1);
+    const bend = combineBends(bands);
+    const bendPlacement = changed
+      ? placementAtStation(piece.part.bendPlacement, piece.part.bend, bend, t, anchor)
+      : piece.part.bendPlacement;
+    if (bend && existing.length > 1 && fields.stockOffset && (grip === 'startLine' || grip === 'endLine')) {
+      // A further bend changes the direction of the far tip. Compensate
+      // along its actual tangent so it stays on its original end plane.
+      const far = grip === 'startLine' ? last : first;
+      const outward = Math.sign(far - anchor);
+      const point = (profile: Bend, at: number) =>
+        foldedPoint(b.axis === 'X' ? at : 0, b.axis === 'Y' ? at : 0, -t / 2, profile, t);
+      const frame = bendPlacementMatrix(bendPlacement);
+      const tip = point(bend, far).applyMatrix4(frame);
+      const tangent = point(bend, far + outward)
+        .applyMatrix4(frame)
+        .sub(tip)
+        .normalize();
+      const oldTip = point(piece.part.bend!, far).applyMatrix4(bendPlacementMatrix(piece.part.bendPlacement));
+      Object.assign(
+        fields,
+        moveStockEdge(piece, b, grip === 'startLine' ? 'last' : 'first', oldTip.sub(tip).dot(tangent))
+      );
+    }
+    // Outer stock edges may move with compensated boundary drags.
+    const axis = b.axis === 'X' ? 'x' : 'y';
+    const dimension = b.axis === 'X' ? 'width' : 'height';
+    if (fields[dimension] !== undefined && (fields[dimension]! < 1 || fields[dimension]! > 600)) return;
+    const growth = (fields[dimension] ?? piece.part[dimension]) - piece.part[dimension];
+    const shift =
+      (fields.stockOffset?.[axis] ?? piece.part.stockOffset?.[axis] ?? 0) -
+      (piece.part.stockOffset?.[axis] ?? 0);
+    const seated = axis === 'y' && resizeFrame(piece)?.seated;
+    const lo = Math.min(first, last) + (seated ? -growth : shift - growth / 2);
+    const hi = Math.max(first, last) + (seated ? 0 : shift + growth / 2);
+    if (
+      bands.some((band) => {
+        const [l, h] = bendRange(band, t);
+        return l < lo - 0.001 || h > hi + 0.001;
+      })
+    )
+      return;
+    if (next && changed) {
+      const [l, h] = bendRange(next, t);
+      if (
+        (low > Math.min(first, last) && l < low - 1e-8) ||
+        (high < Math.max(first, last) && h > high + 1e-8)
+      )
+        return;
+    }
+    if (!changed) return fields;
+    return {...fields, bend, bendPlacement};
+  }
+  const exact = tryValue(value);
+  if (exact) return exact;
+  let ok = initial,
+    blocked = value;
+  for (let i = 0; i < 24; i++) {
+    const mid = (ok + blocked) / 2;
+    if (tryValue(mid)) ok = mid;
+    else blocked = mid;
+  }
+  return tryValue(ok) ?? {};
 }

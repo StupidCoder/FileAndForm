@@ -1,5 +1,13 @@
-import {BufferGeometry, Float32BufferAttribute, Vector2, Vector3} from 'three';
-import {bandLength, bendStations, facePoint, foldedPoint, type Bend} from './bends';
+import {Matrix4, BufferGeometry, Float32BufferAttribute, Vector2, Vector3} from 'three';
+import {
+  bandLength,
+  bendStations,
+  facePoint,
+  foldedPoint,
+  foldFrame,
+  type FaceCorrection,
+  type Bend,
+} from './bends';
 import {bounds} from '../../cutcharm/src/geometry';
 import type {Paths} from '../../cutcharm/src/model';
 
@@ -10,7 +18,7 @@ export function bendGeometry(
   source: BufferGeometry,
   b: Bend,
   t: number,
-  veneer?: {front: boolean; paths: Paths; correction: number}
+  veneer?: {front: boolean; paths: Paths; correction: FaceCorrection}
 ) {
   const pos = source.getAttribute('position'),
     uv = source.getAttribute('uv'),
@@ -23,17 +31,28 @@ export function bendGeometry(
     uvs: number[] = [],
     normals: number[] = [];
   const extent = veneer && bounds(veneer.paths);
+  const frames = new Map<number, Matrix4>();
   function emit(v: Vertex) {
     const {p, normal: n} = v;
-    const folded = foldedPoint(p.x, p.y, p.z, b, t);
+    let frame = frames.get(p[axis]);
+    if (b.additional && !frame) {
+      frame = foldFrame(b, t, p.x, p.y);
+      frames.set(p[axis], frame);
+    }
+    const folded = frame ? p.clone().applyMatrix4(frame) : foldedPoint(p.x, p.y, p.z, b, t);
     flatPoints.push(p.x, p.y, p.z);
     positions.push(folded.x, folded.y, folded.z);
-    const dir = b.reverse ? -1 : 1;
-    const arc = Math.min(bandLength(b, t), Math.max(0, (p[axis] - b.start) * dir));
-    const a = (dir * Math.sign(b.angle) * arc) / (b.radius + t / 2);
-    const along = n[axis] * Math.cos(a) - n.z * Math.sin(a),
-      z = n[axis] * Math.sin(a) + n.z * Math.cos(a);
-    normals.push(axis === 'x' ? along : n.x, axis === 'y' ? along : n.y, z);
+    if (frame) {
+      const normal = n.clone().transformDirection(frame);
+      normals.push(normal.x, normal.y, normal.z);
+    } else {
+      const dir = b.reverse ? -1 : 1;
+      const arc = Math.min(bandLength(b, t), Math.max(0, (p[axis] - b.start) * dir));
+      const a = (dir * Math.sign(b.angle) * arc) / (b.radius + t / 2);
+      const along = n[axis] * Math.cos(a) - n.z * Math.sin(a),
+        z = n[axis] * Math.sin(a) + n.z * Math.cos(a);
+      normals.push(axis === 'x' ? along : n.x, axis === 'y' ? along : n.y, z);
+    }
     if (extent && veneer) {
       const q = facePoint({X: p.x, Y: p.y}, b, t, veneer.front, veneer.correction);
       const u = (q.X - extent.x) / extent.w;

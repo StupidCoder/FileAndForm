@@ -1,4 +1,4 @@
-import {bendRange, foldFrame} from './bends';
+import {panelBends, bendRange, foldFrame} from './bends';
 import {Matrix4, Vector3} from 'three';
 import {boolean, bounds, clipLines, components, rect, solid} from '../../cutcharm/src/geometry';
 import type {Paths} from '../../cutcharm/src/model';
@@ -299,16 +299,18 @@ export function mountingContact(child: Piece, support: Piece, edge: number, toFa
   const bend = child.part.bend;
   let ranges = footRanges(child.designPaths, edge);
   if (bend?.axis === 'X') {
-    const [start, end] = bendRange(bend, child.part.thickness);
-    ranges = ranges
-      .flatMap(
-        ([lo, hi]) =>
-          [
-            [lo, Math.min(hi, start)],
-            [Math.max(lo, end), hi],
-          ] as Range[]
-      )
-      .filter(([lo, hi]) => hi > lo);
+    for (const band of panelBends(bend)) {
+      const [start, end] = bendRange(band, child.part.thickness);
+      ranges = ranges
+        .flatMap(
+          ([lo, hi]) =>
+            [
+              [lo, Math.min(hi, start)],
+              [Math.max(lo, end), hi],
+            ] as Range[]
+        )
+        .filter(([lo, hi]) => hi > lo);
+    }
   }
   for (const [lo, hi] of ranges) {
     const frame = bend

@@ -1,3 +1,4 @@
+import type {FaceCorrection} from './bends';
 import {bendGeometry} from './bendGeometry';
 import {facePaths, type Bend} from './bends';
 import * as T from 'three';
@@ -66,7 +67,7 @@ export function veneerImage(design: InlayProject, paths: Paths, side: PanelSide)
   cache.set(design, {outline: signature, image});
   return image;
 }
-export function veneerGeometry(paths: Paths, side: PanelSide, thickness: number, bend?: Bend, correction = 0) {
+export function veneerGeometry(paths: Paths, side: PanelSide, thickness: number, bend?: Bend, correction: FaceCorrection = 0) {
   const b = bounds(paths);
   const ring = (r: Paths[number]) => r.map((p) => new T.Vector2(p.X, p.Y));
   const shapes = components(paths).map(([outer, ...holes]) => {
