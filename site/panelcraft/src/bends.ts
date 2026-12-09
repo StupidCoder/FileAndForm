@@ -112,11 +112,23 @@ export function bendRange(b: Bend, thickness: number) {
   const end = b.start + (b.reverse ? -1 : 1) * bandLength(b, thickness);
   return [Math.min(b.start, end), Math.max(b.start, end)];
 }
+function bendStepCount(b: Bend) {
+  return Math.max(1, Math.ceil(Math.abs(b.angle) / 4));
+}
+
+// Maximum radial sagitta and end-face displacement of a tangent collision prism.
+export function bendPrismTolerance(bend: Bend, thickness: number) {
+  return Math.max(...panelBends(bend).map(band => {
+    const halfStep = Math.abs(band.angle) * Math.PI / (360 * bendStepCount(band));
+    return (band.radius + thickness) * (1 - Math.cos(halfStep)) + thickness * Math.sin(halfStep) / 2;
+  }));
+}
+
 export function bendStations(b: Bend, thickness: number): number[] {
   if (b.additional)
     return [...new Set(panelBends(b).flatMap((a) => bendStations(a, thickness)))].sort((a, c) => a - c);
   const [lo, hi] = bendRange(b, thickness);
-  const count = Math.max(1, Math.ceil(Math.abs(b.angle) / 4));
+  const count = bendStepCount(b);
   return Array.from({length: count + 1}, (_, i) => lo + ((hi - lo) * i) / count);
 }
 export function bendFits(b: Bend, thickness: number, paths: Paths): boolean {

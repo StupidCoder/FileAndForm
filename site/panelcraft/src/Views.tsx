@@ -2,6 +2,7 @@ import {AxisGrip, type AxisTool} from './AxisGrip';
 import {faceDistanceStops} from './faceDistance';
 import {assemblyHeight, createWalls, resizeAssemblyHeight} from './walls';
 import {compile, type Project} from './model';
+import {ProjectButton} from '../../shared/ProjectButton';
 import {NumberField} from '../../shared/NumberField';
 import {installBendHandles, type BendTools} from './bendHandles';
 import {bendGrips, straightInterval, type BendGrip} from './bendControls';
@@ -27,13 +28,14 @@ type View = (typeof views)[number] | 'Bend side view';
 type Placement = {parent: string; u: number; v: number; face: 1 | -1};
 type Actions = {
   selected: string;
+  joinTarget?: string;
+  onSelectJoinTarget: (id: string) => void;
   axisTool?: AxisTool;
   previewWalls?: boolean;
   previewSide?: PanelSide;
   bendTools: BendTools;
   scope: string | null;
   placing: boolean;
-  navigate: boolean;
   snap: boolean;
   hidden: Set<string>;
   onSelect: (id: string) => void;
@@ -45,7 +47,6 @@ type Actions = {
 function drawing(
   model: Scene,
   texture: T.Texture,
-  exploded: boolean,
   scope: string | null,
   hidden: Set<string>,
   translucent: boolean,
@@ -70,29 +71,6 @@ function drawing(
     if (concealed && !translucent) continue;
     const group = new T.Group();
     group.applyMatrix4(world);
-    if (exploded && part.parent) {
-      // Lift each part along its insertion axis and carry it with any lifted ancestors.
-      let ancestor = model.byId.get(part.parent);
-      while (ancestor?.part.parent) {
-        if (ancestor.part.kind !== 'assembly')
-          group.position.addScaledVector(
-            (ancestor.part.flat ? new T.Vector3(0, 0, -1) : new T.Vector3(0, -1, 0)).transformDirection(
-              ancestor.world
-            ),
-            18
-          );
-        ancestor = model.byId.get(ancestor.part.parent);
-      }
-      const start = group.position.clone();
-      const direction = isPlaceholder(part) || part.flat ? new T.Vector3(0, 0, -1) : new T.Vector3(0, -1, 0);
-      group.position.addScaledVector(direction.transformDirection(world), 18);
-      const points = new T.BufferGeometry().setFromPoints([start, group.position]);
-      const ink = new T.LineDashedMaterial({color: 0x658778, dashSize: 1.5, gapSize: 1});
-      const line = new T.Line(points, ink);
-      line.computeLineDistances();
-      if (!concealed) scene.add(line);
-      resources.push(points, ink);
-    }
     wood.add(group);
     const placeholder = isPlaceholder(part);
     const color = collisions.has(part.id) ? '#d86847' : placeholder ? '#688899' : finishes[part.stock];
@@ -216,7 +194,6 @@ function drawing(
     repaints,
     panelFaces,
     bounds: new T.Box3().setFromObject(wood).getBoundingSphere(new T.Sphere()),
-    exploded,
     wood,
     box,
     dispose: () => {
@@ -324,14 +301,12 @@ function ViewPane({
     const viewDirection = new T.Vector3();
     const toScene = new T.Vector3();
     function editableSelection(includeBase = false) {
-      const {actions, model, art} = current.current;
+      const {actions, model} = current.current;
       const piece = model.byId.get(actions.selected);
       if (
         !piece ||
         actions.previewWalls ||
-        actions.navigate ||
         actions.placing ||
-        art.exploded ||
         actions.hidden.has(actions.selected) ||
         piece.part.owner !== actions.scope ||
         piece.part.layer ||
@@ -728,11 +703,14 @@ function ViewPane({
         .intersectObjects(d.wood.children, true)
         .find((h) => h.object.userData.pickId);
       if (!hit) return;
+      if ((e.ctrlKey || e.metaKey) && !a.placing && !a.bendTools.editing) {
+        e.stopImmediatePropagation();
+        a.onSelectJoinTarget(hit.object.userData.pickId);
+        return;
+      }
       const piece = m.byId.get(hit.object.userData.id)!;
       if (
         !a.placing &&
-        !a.navigate &&
-        !d.exploded &&
         piece.part.id === a.selected &&
         piece.part.bend &&
         hit.face &&
@@ -782,10 +760,9 @@ function ViewPane({
       }
       const picked = m.byId.get(hit.object.userData.pickId)!;
       if (picked.part.kind === 'assembly' || isPlaceholder(picked.part)) pressedAssembly = picked.part.id;
-      if (a.navigate) return;
       a.onSelect(picked.part.id);
       if (picked.part.layer) return;
-      if ((!positionParent(picked.part) && picked.part.kind !== 'assembly') || d.exploded) return;
+      if (!positionParent(picked.part) && picked.part.kind !== 'assembly') return;
       e.stopImmediatePropagation();
       e.preventDefault();
       const reference = mountingFrame(m, picked.part);
@@ -1015,17 +992,12 @@ export function Views({
   onWalls: (project: Project, id: string) => void;
   onHeight: (ids: Set<string>, value: number, gesture: boolean) => void;
   model: Scene;
-  actions: Omit<Actions, 'navigate' | 'snap' | 'hidden' | 'bendTools'>;
+  actions: Omit<Actions, 'snap' | 'hidden' | 'bendTools'>;
   revision: number;
 }) {
   const [layout, setLayout] = useState<Layout>(initialView),
-    [navigate, setNavigate] = useState(false),
     [snap, setSnap] = useState(true),
-    [focus, setFocus] = useState(0),
-    [exploded, setExploded] = useState(false);
-  useEffect(() => {
-    if (actions.placing) setExploded(false);
-  }, [actions.placing]);
+    [focus, setFocus] = useState(0);
   const [tool, setTool] = useState<{
     id: string;
     stage: 'line' | 'fold' | 'edit';
@@ -1080,7 +1052,7 @@ export function Views({
   );
   const heightField = useRef<HTMLDivElement>(null);
   const heightTool: AxisTool | undefined =
-    height && !actions.placing && !navigate && !exploded && !hidden.has(actions.selected)
+    height && !actions.placing && !hidden.has(actions.selected)
       ? {
           ...height,
           label: 'Drag wall height',
@@ -1122,11 +1094,9 @@ export function Views({
     !selectedPiece.part.layer &&
     selectedPiece.part.owner === actions.scope &&
     !hidden.has(actions.selected) &&
-    !actions.placing &&
-    !navigate &&
-    !exploded;
+    !actions.placing;
   const mode = eligible && tool?.id === actions.selected ? tool : null;
-  useEffect(() => setTool(null), [actions.selected, actions.scope, actions.placing, navigate, exploded]);
+  useEffect(() => setTool(null), [actions.selected, actions.scope, actions.placing]);
   const bands = panelBends(selectedPiece?.part.bend);
   const index =
     mode?.stage === 'fold' || mode?.stage === 'line'
@@ -1179,23 +1149,24 @@ export function Views({
   const texture = useMemo(() => stockTexture(100), []);
   useEffect(() => () => texture.dispose(), [texture]);
   const art = useMemo(
-    () => drawing(model, texture, exploded, actions.scope, hidden, translucent, showInlays),
-    [model, texture, exploded, actions.scope, hidden, translucent, showInlays]
+    () => drawing(model, texture, actions.scope, hidden, translucent, showInlays),
+    [model, texture, actions.scope, hidden, translucent, showInlays]
   );
   useEffect(() => () => art.dispose(), [art]);
   const part = selectedPiece?.part;
   const distanceTool: AxisTool | undefined =
     selectedPiece && part?.parent && part.owner === actions.scope && !part.layer &&
     (isPlaceholder(part) || (part.flat && !part.glue)) && part.kind !== 'assembly' &&
-    !mode && !draft && !actions.placing && !navigate && !exploded && !hidden.has(part.id)
+    !mode && !draft && !actions.placing && !hidden.has(part.id)
       ? {
-          label: 'Drag distance from face',
+          label: part.protrusion === undefined ? 'Drag distance from face' : 'Drag to adjust protrusion',
           distance: true,
-          height: part.clearance,
+          height: part.protrusion ?? part.clearance,
+          max: part.protrusion === undefined ? 600 : part.thickness,
           min: 0,
-          top: new T.Vector3().setFromMatrixPosition(selectedPiece.world),
+          top: new T.Vector3(0, 0, part.protrusion === undefined ? 0 : -part.thickness).applyMatrix4(selectedPiece.world),
           up: new T.Vector3(0, 0, -part.face).transformDirection(mountingFrame(model, part)),
-          change: (clearance, gesture) => actions.onTransform(part.id, {clearance}, gesture),
+          change: (value, gesture) => actions.onTransform(part.id, part.protrusion === undefined ? {clearance: value} : {protrusion: value}, gesture),
           finish: actions.onFinish,
           focusInput: focusDistance,
           stops: snap ? () => faceDistanceStops(model, art.wood, part, hidden) : undefined,
@@ -1204,9 +1175,11 @@ export function Views({
   const activeArt = useMemo(() => {
     art.wood.traverse((node) => {
       if (node instanceof T.Mesh && !node.userData.veneer) {
+        const highlighted = node.userData.pickId === actions.selected ||
+          (!!actions.joinTarget && node.userData.pickId === actions.joinTarget);
         for (const mat of node.material as T.MeshStandardMaterial[])
-          mat.emissive.setHex(node.userData.pickId === actions.selected ? 0x302813 : 0);
-        if (node.userData.pickId === actions.selected && !node.children.length) {
+          mat.emissive.setHex(highlighted ? 0x302813 : 0);
+        if (highlighted && !node.children.length) {
           const border = new T.LineSegments(
             new T.EdgesGeometry(node.geometry, 35),
             new T.LineBasicMaterial({color: 0x336d60})
@@ -1214,11 +1187,11 @@ export function Views({
           border.raycast = () => {};
           node.add(border);
         }
-        for (const child of node.children) child.visible = node.userData.pickId === actions.selected;
+        for (const child of node.children) child.visible = highlighted;
       }
     });
     return art;
-  }, [art, actions.selected]);
+  }, [art, actions.selected, actions.joinTarget]);
   useLayoutEffect(() => {
     if (!built || !selectedPiece) return;
     const points: T.Vector3[] = [];
@@ -1304,6 +1277,9 @@ export function Views({
   const collision =
     model.issues.find((i) => i.other && (i.id === actions.selected || i.other === actions.selected)) ??
     model.issues.find((i) => i.other);
+  const placementIssue = selectedPiece?.part.protrusion !== undefined
+    ? model.issues.find(i => i.id === actions.selected && !i.other && !i.clearance)
+    : undefined;
   function choose(l: Layout) {
     setLayout(l);
     try {
@@ -1330,36 +1306,18 @@ export function Views({
             </option>
           ))}
         </select>
-        <button
-          aria-pressed={exploded}
-          disabled={actions.placing || !!draft}
-          onClick={() => setExploded(!exploded)}
-        >
-          {t('Explode joints')}
-        </button>
-        <button aria-pressed={navigate} disabled={!!draft} onClick={() => setNavigate(!navigate)}>
-          {t('Navigate')}
-        </button>
-        <label className="ghost-parts" title={t('Align nearby edges and corners. Hold Alt to drag freely.')}>
-          <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} />
-          {t('Snap')}
-        </label>
-        <label className="ghost-parts">
-          <input
-            type="checkbox"
-            checked={translucent}
-            onChange={(e) => onTranslucent(e.currentTarget.checked)}
-          />
-          {t('Show hidden parts translucently')}
-        </label>
-        <label className="ghost-parts">
-          <input
-            type="checkbox"
-            checked={showInlays}
-            onChange={(e) => onShowInlays(e.currentTarget.checked)}
-          />
-          {t('Show inlay designs')}
-        </label>
+        <ProjectButton icon="snap" label={t('Snap')}
+          tooltip={t('Align nearby edges and corners. Hold Alt to drag freely.')}
+          pressed={snap} onClick={() => setSnap(!snap)} />
+        <ProjectButton icon="translucent" label={t('Show hidden parts translucently')}
+          tooltip={t('Show hidden parts as translucent guides.')}
+          pressed={translucent} onClick={() => onTranslucent(!translucent)} />
+        <ProjectButton icon="inlays" label={t('Show inlay designs')}
+          tooltip={t('Preview InlayFit designs on panel faces.')}
+          pressed={showInlays} onClick={() => onShowInlays(!showInlays)} />
+        <ProjectButton icon="fitViews" label={t('Fit views')}
+          tooltip={t('Center and zoom each view to fit the assembly.')}
+          onClick={() => setFocus(n => n + 1)} />
         {eligible && !mode && !draft && !selectedPiece.part.bend && (
           <button
             onClick={() =>
@@ -1413,7 +1371,6 @@ export function Views({
             {t(mode.stage === 'edit' ? 'Finish bend editing' : 'Cancel bend')}
           </button>
         )}
-        <button onClick={() => setFocus((n) => n + 1)}>{t('Fit views')}</button>
       </div>
       {(draft || heightTool) && (
         <div className="scene-tools wall-tools">
@@ -1508,7 +1465,6 @@ export function Views({
                 art={activeArt}
                 actions={{
                   ...actions,
-                  navigate,
                   snap,
                   hidden,
                   previewSide,
@@ -1516,7 +1472,7 @@ export function Views({
                   axisTool: heightTool ?? distanceTool,
                   previewWalls: !!draft,
                 }}
-                focus={focus + revision + Number(exploded) + Number(!!draft)}
+                focus={focus + revision + Number(!!draft)}
                 expanded={!!mode?.profile || layout !== 'Four views'}
                 expand={() => {
                   if (mode?.profile) setTool({...mode, profile: false});
@@ -1526,10 +1482,11 @@ export function Views({
             )
           )}
         </div>
-        {collision && (
+        {(collision || placementIssue) && (
           <p className="scene-hint collision-hint" role="status">
-            {t('Collision')} · {t(model.byId.get(collision.id)!.part.name)} /{' '}
-            {t(model.byId.get(collision.other!)!.part.name)}
+            {collision
+              ? <>{t('Collision')} · {t(model.byId.get(collision.id)!.part.name)} / {t(model.byId.get(collision.other!)!.part.name)}</>
+              : placementIssue && t(placementIssue.message)}
           </p>
         )}
       </div>
@@ -1543,13 +1500,11 @@ export function Views({
                 ? 'Drag the handle on the side you want to fold. Hold Alt to bypass snapping.'
                 : actions.placing
                   ? 'Click a broad face of the receiving part.'
-                  : navigate || exploded
-                    ? 'Drag to navigate. Scroll or pinch to zoom.'
-                    : mode?.stage === 'edit'
-                      ? 'Slide either line along its flat. Drag ↻ or R horizontally. Angles snap near 45° increments and radii near 5 mm increments. Alt bypasses snapping.'
-                      : selectedPiece?.part.bend
-                        ? 'Drag an end square to change its flat length. Click the curve to edit the bend.'
-                        : 'Drag to move, a square to resize, or ↻ to rotate. Arrow keys move 1 mm, Shift moves 5 mm. Alt bypasses snapping.'
+                  : mode?.stage === 'edit'
+                    ? 'Slide either line along its flat. Drag ↻ or R horizontally. Angles snap near 45° increments and radii near 5 mm increments. Alt bypasses snapping.'
+                    : selectedPiece?.part.bend
+                      ? 'Drag an end square to change its flat length. Click the curve to edit the bend.'
+                      : 'Drag to move, a square to resize, or ↻ to rotate. Arrow keys move 1 mm, Shift moves 5 mm. Alt bypasses snapping.'
         )}
       </p>
     </div>

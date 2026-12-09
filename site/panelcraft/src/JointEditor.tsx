@@ -83,7 +83,8 @@ function rowsFor(model: Scene, focus: Piece) {
         meetsAtEnd = true;
       }
     }
-    if (saved.length || meetsAtEnd) continue;
+    if (saved.length || meetsAtEnd ||
+      model.edgePatterns.some(({joint}) => pairKey(joint.wall, joint.receiver) === key)) continue;
     const mounted = [focus, other].find(
       (q) =>
         model.supportFor(q.part) === (q === focus ? other : focus) ||

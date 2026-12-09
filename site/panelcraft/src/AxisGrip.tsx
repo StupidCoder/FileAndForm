@@ -8,6 +8,7 @@ export type AxisTool = {
   up: Vector3;
   height: number;
   min: number;
+  max?: number;
   label: string;
   distance?: boolean;
   stops?: () => ReturnType<typeof faceDistanceStops>;
@@ -68,9 +69,9 @@ export function AxisGrip({
         const delta = new Vector2(e.clientX, e.clientY).sub(g.start);
         if (!g.moved && delta.length() < 2) return;
         g.moved = true;
-        const value = Math.max(tool.min, Math.min(600, g.height + delta.dot(g.axis) / g.axis.lengthSq()));
+        const value = Math.max(tool.min, Math.min(tool.max ?? 600, g.height + delta.dot(g.axis) / g.axis.lengthSq()));
         const stop = !e.altKey && g.snap?.(value, Math.min(3, 7 / g.axis.length()));
-        const next = stop ? stop.value : Math.round(value * 10) / 10;
+        const next = Math.min(tool.max ?? 600, stop ? stop.value : Math.round(value * 10) / 10);
         tool.change(next, true);
         if (tool.distance) {
           const label = stop ? ' · ' + t('Snapped to {name}', {name: t(stop.name)}) : '';

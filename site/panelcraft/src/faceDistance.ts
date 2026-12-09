@@ -48,8 +48,8 @@ export function faceDistanceStops(scene: Scene, wood: Group, part: Part, hidden:
     for (const target of faces.values()) {
       for (const from of moving) {
         if (target.outward === from.outward) continue;
-        const value = Number((part.clearance - part.face * (target.z - from.z)).toFixed(4));
-        if (value < 0 || value > 600) continue;
+        const value = Number(((part.protrusion ?? part.clearance) - part.face * (target.z - from.z)).toFixed(4));
+        if (value < 0 || value > (part.protrusion === undefined ? 600 : part.thickness)) continue;
         if (boolean(from.triangles, target.triangles, 'intersection').length) {
           stops.push({value, name: scene.byId.get(id)!.part.name});
         }

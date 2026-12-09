@@ -1,10 +1,10 @@
+import {alignTabToKerfs, newJoint} from './joinery';
 import {Vector3} from 'three';
 import {rect} from '../../cutcharm/src/geometry';
 import {combineBends, foldedPoint, hingePatterns, type Bend} from './bends';
 import {makeAssembly, makePart, type Piece, type Project, type Scene} from './model';
 import {resizeFrame} from './assemblyResize';
 import {stockKey} from './stockFits';
-import {newJoint} from './joinery';
 import {wallOutline} from './wallOutline';
 
 export function createWalls(project: Project, floor: Piece, seam = 0, splits: number[] = [], inset = 0) {
@@ -92,28 +92,8 @@ export function createWalls(project: Project, floor: Piece, seam = 0, splits: nu
     wall.tabWidth = Math.max(1, Math.min(10, 2 * t, ...runsForTabs.map((s) => s.length * 0.65)));
     const patterns = wall.bend ? hingePatterns(wall.bend, t) : [];
     const half = wall.tabWidth / 2;
-    // Put both shoulders between slit rows. At a seam, keep the closest
-    // position if both shoulders already clear the kerfs by a quarter pitch.
-    function snapTab(center: number, min: number, max: number, atSeam = false) {
-      const pattern = patterns.find((p) => p.rows && center - half >= p.lo && center + half <= p.hi);
-      if (!pattern) return center;
-      const {
-        first,
-        band: {pitch},
-      } = pattern;
-      const origin = first + (Math.round(wall.tabWidth / pitch) % 2 ? 0 : pitch / 2);
-      const nearest = Math.round((center - origin) / pitch);
-      if (!atSeam) return Math.max(min, Math.min(max, origin + nearest * pitch));
-      const clear = [center - half, center + half].every((x) => {
-        const row = Math.round((x - first) / pitch);
-        return row < 0 || row >= pattern.rows || Math.abs(x - first - row * pitch) >= pitch / 4;
-      });
-      if (clear) return center;
-      const firstIndex = Math.ceil((min - origin) / pitch);
-      const lastIndex = Math.floor((max - origin) / pitch);
-      if (firstIndex > lastIndex) return center;
-      return origin + Math.max(firstIndex, Math.min(lastIndex, nearest)) * pitch;
-    }
+    const snapTab = (center: number, min: number, max: number, atSeam = false) =>
+      alignTabToKerfs(patterns, wall.tabWidth, center, min, max, atSeam);
     // Leave room at the receiving end for the adjoining strip's fingers.
     const firstCenter = -width / 2 + half + (fingerAtEnd.at(i - 1) ? 1.25 * t + 0.1 : 0);
     const regular = runsForTabs.flatMap((s) => {

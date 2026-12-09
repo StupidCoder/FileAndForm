@@ -1,4 +1,4 @@
-import {expandSection, openExample} from './panelcraft-example.mjs';
+import {expandSection, openExample, setViewToggle} from './panelcraft-example.mjs';
 import {decode} from 'fast-png';
 import {expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
@@ -57,9 +57,9 @@ async function checkCabinetWall(panel, design) {
   });
   await panel.getByRole('treeitem').filter({hasText: 'Right wall'}).click();
   await expect(panel.getByText('Inlay · ' + finish.name, {exact: false}).first()).toBeVisible();
-  await panel.getByLabel('Show inlay designs').check();
-  // Inspect the veneer in navigation mode so the editing handle does not cover its pixels.
-  await button('Navigate').click();
+  await setViewToggle(panel, 'Show inlay designs', true);
+  // Select another part to keep the wall's editing handles out of the veneer sample.
+  await panel.getByRole('treeitem').filter({hasText: 'Base'}).locator('.tree-name').click();
   for (const layout of ['Side', 'Orbit']) {
     await panel.getByLabel('Viewport layout').selectOption(layout);
     const canvas = panel.getByRole('region', {name: layout, exact: true}).locator('canvas');
@@ -74,7 +74,6 @@ async function checkCabinetWall(panel, design) {
       await check();
     }
   }
-  await button('Navigate').click();
 }
 async function checkBezelGear(panel) {
   await openExample(panel, 'Screen panel');
@@ -181,12 +180,11 @@ export async function checkPanelInlayLink(browser, origin) {
   assert((await readFile(await job.path())).includes(Buffer.from('base-openings.svg')));
   await panel.bringToFront();
   const canvas = panel.getByRole('region', {name: 'Top', exact: true}).locator('canvas');
-  const toggle = panel.getByLabel('Show inlay designs');
-  await toggle.uncheck();
+  await setViewToggle(panel, 'Show inlay designs', false);
   const bare = await canvas.screenshot();
-  await toggle.check();
+  await setViewToggle(panel, 'Show inlay designs', true);
   await expect.poll(async () => !(await canvas.screenshot()).equals(bare)).toBe(true);
-  await toggle.uncheck();
+  await setViewToggle(panel, 'Show inlay designs', false);
   await expect.poll(async () => (await canvas.screenshot()).equals(bare)).toBe(true);
   const top = panel.getByRole('region', {name: 'Top', exact: true});
   await expect(top.getByText('Front face toward you')).toBeVisible();

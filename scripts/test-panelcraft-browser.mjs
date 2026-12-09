@@ -1,4 +1,4 @@
-import {expandSection, openExample} from './panelcraft-example.mjs';
+import {expandSection, openExample, setViewToggle} from './panelcraft-example.mjs';
 import {checkPanelInlayLink} from './check-panel-inlay-link.mjs';
 import {chromium, expect} from '@playwright/test';
 import assert from 'node:assert/strict';
@@ -319,7 +319,7 @@ async function checkEmptyScene(page) {
   await field('Across face (mm)').fill('16');
   await field('Across face (mm)').blur();
   await expect(button('Delete Gear')).toBeDisabled();
-  await field('Snap').uncheck();
+  await setViewToggle(page, 'Snap', false);
   await field('Viewport layout').selectOption('Top');
   await button('Fit views').click();
   const top = page.getByRole('region', {name: 'Top', exact: true}).locator('canvas');
@@ -408,7 +408,7 @@ async function checkAssemblyPlacement(page) {
     });
   const field = (name) => page.getByLabel(name, {exact: true});
   await field('Viewport layout').selectOption('Top');
-  await field('Snap').check();
+  await setViewToggle(page, 'Snap', true);
   await page.getByRole('treeitem').filter({hasText: 'End wall'}).click();
   await page.getByRole('button', {name: 'Fit views', exact: true}).click();
   const pane = page.getByRole('region', {name: 'Top', exact: true});
@@ -480,7 +480,7 @@ async function checkAssemblyPlacement(page) {
   await expect(field('Width (mm)')).toHaveValue('60');
 
   // Resize a base corner freely in both dimensions. Its mounted wall stays put.
-  await field('Snap').uncheck();
+  await setViewToggle(page, 'Snap', false);
   await page.getByRole('treeitem').filter({hasText: 'Base'}).first().click();
   await expect(pane.getByRole('button', {name: /^Resize /})).toHaveCount(8);
   const bottomRight = await centerOf(pane, 'Resize bottom right');
@@ -507,7 +507,7 @@ async function checkAssemblyPlacement(page) {
   assert.ok(Math.abs(Number(await field('Height (mm)').inputValue()) - 31) < 0.35);
   await undo.click();
   await field('Viewport layout').selectOption('Top');
-  await field('Snap').check();
+  await setViewToggle(page, 'Snap', true);
 
   // Moving a single tab handle pins it. Cancel leaves the saved project untouched.
   await page.getByRole('button', {name: 'Edit joints', exact: true}).click();
@@ -567,7 +567,7 @@ try {
   const cageRow = member('HDD cage');
   await expect(page.getByRole('tree', {name: 'Scene parts'})).toBeVisible();
   await expect(moduleRow).toHaveAttribute('aria-expanded', 'false');
-  await page.getByLabel('Snap', {exact: true}).uncheck();
+  await setViewToggle(page, 'Snap', false);
   const sideCanvas = page.getByRole('region', {name: 'Side', exact: true}).locator('canvas');
   const sideBox = await sideCanvas.boundingBox();
   const wallPoint = {x: sideBox.width / 2, y: sideBox.height * 0.28};
@@ -575,12 +575,12 @@ try {
   await expect(member('Right wall')).toHaveAttribute('aria-selected', 'true');
   await button('Hide Right wall').click();
   const hiddenWall = await sideCanvas.screenshot();
-  await page.getByLabel('Show hidden parts translucently').check();
+  await setViewToggle(page, 'Show hidden parts translucently', true);
   assert.notDeepEqual(await sideCanvas.screenshot(), hiddenWall);
   await sideCanvas.click({position: wallPoint});
   await expect(member('Right wall')).not.toHaveAttribute('aria-selected', 'true');
   await button('Show Right wall').click();
-  await page.getByLabel('Show hidden parts translucently').uncheck();
+  await setViewToggle(page, 'Show hidden parts translucently', false);
   const speakerRow = member('Speaker module');
   await speakerRow.dblclick();
   await expect(speakerRow).toHaveAttribute('aria-expanded', 'true');
@@ -595,13 +595,13 @@ try {
   await button('Hide Electronics module').click();
   await expect(button('Show HDD cage')).toBeDisabled();
   await expect(button('Show Hard drive')).toBeDisabled();
-  await page.getByLabel('Show hidden parts translucently').check();
+  await setViewToggle(page, 'Show hidden parts translucently', true);
   await expect(button('Hide Left wall')).toBeEnabled();
   await button('Show Electronics module').click();
   await expect(button('Hide HDD cage')).toBeEnabled();
   await expect(button('Show Hard drive')).toBeEnabled();
   await button('Show Hard drive').click();
-  await page.getByLabel('Show hidden parts translucently').uncheck();
+  await setViewToggle(page, 'Show hidden parts translucently', false);
   await button('Delete HDD cage and its contents').click();
   await expect(cageRow).toHaveCount(0);
   await button('Undo').click();
@@ -612,11 +612,11 @@ try {
   await expect(cageRow).toHaveCount(0);
   // The board belongs to the lower module. A drag on its front projection at project
   // level should raise the module, then the same gesture inside it should select the cage.
-  async function frontGesture(centerY, extentY, extentX, hitY, drag) {
+  async function frontGesture(centerY, extentY, extentX, hitY, drag, hitX = 0) {
     const canvas = page.getByRole('region', {name: 'Front', exact: true}).locator('canvas');
     const box = await canvas.boundingBox();
     const scale = box.height / (1.28 * Math.max(extentY, (extentX * box.height) / box.width));
-    const x = box.x + box.width / 2,
+    const x = box.x + box.width / 2 + hitX * scale,
       y = box.y + box.height / 2 + (centerY - hitY) * scale;
     if (!drag) {
       await page.mouse.dblclick(x, y);
@@ -635,7 +635,8 @@ try {
   await button('Undo').click();
   await frontGesture(91.5, 183, 230, 58);
   await expect(moduleRow).toHaveAttribute('aria-expanded', 'true');
-  await frontGesture(39.5, 58, 219, 58);
+  // Pick the board away from its center, where selection reveals transform handles.
+  await frontGesture(39.5, 58, 219, 58, undefined, 10);
   await expect(page.getByLabel('Placeholder sketch')).toBeVisible();
   await expect(page.locator('.scene-tools strong')).toHaveText('Main board');
   await button('Done').click();
@@ -656,7 +657,7 @@ try {
   await page.getByRole('tab', {name: 'Construction', exact: true}).click();
   await member('Base').click();
   const createActions = page.getByRole('group', {name: 'Scene parts', exact: true});
-  await expect(createActions.getByRole('button')).toHaveCount(3);
+  await expect(createActions.getByRole('button', {name: 'Join', exact: true})).toBeVisible();
   for (const name of ['Add part…', 'New sub-assembly', 'New layered panel']) {
     await expect(createActions.getByRole('button', {name, exact: true})).toHaveAttribute('title', name);
   }
@@ -808,10 +809,6 @@ try {
   await expect(views).toHaveValue('Top');
   await page.reload();
   await expect(views).toHaveValue('Top');
-  const explode = page.getByRole('button', {name: 'Explode joints'});
-  await explode.click();
-  await expect(explode).toHaveAttribute('aria-pressed', 'true');
-  await explode.click();
   await page.getByRole('button', {name: 'Pick supporting face'}).click();
   const large = await top.boundingBox();
   await top.click({position: {x: large.width * 0.54, y: large.height * 0.59}});

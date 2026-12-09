@@ -1,3 +1,4 @@
+import {JoinParts} from './JoinParts';
 import {resizeAssemblyHeight} from './walls';
 import {panelBends, combineBends} from './bends';
 import {defaultStock, stockAllowance, withStockFit, type Stock} from './stockFits';
@@ -349,6 +350,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const [showTests, setShowTests] = useState(false);
   const [activeCurve, setActiveCurve] = useState({id: '', index: 0});
   const [bending, setBending] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [joinTarget, setJoinTarget] = useState<string>();
   const [jointEditor, setJointEditor] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [requestedPage, setPage] = useState(0);
@@ -405,6 +408,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const panelCurves = panelBends(selectedPiece?.part.bend);
   const curveIndex = activeCurve.id === selectedPiece?.part.id ? Math.min(activeCurve.index, Math.max(0, panelCurves.length - 1)) : 0;
   const outward = useMemo(() => selectedPiece && outwardFace(selectedPiece, model), [model,selectedPiece]);
+  const buttonSupport = selectedPiece?.part.kind === 'cylinder' ? model.supportFor(selectedPiece.part) : undefined;
+  const buttonOutside = useMemo(() => buttonSupport && outwardFace(buttonSupport, model), [buttonSupport, model]);
   const designBase = useMemo(() => {
     if (step !== 'Design' || !selectedPiece) return [];
     const {part, span} = selectedPiece;
@@ -446,6 +451,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     scope,
     placing,
     onSelect: select,
+    joinTarget,
+    onSelectJoinTarget: selectJoinTarget,
     onOpenAssembly: enterAssembly,
     onPlace: (placement: {parent: string; u: number; v: number; face: 1 | -1}) => {
       if (isPlaceholder(model.byId.get(placement.parent)!.part)) {
@@ -474,6 +481,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
         updated.v === part.v &&
         updated.angle === part.angle &&
         updated.clearance === part.clearance &&
+        updated.protrusion === part.protrusion &&
         updated.width === part.width &&
         updated.height === part.height &&
         updated.bend === part.bend && updated.bendPlacement === part.bendPlacement && updated.stockOffset === part.stockOffset
@@ -700,6 +708,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     emptyScope = visible.length === 0;
   const children = descendants(project.parts, p.id);
   function edit(changes: Partial<Part>) {
+    if (changes.thickness !== undefined && p.protrusion !== undefined && changes.thickness < p.protrusion)
+      changes = {...changes, protrusion: changes.thickness};
     if (
       p.bend && panelBends(p.bend).some((b) => b.testedRadius) &&
       ((changes.thickness !== undefined && changes.thickness !== p.thickness) ||
@@ -726,6 +736,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     }
   }
   function load(next: Project) {
+    setJoinTarget(undefined);
+    setJoining(false);
     setFaceCue(null);
     inlayEditor.reset();
     const saved = JSON.stringify(next);
@@ -750,6 +762,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     setMessage('');
   }
   function switchStep(s: Step, panel?: string) {
+    setJoinTarget(undefined);
     if (!base) return;
     if (s === 'Cut layout' && step !== s) {
       const current = step === 'Design' ? selectedPanel : scenePart;
@@ -770,7 +783,14 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     setStep(s);
     setPlacing(false);
   }
+  function selectJoinTarget(id: string) {
+    if (step === 'Construction' && selectedPiece && !isPlaceholder(selectedPiece.part) &&
+      !isPlaceholder(model.byId.get(id)!.part)) {
+      setJoinTarget(previous => id === selectedPiece.part.id || id === previous ? undefined : id);
+    }
+  }
   function select(id: string) {
+    setJoinTarget(undefined);
     setFaceCue(null);
     setSelected(id);
     setPlacing(false);
@@ -1011,6 +1031,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
           }}
         />
       )}
+      {joining && <JoinParts project={project} scene={model} first={p.id} initialTarget={joinTarget}
+        close={() => setJoining(false)} save={next => {change(next); setJoining(false);}} />}
       {jointEditor && (
         <JointEditor
           project={project}
@@ -1204,12 +1226,17 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                       disabled={project.parts.length > 57}
                       onClick={() => newStack(false)}
                     />
+                    <button type="button" disabled={placeholder || panels.length < 2}
+                      title={t('Join two parts or assemblies. Ctrl-click or Cmd-click to select a second part.')}
+                      onClick={() => setJoining(true)}>{t('Join')}</button>
                   </div>
                 )}
                 <PartsTree
                   key={root.id}
                   project={project}
                   selected={p.id}
+                  secondary={step === 'Construction' ? joinTarget : undefined}
+                  onSecondary={step === 'Construction' ? part => selectJoinTarget(part.id) : undefined}
                   scope={scope}
                   onSelect={selectTreePart}
                   onOpen={enterAssembly}
@@ -1482,7 +1509,14 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                           </select>
                         </label>
                       )}
-                      {placeholder && (
+                      {p.kind === 'cylinder' && (
+                        <label className="mount-toggle">
+                          <input type="checkbox" checked={p.protrusion !== undefined}
+                            onChange={e => edit({protrusion: e.target.checked ? Math.min(5, p.thickness) : undefined})} />
+                          {t('Mount through panel')}
+                        </label>
+                      )}
+                      {placeholder && p.protrusion === undefined && (
                         <label>
                           {t('Score footprint on support')}
                           <select
@@ -1539,8 +1573,13 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                               value={p.face}
                               onChange={(e) => edit({face: Number(e.target.value) as Part['face']})}
                             >
-                              <option value={1}>{t('Front face')}</option>
-                              <option value={-1}>{t('Back face')}</option>
+                              {(['front', 'back'] as const).map(side => (
+                                <option key={side} value={side === 'front' ? 1 : -1}>
+                                  {t(side === 'front' ? 'Front face' : 'Back face')}
+                                  {buttonOutside && p.parent === buttonSupport?.part.id
+                                    ? ' · ' + t(side === buttonOutside ? 'Outward' : 'Inward') : ''}
+                                </option>
+                              ))}
                             </select>
                           </label>
                           <button
@@ -1572,7 +1611,20 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         )}
                       </div>
                       {number('angle', 'Rotation (°)', -360, 360)}
-                      {placeholder || (p.flat && !p.glue)
+                      {p.protrusion !== undefined ? (
+                        <>
+                          {number('thickness', 'Total depth (mm)', 0.5, 600, 0.1)}
+                          <div ref={distanceField}>
+                            <NumberField label={t('Protrusion from selected face (mm)')} min={0} max={p.thickness}
+                              step={0.1} value={p.protrusion} onChange={v => {
+                                if (v >= 0 && v <= p.thickness) edit({protrusion: v});
+                              }} />
+                          </div>
+                          {buttonSupport && <p>{t('{n} mm beyond the opposite face', {
+                            n: Number(Math.max(0, p.thickness - p.protrusion - buttonSupport.part.thickness).toFixed(2))
+                          })}</p>}
+                        </>
+                      ) : placeholder || (p.flat && !p.glue)
                         ? <div ref={distanceField}>{number('clearance', 'Distance from face (mm)', 0, 600, 0.5)}</div>
                         : !p.flat && (
                             <details>

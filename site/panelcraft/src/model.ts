@@ -1,8 +1,10 @@
+import {edgePattern, validEdgeJoints, type EdgeJoint} from './edgeJoints';
 import {
   panelBends,
   type FaceCorrection,
   bendFits,
   bendPlacementMatrix,
+  bendPrismTolerance,
   validBendPlacement,
   type BendPlacement,
   bendRange,
@@ -162,6 +164,8 @@ export interface Part {
   footprintScore?: 'outline' | 'crosshatch';
   opposite: string | null;
   clearance: number;
+  // A through-mounted cylinder is positioned by its outer tip, measured from the selected face.
+  protrusion?: number;
   id: string;
   name: string;
   paths: Paths;
@@ -179,6 +183,7 @@ export interface Part {
 }
 export interface Project {
   joints?: PanelJoint[];
+  edgeJoints?: EdgeJoint[];
   workArea?: WorkArea;
   version: 1;
   parts: Part[];
@@ -609,7 +614,7 @@ export function readProject(text: string): Project {
     (p.bendTrials !== undefined && !validTrials(p.bendTrials)) ||
     (p.stockFits !== undefined && !validStockFits(p.stockFits)) ||
     !Array.isArray(p.parts) ||
-    p.parts.length > 60 || !validJoints(p)
+    p.parts.length > 60 || !validJoints(p) || !validEdgeJoints(p)
   )
     throw Error('Invalid scene file.');
   if (!p.parts.length) return migrateStockFits(p);
@@ -657,6 +662,7 @@ export function readProject(text: string): Project {
       !Object.hasOwn(finishes, q.stock) ||
       !['panel', 'shelf', 'box', 'cylinder', 'assembly'].includes(q.kind) ||
       !num(q.clearance, 0, 600) ||
+      (q.protrusion !== undefined && (q.kind !== 'cylinder' || !q.parent || !num(q.protrusion, 0, q.thickness))) ||
       !num(q.thickness, 0.5, isPlaceholder(q) ? 600 : 20) ||
       !num(q.width, 1, 600) ||
       !num(q.height, 1, 600) ||
@@ -819,9 +825,10 @@ function mountMatrix(p: Part, thickness: number) {
   if (isPlaceholder(p) || p.flat) {
     const z = new Vector3(0, 0, p.face);
     const surface = p.face === 1 ? -thickness : 0;
+    const standOff = p.protrusion === undefined ? p.clearance : p.protrusion - p.thickness;
     return new Matrix4()
       .makeBasis(x, z.clone().cross(x), z)
-      .setPosition(p.u, p.v, surface - p.face * p.clearance);
+      .setPosition(p.u, p.v, surface - p.face * standOff);
   }
   const y = new Vector3(0, 0, p.face),
     z = x.clone().cross(y);
@@ -1063,6 +1070,33 @@ export function compile(project: Project) {
       } else pressFits.set(key, {a, b, cuts});
     }
   }
+  const edgePatterns = (project.edgeJoints ?? []).map(joint => {
+    const child = byId.get(joint.wall)!, wall = byId.get(joint.receiver)!;
+    const pattern = edgePattern(project, child, wall, joint);
+    if (!pattern) {
+      issues.push({id: joint.wall, other: joint.receiver, message: 'Joint panels no longer meet as configured.'});
+    } else {
+      const tongue = pattern.inset ? wall : child;
+      const socket = pattern.inset ? child : wall;
+      tongue.tabs.push(...pattern.tabs);
+      if (pattern.inset) tongue.paths = boolean(tongue.paths, pattern.trim, 'difference');
+      else for (const tab of pattern.tabs) tongue.paths = boolean(tongue.paths, [tab]);
+      for (const slot of pattern.slots) joints.push({child: tongue, wall: socket, slot});
+      const key = pairKey(joint.wall, joint.receiver);
+      const fit = pressFits.get(key) ?? {a: tongue, b: socket, cuts: [[], []] as [Paths, Paths]};
+      // The mating tongues may overlap their slots by the calibrated press fit.
+      const pairCuts = fit.cuts[fit.a === tongue ? 0 : 1];
+      pairCuts.push(...pattern.tabs);
+      if (pattern.inset && child.part.bend) {
+        // The collision mesh uses tangent prisms while the plate shoulders follow
+        // chords. Allow that approximation only along this pair's cut boundary.
+        const tolerance = bendPrismTolerance(child.part.bend, child.part.thickness);
+        pairCuts.push(...offset(boolean([...pattern.trim, ...pattern.tabs]), tolerance + 0.002));
+      }
+      pressFits.set(key, fit);
+    }
+    return {joint, pattern};
+  });
   for (const {child, depth, edge} of flushPieces) {
     const extensions = footRanges(child.veneerPaths, edge).map(([lo, hi]) =>
       rect(lo, edge === 0 ? -0.005 : edge - depth, hi - lo, depth + 0.005)
@@ -1108,6 +1142,40 @@ export function compile(project: Project) {
         });
       }
     }
+  }
+  // Cut the barrel footprint once on its mounting panel. The complete placeholder,
+  // including any extra primitives, still participates in the solid clearance check.
+  const rejectedOpeningHosts = new Map<Piece, string>();
+  for (const button of pieces) {
+    if (button.part.protrusion === undefined) continue;
+    const support = supportFor(button.part);
+    if (!support || isPlaceholder(support.part)) {
+      issues.push({id: button.part.id, message: 'Choose a panel face for the opening.'});
+      continue;
+    }
+    const toPanel = supportPlane(support, button).clone().invert().multiply(button.world);
+    const opening = button.designPaths.map(r => r.map(({X, Y}) => {
+      const point = new Vector3(X, Y, 0).applyMatrix4(toPanel);
+      return {X: point.x, Y: point.y};
+    }));
+    const box = bounds(opening);
+    const crossesBend = panelBends(support.part.bend).some(band => {
+      const start = band.axis === 'X' ? box.x : box.y;
+      const end = start + (band.axis === 'X' ? box.w : box.h);
+      const [lo, hi] = bendRange(band, support.part.thickness);
+      return start < hi && end > lo;
+    });
+    if (crossesBend || (support.part.bend && button.part.parent !== support.part.id)) {
+      issues.push({id: button.part.id, message: 'Place the opening on a flat section of the panel.'});
+      continue;
+    }
+    if (boolean(offset(opening.map(solid), 0.001), support.paths, 'difference').length) {
+      rejectedOpeningHosts.set(button, support.part.id);
+      issues.push({id: button.part.id, message: 'Move the opening clear of panel edges and other cuts.'});
+      continue;
+    }
+    support.paths = boolean(support.paths, opening, 'difference');
+    support.veneerPaths = boolean(support.veneerPaths, opening, 'difference');
   }
   // Cut in support-local coordinates after all slots have been resolved. The board may
   // be spaced off the face or mounted through a rotated assembly workplane.
@@ -1193,7 +1261,7 @@ export function compile(project: Project) {
       if (!paths.length) issues.push({id: p.id, message: 'Move the score mark onto the panel.'});
       piece.scores.push({source: mark.id, face: mark.face, paths});
     }
-    if (!p.glue && !p.footprintScore) continue;
+    if (p.protrusion !== undefined || (!p.glue && !p.footprintScore)) continue;
     const support = supportFor(p);
     if (!support) {
       issues.push({
@@ -1241,16 +1309,14 @@ export function compile(project: Project) {
     }
   }
   for (const hit of interferences(
-    solids
-      .flatMap((piece) => bendSolids(piece))
-      .map((piece) => ({
-        ...piece,
-        // A placeholder can touch its support, but a protruding connector must still clear it.
-        part: {
-          ...piece.part,
-          parent: isPlaceholder(piece.part) ? null : (supportFor(piece.part)?.part.id ?? null),
-        },
-      }))
+    solids.flatMap((piece) => {
+      // A rejected opening leaves the host uncut. Its fit warning accounts for the
+      // barrel there. Extra primitives have their own solids and still test the host.
+      const parent = isPlaceholder(piece.part)
+        ? rejectedOpeningHosts.get(piece)
+        : supportFor(piece.part)?.part.id;
+      return bendSolids({...piece, part: {...piece.part, parent: parent ?? null}});
+    })
   )) {
     // A negative fit allowance deliberately compresses the mating edges. Recheck
     // this pair at nominal size so intersections elsewhere still get reported.
@@ -1311,6 +1377,7 @@ export function compile(project: Project) {
     supportFor,
     splits,
     resolvedJoints,
+    edgePatterns,
     reservations,
     oppositeReservations,
     workArea: project.workArea ?? defaultWorkArea,

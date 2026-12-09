@@ -9,6 +9,8 @@ interface Props {
   project: Project;
   onMove: (id: string, to: TreeDestination) => void;
   selected: string;
+  secondary?: string;
+  onSecondary?: (part: Part) => void;
   scope: string | null;
   onSelect: (part: Part) => void;
   hidden: Set<string>;
@@ -22,6 +24,8 @@ export function PartsTree({
   project,
   onMove,
   selected,
+  secondary,
+  onSecondary,
   scope,
   onSelect,
   onOpen,
@@ -136,6 +140,7 @@ export function PartsTree({
     <div
       className="parts-list"
       role="tree"
+      aria-multiselectable={onSecondary ? true : undefined}
       aria-label={t('Scene parts')}
       onDragLeave={(e) => {
         if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))
@@ -177,7 +182,7 @@ export function PartsTree({
               aria-posinset={index + 1}
               aria-setsize={siblings}
               aria-expanded={hasChildren ? open : undefined}
-              aria-selected={part.id === selected}
+              aria-selected={part.id === selected || part.id === secondary}
               tabIndex={part.id === tabStop ? 0 : -1}
               ref={(node) => {
                 if (node) buttons.current.set(part.id, node);
@@ -186,7 +191,7 @@ export function PartsTree({
               style={{paddingInlineStart: 4 + Math.min(level - 1, 8) * 12}}
               onFocus={() => setFocused(part.id)}
               onKeyDown={(e) => keyDown(e, part, row)}
-              onClick={() => onSelect(part)}
+              onClick={e => onSecondary && (e.ctrlKey || e.metaKey) ? onSecondary(part) : onSelect(part)}
               onDoubleClick={() => {
                 if (assembly || isPlaceholder(part)) onOpen(part.id);
               }}

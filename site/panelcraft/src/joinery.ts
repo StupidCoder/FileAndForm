@@ -1,4 +1,4 @@
-import {panelBends, bendRange, bendStations, foldedPoint, foldFrame} from './bends';
+import {hingePatterns, panelBends, bendRange, bendStations, foldedPoint, foldFrame} from './bends';
 import {Matrix4, Vector3} from 'three';
 import {outlineFitTolerance} from './wallOutline';
 import {boolean, bounds, clipLines, components, offset, rect, solid} from '../../cutcharm/src/geometry';
@@ -432,7 +432,7 @@ export function mountingStations(child: Piece, lo: number, hi: number) {
 
 // Project the entire wall thickness onto the receiving face. Even a small hole
 // inside that footprint can make a proposed slot unusable.
-export function mountingContact(child: Piece, support: Piece, edge: number, toFace: Matrix4) {
+export function mountingContact(child: Piece, support: Piece, edge: number, toFace: Matrix4, seating?: Range[]) {
   const available: Range[] = [],
     outside: Range[] = [];
   const bend = child.part.bend;
@@ -447,7 +447,7 @@ export function mountingContact(child: Piece, support: Piece, edge: number, toFa
         boolean(offset([solid(outer)], outlineFitTolerance + tolerance), holes.map(solid), 'difference')
       )
     : support.designPaths;
-  const ranges = footRanges(child.designPaths, edge).flatMap(([start, end]) => {
+  const ranges = (seating ?? footRanges(child.designPaths, edge)).flatMap(([start, end]) => {
     const xs = mountingStations(child, start, end);
     return xs.slice(1).map((hi, i) => [xs[i], hi] as Range);
   });
@@ -548,4 +548,31 @@ export function mountLayout(part: Part, paths: Paths, blocked: Range[] = [], edg
       error ??= 'The tabs cannot meet the maximum spacing on this edge.';
   }
   return {tabs, foot, error};
+}
+
+// Put both shoulders between slit rows. At a seam, keep the closest
+// position if both shoulders already clear the kerfs by a quarter pitch.
+export function alignTabToKerfs(
+  patterns: ReturnType<typeof hingePatterns>, width: number, center: number,
+  min: number, max: number, atSeam = false
+) {
+  const half = width / 2;
+  const pattern = patterns.find((p) => p.rows && center - half >= p.lo && center + half <= p.hi);
+  if (!pattern) return center;
+  const {
+    first,
+    band: {pitch},
+  } = pattern;
+  const origin = first + (Math.round(width / pitch) % 2 ? 0 : pitch / 2);
+  const nearest = Math.round((center - origin) / pitch);
+  if (!atSeam) return Math.max(min, Math.min(max, origin + nearest * pitch));
+  const clear = [center - half, center + half].every((x) => {
+    const row = Math.round((x - first) / pitch);
+    return row < 0 || row >= pattern.rows || Math.abs(x - first - row * pitch) >= pitch / 4;
+  });
+  if (clear) return center;
+  const firstIndex = Math.ceil((min - origin) / pitch);
+  const lastIndex = Math.floor((max - origin) / pitch);
+  if (firstIndex > lastIndex) return center;
+  return origin + Math.max(firstIndex, Math.min(lastIndex, nearest)) * pitch;
 }

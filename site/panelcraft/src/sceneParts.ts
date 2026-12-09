@@ -36,6 +36,7 @@ export function deletePart(project: Project, part: Part): Project {
   const next = {
     ...project,
     parts,
+    edgeJoints: project.edgeJoints?.filter(j => !branch.has(j.wall) && !branch.has(j.receiver)),
     joints: project.joints?.filter((j) => !branch.has(j.a) && !branch.has(j.b)),
   };
   if (!part.layer) return next;

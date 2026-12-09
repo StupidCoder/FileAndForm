@@ -1,6 +1,10 @@
 import type { MouseEventHandler } from 'react';
 
 const icons = {
+    snap: 'M4 4h5v9a3 3 0 0 0 6 0V4h5v9a8 8 0 1 1-16 0zM4 8h5m6 0h5',
+    translucent: 'M2 12s4-7 10-7m4 .9 2 1.4m2.5 2.5L22 12s-4 7-10 7S2 12 2 12m13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+    inlays: 'm2 10 10-6 10 6-10 6zM2 14l10 6 10-6M8 10l4-2.4 4 2.4-4 2.4z',
+    fitViews: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6m4-6h10v6H7z',
     addPart: 'm3 7 6.5-3.5L16 7l-6.5 3.5zM3 7v8l6.5 3.5 4-2.1M9.5 10.5v8M16 7v4m3 2v8m-4-4h8',
     addAssembly: 'M3 18V5h6l2 3h10v4M3 18h10m5-5v8m-4-4h8',
     addLayers: 'm2 7 9-4.5L20 7l-9 4.5zM2 11l9 4.5 3-1.5M2 15l9 4.5 2-1m6-6v8m-4-4h8',
@@ -16,14 +20,16 @@ const icons = {
     exit: 'M10 3H4v18h6m-1-9h12m-4-4 4 4-4 4',
 };
 
-export function ProjectButton({ icon, label, disabled, onClick }: {
+export function ProjectButton({ icon, label, tooltip = label, pressed, disabled, onClick }: {
     icon: keyof typeof icons;
     label: string;
+    tooltip?: string;
+    pressed?: boolean;
     disabled?: boolean;
     onClick: MouseEventHandler<HTMLButtonElement>;
 }) {
     return <button type="button" className={icon === 'export' ? 'header-button export-button' : 'header-button'}
-        title={label} aria-label={label} disabled={disabled} onClick={onClick}>
+        title={tooltip} aria-label={label} aria-pressed={pressed} disabled={disabled} onClick={onClick}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[icon]}/></svg>
     </button>;
 }

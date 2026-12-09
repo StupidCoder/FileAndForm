@@ -55,8 +55,7 @@ stand upright with tabs or lie flat. In the enclosing workspace, **Mount assembl
 that receives those tabs. **Enclosing assembly** moves a module into a different group and releases its former
 mount. **Group mounted branch** wraps an existing part and its attached components in place. Drag parts across their support in
 any viewport, or enter face coordinates and a rotation. Choose **Pick supporting
-face** to attach the selected part to another panel. **Explode joints** separates
-the parts along their insertion directions. The layout selector switches between
+face** to attach the selected part to another panel. The layout selector switches between
 four views and a single orbit, top, front, or side view. Each pane also has a
 maximize button. Phones start in the orbit view.
 
