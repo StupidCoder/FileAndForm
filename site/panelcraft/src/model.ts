@@ -1,5 +1,8 @@
 import {
   bendFits,
+  bendPlacementMatrix,
+  validBendPlacement,
+  type BendPlacement,
   bendRange,
   bendSolids,
   foldFrame,
@@ -130,7 +133,9 @@ export function primitivePaths(p: Primitive) {
   return movePaths([path], p.x, p.y, p.angle);
 }
 export interface Part {
+  stockOffset?: {x: number; y: number};
   bend?: Bend;
+  bendPlacement?: BendPlacement;
   mountJoint?: MountJoint;
   oppositeJoint?: MountJoint;
   inlays?: Partial<Record<'front' | 'back', InlayProject>>;
@@ -621,6 +626,8 @@ export function readProject(text: string): Project {
     if (q && q.owner === undefined) q.owner = null;
     if (
       !q ||
+      (q.stockOffset !== undefined && (!q.stockOffset || !Number.isFinite(q.stockOffset.x) || !Number.isFinite(q.stockOffset.y))) ||
+      (q.bendPlacement !== undefined && (!['panel', 'shelf'].includes(q.kind) || !validBendPlacement(q.bendPlacement))) ||
       (q.bend !== undefined && (!['panel', 'shelf'].includes(q.kind) || !validBend(q.bend))) ||
       (q.oppositeJoint !== undefined && (q.kind !== 'shelf' || !validMount(q.oppositeJoint))) ||
       (q.mountJoint !== undefined && !validMount(q.mountJoint)) ||
@@ -790,12 +797,14 @@ export function readProject(text: string): Project {
   return migrateStockFits(p);
 }
 
-export function outline(p: Part) {
+export function outline(p: Part, span?: number) {
+  const {x, y} = p.stockOffset ?? {x: 0, y: 0};
+  if (span !== undefined) return [rect(x - p.width / 2, -span, p.width, span)];
   const b = bounds(p.paths);
   return p.paths.map((r) =>
     r.map((v) => ({
-      X: ((v.X - b.x) / b.w - 0.5) * p.width,
-      Y: ((v.Y - b.y) / b.h - (p.parent === null || p.flat || isPlaceholder(p) ? 0.5 : 1)) * p.height,
+      X: x + ((v.X - b.x) / b.w - 0.5) * p.width,
+      Y: y + ((v.Y - b.y) / b.h - (p.parent === null || p.flat || isPlaceholder(p) ? 0.5 : 1)) * p.height,
     }))
   );
 }
@@ -905,6 +914,7 @@ export function compile(project: Project) {
       if (parent.part.bend) local.premultiply(foldFrame(parent.part.bend, thickness, p.u, p.v));
       child.world.multiplyMatrices(parent.world, local);
     } else child.world.copy(ground).multiply(new Matrix4().makeTranslation(p.u, p.v, 0));
+    if (p.bendPlacement) child.world.multiply(bendPlacementMatrix(p.bendPlacement));
     for (const next of nodes) if (positionParent(next.part) === p.id) position(next, child);
   }
   for (const node of nodes) if (positionParent(node.part) === null) position(node);
@@ -918,7 +928,7 @@ export function compile(project: Project) {
     const span = wallSpan({...support, world: byId.get(p.parent)!.world}, byId.get(p.opposite!)!, p.face);
     if (span === null) continue;
     child.span = span;
-    child.paths = composePanel([rect(-p.width / 2, -span, p.width, span)], p.design, p.orderedDesign);
+    child.paths = composePanel(outline(p, span), p.design, p.orderedDesign);
     child.designPaths = child.veneerPaths = child.paths;
   }
   const reservations = new Map<string, [number, number][]>();
@@ -1143,7 +1153,7 @@ export function compile(project: Project) {
       if (shape.operation !== 'score') continue;
       const source = shape.stockContour
         ? roundCorners(
-            piece.span ? [rect(-p.width / 2, -piece.span, p.width, piece.span)] : outline(p),
+            outline(p, piece.span),
             shape.cornerRadius
           )
         : designPaths(shape);

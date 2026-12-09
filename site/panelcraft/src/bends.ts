@@ -1,6 +1,40 @@
-import {Matrix4, Vector3} from 'three';
+import {Matrix4, Quaternion, Vector3} from 'three';
 import {boolean, rect, bounds, clipLines} from '../../cutcharm/src/geometry';
 import type {Paths, Point} from '../../cutcharm/src/model';
+
+// A bend edited from its first flat can turn the panel in its mounting frame.
+// Store the resulting rigid displacement independently so flattening keeps its pose.
+export type BendPlacement = [x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number];
+export function validBendPlacement(value: unknown): value is BendPlacement {
+  return (
+    Array.isArray(value) &&
+    value.length === 7 &&
+    value.every(Number.isFinite) &&
+    Math.abs(Math.hypot(...value.slice(3)) - 1) < 1e-6
+  );
+}
+export function bendPlacementMatrix(p?: BendPlacement) {
+  if (!p) return new Matrix4();
+  return new Matrix4()
+    .makeRotationFromQuaternion(new Quaternion(p[3], p[4], p[5], p[6]))
+    .setPosition(p[0], p[1], p[2]);
+}
+export function placementAtStation(
+  placement: BendPlacement | undefined,
+  previous: Bend,
+  next: Bend,
+  thickness: number,
+  at: number
+): BendPlacement | undefined {
+  const x = previous.axis === 'X' ? at : 0,
+    y = previous.axis === 'Y' ? at : 0;
+  const delta = foldFrame(previous, thickness, x, y).multiply(foldFrame(next, thickness, x, y).invert());
+  const transform = bendPlacementMatrix(placement).multiply(delta);
+  const position = new Vector3().setFromMatrixPosition(transform);
+  const q = new Quaternion().setFromRotationMatrix(transform).normalize();
+  if (position.lengthSq() < 1e-18 && Math.abs(q.w) > 1 - 1e-14) return undefined;
+  return [position.x, position.y, position.z, q.x, q.y, q.z, q.w];
+}
 
 // start is a station in the original panel coordinates. Lengths are measured on the mid-surface.
 export interface Bend {
@@ -24,13 +58,22 @@ export function validBend(b: Bend) {
     within(b.start, -10000, 10000) &&
     within(b.radius, 1, 600) &&
     Number.isFinite(b.angle) &&
-    within(Math.abs(b.angle), 1, 175) &&
+    Math.abs(b.angle) > 0 &&
+    Math.abs(b.angle) <= 175 &&
     within(b.pitch, 1, 40) &&
     within(b.slit, 2, 100) &&
     within(b.bridge, 1, 30) &&
-    (b.facing === undefined || (b.facing && typeof b.facing === 'object' && !Array.isArray(b.facing) &&
-      Object.entries(b.facing).every(([side, name]) => ['inner', 'outer'].includes(side) &&
-        typeof name === 'string' && name.trim().length > 0 && name.length <= 80))) &&
+    (b.facing === undefined ||
+      (b.facing &&
+        typeof b.facing === 'object' &&
+        !Array.isArray(b.facing) &&
+        Object.entries(b.facing).every(
+          ([side, name]) =>
+            ['inner', 'outer'].includes(side) &&
+            typeof name === 'string' &&
+            name.trim().length > 0 &&
+            name.length <= 80
+        ))) &&
     (b.testedRadius === undefined || within(b.testedRadius, 1, 600))
   );
 }
@@ -43,7 +86,7 @@ export function bendRange(b: Bend, thickness: number) {
 }
 export function bendStations(b: Bend, thickness: number) {
   const [lo, hi] = bendRange(b, thickness);
-  const count = Math.ceil(Math.abs(b.angle) / 4);
+  const count = Math.max(1, Math.ceil(Math.abs(b.angle) / 4));
   return Array.from({length: count + 1}, (_, i) => lo + ((hi - lo) * i) / count);
 }
 export function bendFits(b: Bend, thickness: number, paths: Paths) {

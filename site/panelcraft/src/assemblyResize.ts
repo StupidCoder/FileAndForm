@@ -12,7 +12,7 @@ export const resizeGrips = [
   {x: 1, y: 1, label: 'Resize bottom right'},
 ] as const;
 export type ResizeGrip = (typeof resizeGrips)[number];
-export type AssemblyEdit = Partial<Pick<Part, 'width' | 'height' | 'u' | 'v' | 'angle'>>;
+export type AssemblyEdit = Partial<Pick<Part, 'width' | 'height' | 'u' | 'v' | 'angle' | 'bend' | 'bendPlacement' | 'stockOffset'>>;
 
 export function resizeFrame(piece: Scene['pieces'][number]) {
   const p = piece.part;
@@ -26,11 +26,11 @@ export function resizeFrame(piece: Scene['pieces'][number]) {
   if (!stockDriven) return;
   const seated = !!p.parent && !p.flat && !isPlaceholder(p);
   const height = piece.span ?? p.height;
-  return {width: p.width, height, cy: seated ? -height / 2 : 0, seated, span: p.kind === 'shelf'};
+  return {width: p.width, height, cx: p.stockOffset?.x ?? 0, cy: (seated ? -height / 2 : 0) + (p.stockOffset?.y ?? 0), seated, span: p.kind === 'shelf'};
 }
 type Frame = NonNullable<ReturnType<typeof resizeFrame>>;
 export function gripPoint(f: Frame, g: ResizeGrip, z: number) {
-  return new Vector3((g.x * f.width) / 2, f.cy + (g.y * f.height) / 2, z);
+  return new Vector3(f.cx + (g.x * f.width) / 2, f.cy + (g.y * f.height) / 2, z);
 }
 type Segment = {a: Vector3; b: Vector3; name: string};
 
@@ -97,7 +97,7 @@ export function resizedPanel(
   reachY: number
 ) {
   const initial = gripPoint(f, g, 0);
-  const anchor = {x: -initial.x, y: 2 * f.cy - initial.y};
+  const anchor = {x: 2 * f.cx - initial.x, y: 2 * f.cy - initial.y};
   let x = initial.x + dx,
     y = initial.y + dy;
   let snapName = '';
@@ -132,8 +132,8 @@ export function resizedPanel(
     y = snap(
       'y',
       y,
-      g.x ? Math.min(anchor.x, x) : -f.width / 2,
-      g.x ? Math.max(anchor.x, x) : f.width / 2,
+      g.x ? Math.min(anchor.x, x) : f.cx - f.width / 2,
+      g.x ? Math.max(anchor.x, x) : f.cx + f.width / 2,
       reachY
     );
   const dimension = (v: number) => Math.max(1, Math.min(600, Number(v.toFixed(5))));

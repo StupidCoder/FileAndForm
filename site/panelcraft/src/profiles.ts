@@ -15,6 +15,7 @@ export function resolveProfile(project: Project, part: Part): Part {
   return {
     ...part,
     width,
+    stockOffset: source.stockOffset,
     height,
     paths,
     orderedDesign,

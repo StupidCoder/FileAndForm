@@ -1,3 +1,7 @@
+import {BendLinePicker} from './BendLinePicker';
+import {installBendHandles, type BendTools} from './bendHandles';
+import {bendGrips, type BendGrip} from './bendControls';
+import {bendRange, type Bend} from './bends';
 import {bendGeometry} from './bendGeometry';
 import {bendStations, divideEdge, facePaths, foldedPoint} from './bends';
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
@@ -15,11 +19,12 @@ import {t} from './i18n';
 import {stockTexture} from '../../shared/stock-texture';
 
 const views = ['Orbit', 'Top', 'Front', 'Side'] as const;
-type View = (typeof views)[number];
+type View = (typeof views)[number] | 'Bend side view';
 type Placement = {parent: string; u: number; v: number; face: 1 | -1};
 type Actions = {
   selected: string;
   previewSide?: PanelSide;
+  bendTools: BendTools;
   scope: string | null;
   placing: boolean;
   navigate: boolean;
@@ -176,10 +181,7 @@ function drawing(
           for (let i = 1; i < line.length; i++) {
             const bend = part.bend;
             const edge = bend
-              ? [
-                  ...divideEdge(line[i - 1], line[i], bend.axis, bendStations(bend, part.thickness)),
-                  line[i],
-                ]
+              ? [...divideEdge(line[i - 1], line[i], bend.axis, bendStations(bend, part.thickness)), line[i]]
               : [line[i - 1], line[i]];
             const vertices = edge.map((p) =>
               bend ? foldedPoint(p.X, p.Y, z, bend, part.thickness) : new T.Vector3(p.X, p.Y, z)
@@ -244,6 +246,7 @@ function ViewPane({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const resizeOverlay = useRef<HTMLDivElement>(null);
+  const bendOverlay = useRef<HTMLDivElement>(null);
   const faceLabel = useRef<HTMLSpanElement>(null);
   const lever = useRef<HTMLDivElement>(null);
   const rotateButton = useRef<HTMLButtonElement>(null);
@@ -299,6 +302,12 @@ function ViewPane({
           : view === 'Side'
             ? new T.Vector3(1, 0, 0)
             : new T.Vector3(0.55, 0.65, 1).normalize();
+    if (view === 'Bend side view') {
+      const piece = current.current.model.byId.get(current.current.actions.selected)!;
+      const b = current.current.actions.bendTools.draft ?? piece.part.bend;
+      direction.set(b?.axis === 'Y' ? 1 : 0, b?.axis === 'Y' ? 0 : -1, 0).transformDirection(piece.world);
+      camera.up.set(0, 0, 1).transformDirection(piece.world);
+    }
     if (view === 'Top') camera.up.set(0, 0, -1);
     let span = 100;
     const viewDirection = new T.Vector3();
@@ -349,16 +358,44 @@ function ViewPane({
       resizeOverlay.current!,
       canvas,
       camera,
-      () => editableSelection(true),
+      () => {
+        const p = editableSelection(true);
+        return p?.part.bend ||
+          current.current.actions.bendTools.draft ||
+          current.current.actions.bendTools.editing
+          ? undefined
+          : p;
+      },
       () => current.current,
       () => !!drag || !!rotation,
       setFeedback
     );
+    const bendHandles = installBendHandles(
+      bendOverlay.current!,
+      canvas,
+      screen,
+      () => {
+        const {actions: a, model, art} = current.current;
+        return {
+          piece: editableSelection(true),
+          model,
+          wood: art.wood,
+          hidden: a.hidden,
+          snap: a.snap,
+          tools: a.bendTools,
+          change: a.onTransform,
+          finish: a.onFinish,
+        };
+      },
+      setFeedback,
+      view === 'Bend side view'
+    );
     function renderHandle() {
-      const grips = handles.paint();
+      const grips = [...handles.paint(), ...bendHandles.paint()];
       const piece = editableSelection();
-      arm.hidden = !piece;
-      if (!piece) return;
+      arm.hidden =
+        !piece || current.current.actions.bendTools.editing || !!current.current.actions.bendTools.draft;
+      if (!piece || arm.hidden) return;
       const frame = screenFrame(piece);
       const axes = dialAxes(frame);
       const radians = T.MathUtils.degToRad(piece.part.angle);
@@ -436,6 +473,12 @@ function ViewPane({
         1.28 * Math.max(12, (view === 'Side' ? size.z : size.x) / aspect, view === 'Top' ? size.z : size.y);
       camera.zoom = 1;
       let distance = 2200;
+      if (view === 'Bend side view') {
+        const right = new T.Vector3().crossVectors(camera.up, direction).normalize();
+        const extent = (axis: T.Vector3) =>
+          Math.abs(size.x * axis.x) + Math.abs(size.y * axis.y) + Math.abs(size.z * axis.z);
+        span = 1.18 * Math.max(12, extent(right) / aspect, extent(camera.up));
+      }
       if (orbit) {
         const right = new T.Vector3().crossVectors(camera.up, direction).normalize(),
           up = direction.clone().cross(right);
@@ -533,8 +576,8 @@ function ViewPane({
       setFeedback(Number((degrees % 360).toFixed(2)) + '°');
     }
     function keyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && handles.cancel()) return;
-      if (handles.busy()) return;
+      if (e.key === 'Escape' && (bendHandles.cancel() || handles.cancel())) return;
+      if (handles.busy() || bendHandles.busy()) return;
       if (e.key === 'Escape' && (drag || rotation)) {
         const handle = rotation ? knob : canvas,
           pointer = (rotation ?? drag)!.pointer;
@@ -601,11 +644,37 @@ function ViewPane({
       if (e.button !== 0 || drag || rotation || handles.busy() || e.shiftKey) return;
       canvas.focus({preventScroll: true});
       const {actions: a, model: m, art: d} = current.current;
+      if (a.bendTools.draft) return;
       const hit = pointerRay(e)
         .intersectObjects(d.wood.children, true)
         .find((h) => h.object.userData.pickId);
       if (!hit) return;
       const piece = m.byId.get(hit.object.userData.id)!;
+      if (
+        !a.placing &&
+        !a.navigate &&
+        !d.exploded &&
+        piece.part.id === a.selected &&
+        piece.part.bend &&
+        hit.face &&
+        hit.barycoord &&
+        hit.object instanceof T.Mesh
+      ) {
+        const flat = hit.object.geometry.getAttribute('blankPosition');
+        if (flat) {
+          const key = piece.part.bend.axis === 'X' ? 'getX' : 'getY';
+          const value =
+            flat[key](hit.face.a) * hit.barycoord.x +
+            flat[key](hit.face.b) * hit.barycoord.y +
+            flat[key](hit.face.c) * hit.barycoord.z;
+          const [lo, hi] = bendRange(piece.part.bend, piece.part.thickness);
+          if (value >= lo && value <= hi) {
+            e.stopImmediatePropagation();
+            a.bendTools.editCurve();
+            return;
+          }
+        }
+      }
       if (a.placing) {
         e.stopImmediatePropagation();
         const tri = hit.face;
@@ -693,6 +762,7 @@ function ViewPane({
     canvas.addEventListener('pointercancel', finish);
     canvas.addEventListener('lostpointercapture', finish);
     return () => {
+      bendHandles.dispose();
       handles.dispose();
       if (drag || rotation) current.current.actions.onFinish(false);
       knob.removeEventListener('pointerdown', startRotation);
@@ -733,6 +803,51 @@ function ViewPane({
           />
         ))}
       </div>
+      <div ref={bendOverlay} className="assembly-resize bend-overlay">
+        <svg aria-hidden="true">
+          <path className="bend-section" />
+          {(['startLine', 'endLine'] as const).map((g) => (
+            <g key={g}>
+              <line data-boundary={g} />
+              <line className="bend-station-hit" data-boundary={g} data-grip={g} />
+            </g>
+          ))}
+          {Object.keys(bendGrips).map((g) => (
+            <line key={g} data-leader={g} className="bend-leader" />
+          ))}
+        </svg>
+        {(Object.entries(bendGrips) as [BendGrip, string][]).map(([g, label]) => (
+          <button
+            type="button"
+            className={'bend-handle bend-' + g}
+            key={g}
+            data-grip={g}
+            aria-label={t(label)}
+            title={t(label)}
+            hidden
+          >
+            {
+              {
+                first: '',
+                last: '',
+                curve: '⌒',
+                startLine: '↔',
+                endLine: '↔',
+                radius: 'R',
+                startAngle: '↻',
+                endAngle: '↻',
+              }[g]
+            }
+          </button>
+        ))}
+        <form className="bend-exact" hidden>
+          <label>
+            <span />
+            <input type="number" step="any" required />
+          </label>
+          <button>{t('Apply')}</button>
+        </form>
+      </div>
       <div ref={lever} className="assembly-rotation" hidden>
         <button
           ref={rotateButton}
@@ -766,7 +881,7 @@ type Layout = 'Four views' | View;
 function initialView(): Layout {
   try {
     const saved = localStorage.getItem('panelcraft.view');
-    if (saved === 'Four views' || views.includes(saved as View)) return saved as Layout;
+    if (saved === 'Four views' || views.includes(saved as (typeof views)[number])) return saved as Layout;
   } catch {
     /* optional */
   }
@@ -790,7 +905,7 @@ export function Views({
   onShowInlays: (value: boolean) => void;
   previewSide?: PanelSide;
   model: Scene;
-  actions: Omit<Actions, 'navigate' | 'snap' | 'hidden'>;
+  actions: Omit<Actions, 'navigate' | 'snap' | 'hidden' | 'bendTools'>;
   revision: number;
 }) {
   const [layout, setLayout] = useState<Layout>(initialView),
@@ -801,6 +916,33 @@ export function Views({
   useEffect(() => {
     if (actions.placing) setExploded(false);
   }, [actions.placing]);
+  const [tool, setTool] = useState<{
+    id: string;
+    stage: 'line' | 'fold' | 'edit';
+    draft?: Bend;
+    profile: boolean;
+  } | null>(null);
+  const selectedPiece = model.byId.get(actions.selected);
+  const eligible =
+    selectedPiece &&
+    !!selectedPiece.designPaths.length &&
+    ['panel', 'shelf'].includes(selectedPiece.part.kind) &&
+    !selectedPiece.part.layer &&
+    selectedPiece.part.owner === actions.scope &&
+    !hidden.has(actions.selected) &&
+    !actions.placing &&
+    !navigate &&
+    !exploded;
+  const mode = eligible && tool?.id === actions.selected ? tool : null;
+  useEffect(() => setTool(null), [actions.selected, actions.scope, actions.placing, navigate, exploded]);
+  const editCurve = (profile = false) => setTool({id: actions.selected, stage: 'edit', profile});
+  const bendTools: BendTools = {
+    editing: mode?.stage === 'edit',
+    draft: mode?.stage === 'fold' ? mode.draft : undefined,
+    editCurve: () => editCurve(!!mode?.profile),
+    created: () => editCurve(true),
+    flattened: () => setTool(null),
+  };
   const texture = useMemo(() => stockTexture(100), []);
   useEffect(() => () => texture.dispose(), [texture]);
   const art = useMemo(
@@ -832,7 +974,13 @@ export function Views({
     const {part, veneerPaths} = model.byId.get(actions.selected)!;
     const overlay = new T.Group();
     overlay.applyMatrix4(panel.group.matrix);
-    const geometry = veneerGeometry(veneerPaths, previewSide, part.thickness, part.bend, model.byId.get(part.id)?.wrapCorrection?.[previewSide]);
+    const geometry = veneerGeometry(
+      veneerPaths,
+      previewSide,
+      part.thickness,
+      part.bend,
+      model.byId.get(part.id)?.wrapCorrection?.[previewSide]
+    );
     const material = new T.MeshBasicMaterial({
       color: 0x00bca3,
       transparent: true,
@@ -888,9 +1036,13 @@ export function Views({
       <div className="scene-tools">
         <select
           aria-label={t('Viewport layout')}
-          value={layout}
-          onChange={(e) => choose(e.target.value as Layout)}
+          value={mode?.profile ? 'Bend side view' : layout}
+          onChange={(e) => {
+            setTool(null);
+            choose(e.target.value as Layout);
+          }}
         >
+          {mode?.profile && <option value="Bend side view">{t('Bend side view')}</option>}
           {(['Four views', ...views] as const).map((v) => (
             <option key={v} value={v}>
               {t(v)}
@@ -923,23 +1075,53 @@ export function Views({
           />
           {t('Show inlay designs')}
         </label>
+        {eligible && !selectedPiece.part.bend && !mode && (
+          <button onClick={() => setTool({id: actions.selected, stage: 'line', profile: false})}>
+            {t('Add bend')}
+          </button>
+        )}
+        {eligible && selectedPiece.part.bend && !mode?.profile && (
+          <button onClick={() => editCurve(true)}>{t('Bend side view')}</button>
+        )}
+        {mode && (
+          <button onClick={() => setTool(null)}>
+            {t(mode.stage === 'edit' ? 'Finish bend editing' : 'Cancel bend')}
+          </button>
+        )}
         <button onClick={() => setFocus((n) => n + 1)}>{t('Fit views')}</button>
       </div>
       <div className="assembly-viewports">
-        <div className={'pane-grid ' + (layout === 'Four views' ? 'quad' : 'single')}>
-          {(layout === 'Four views' ? views : [layout]).map((v) => (
-            <ViewPane
-              key={v}
-              view={v}
-              model={model}
-              art={activeArt}
-              actions={{...actions, navigate, snap, hidden, previewSide}}
-              focus={focus + revision + Number(exploded)}
-              expanded={layout !== 'Four views'}
-              expand={() => choose(layout === 'Four views' ? v : 'Four views')}
-            />
-          ))}
-        </div>
+        {mode?.stage === 'line' && selectedPiece ? (
+          <BendLinePicker
+            piece={selectedPiece}
+            choose={(draft) => setTool({id: actions.selected, stage: 'fold', profile: true, draft})}
+          />
+        ) : (
+          <div className={'pane-grid ' + (!mode?.profile && layout === 'Four views' ? 'quad' : 'single')}>
+            {(mode?.profile ? ['Bend side view' as const] : layout === 'Four views' ? views : [layout]).map(
+              (v) => (
+                <ViewPane
+                  key={v}
+                  view={v}
+                  model={model}
+                  art={activeArt}
+                  actions={{...actions, navigate, snap, hidden, previewSide, bendTools}}
+                  focus={focus + revision + Number(exploded)}
+                  expanded={!!mode?.profile || layout !== 'Four views'}
+                  expand={() => {
+                    if (mode?.profile) setTool(null);
+                    else choose(layout === 'Four views' ? v : 'Four views');
+                  }}
+                />
+              )
+            )}
+          </div>
+        )}
+        {mode?.stage === 'fold' && (
+          <p className="scene-hint bend-prompt">
+            {t('Drag either end horizontally to fold it. Hold Alt to bypass angle snapping.')}
+          </p>
+        )}
         {collision && (
           <p className="scene-hint collision-hint" role="status">
             {t('Collision')} · {t(model.byId.get(collision.id)!.part.name)} /{' '}
@@ -953,7 +1135,11 @@ export function Views({
             ? 'Click a broad face of the receiving part.'
             : navigate || exploded
               ? 'Drag to navigate. Scroll or pinch to zoom.'
-              : 'Drag to move, a square to resize, or ↻ to rotate. Arrow keys move 1 mm, Shift moves 5 mm. Alt bypasses snapping.'
+              : mode?.stage === 'edit'
+                ? 'Slide either line along its flat. Drag ↻ or R horizontally. Angles snap near 45° increments and radii near 5 mm increments. Alt bypasses snapping.'
+                : selectedPiece?.part.bend
+                  ? 'Drag an end square to change its flat length. Click the curve to edit the bend.'
+                  : 'Drag to move, a square to resize, or ↻ to rotate. Arrow keys move 1 mm, Shift moves 5 mm. Alt bypasses snapping.'
         )}
       </p>
     </div>

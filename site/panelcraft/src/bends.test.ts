@@ -4,6 +4,7 @@ import {Vector3} from 'three';
 import {bounds, components} from '../../cutcharm/src/geometry';
 import {compile, readProject} from './model';
 import {bandLength, bendRange, facePoint, foldedPoint} from './bends';
+import {angleForDrag, editGrip, gripValue, radiusForDrag, profileDimensions, bendPoint} from './bendControls';
 import {faceDesign} from './panelInlays';
 import {cutSheets, pageSvg} from './cutPages';
 import {veneerGeometry} from './veneerPreview';
@@ -61,6 +62,131 @@ describe('single-bend fabrication sample', () => {
       expect(centers[0]).toBeCloseTo(25, 2);
       expect(design.base.width - centers[1]).toBeCloseTo(25, 2);
     }
+  });
+  it('extends either flat while keeping the bend, registration holes and mounted frame in place', () => {
+    const project = readProject(sample);
+    const before = compile(project).byId.get('strip')!;
+    const bend = before.part.bend!;
+    const part = project.parts.find((p) => p.id === 'strip')!;
+    const getStrip = () => compile(readProject(JSON.stringify(project))).byId.get('strip')!;
+    const beforeSize = bounds(before.designPaths);
+    const holes = (piece: typeof before) =>
+      components(piece.designPaths)[0]
+        .slice(1)
+        .map((r) => bounds([r]));
+    Object.assign(part, editGrip(before, bend, 'first', gripValue(before, bend, 'first') + 3));
+    const first = getStrip();
+    expect(gripValue(first, bend, 'last')).toBeCloseTo(gripValue(before, bend, 'last'), 3);
+    Object.assign(part, editGrip(first, bend, 'last', gripValue(first, bend, 'last') + 3.5));
+    const after = getStrip();
+    expect(bounds(after.designPaths).x).toBeCloseTo(beforeSize.x - 3, 3);
+    expect(bounds(after.designPaths).w).toBeCloseTo(beforeSize.w + 6.5, 3);
+    expect(holes(after)).toEqual(holes(before));
+    expect(after.world.elements).toEqual(before.world.elements);
+    expect(after.part.bend).toEqual(bend);
+  });
+  it('keeps the opposite tip on its assembled end plane when sliding either boundary', () => {
+    for (const angle of [-90, 60, -120])
+      for (const reverse of [false, true]) {
+        const project = readProject(sample);
+        const part = project.parts.find((p) => p.id === 'strip')!;
+        part.bend = {...part.bend!, angle, reverse, start: reverse ? 20 : -20};
+        const getStrip = () => compile(readProject(JSON.stringify(project))).byId.get('strip')!;
+        for (const grip of ['startLine', 'endLine'] as const) {
+          const before = getStrip(),
+            b = before.part.bend!;
+          const {first, last, mid, dir} = profileDimensions(before, b);
+          const start = grip === 'startLine';
+          const far = start ? last : first;
+          const tip = bendPoint(before, b, far, mid);
+          const tangent = bendPoint(before, b, far + (start ? dir : -dir), mid)
+            .sub(tip)
+            .normalize();
+          const value = gripValue(before, b, grip) + 8;
+          Object.assign(part, editGrip(before, b, grip, value));
+          const updated = getStrip(),
+            next = updated.part.bend!,
+            dims = profileDimensions(updated, next);
+          const newTip = bendPoint(updated, next, start ? dims.last : dims.first, mid);
+          expect(newTip.sub(tip).dot(tangent)).toBeCloseTo(0, 3);
+          expect(gripValue(updated, next, grip)).toBeCloseTo(value, 3);
+          expect(updated.part.width - before.part.width).toBeCloseTo(
+            8 * (1 - Math.cos((angle * Math.PI) / 180)),
+            4
+          );
+          expect(next.angle).toBe(b.angle);
+          expect(next.radius).toBe(b.radius);
+        }
+      }
+  });
+  it('only catches nearby angle and radius stops, with Alt bypassing both', () => {
+    expect(angleForDrag(-69, false)).toBe(-69);
+    expect(angleForDrag(-87.5, false)).toBe(-90);
+    expect(angleForDrag(47, false)).toBe(45);
+    expect(angleForDrag(47, true)).toBe(47);
+    expect(angleForDrag(51.2, false)).toBe(51.2);
+    expect(radiusForDrag(19.8, false)).toBe(20);
+    expect(radiusForDrag(19.8, true)).toBe(19.8);
+    expect(radiusForDrag(21.3, false)).toBe(21.3);
+  });
+  it('slides along either flat, rotates each flat independently and holds the arc midpoint for radius edits', () => {
+    for (const axis of ['X', 'Y'] as const)
+      for (const reverse of [false, true]) {
+        const project = readProject(sample);
+        const part = project.parts.find((p) => p.id === 'strip')!;
+        const dir = reverse ? -1 : 1;
+        const t = part.thickness;
+        const b = {
+          ...part.bend!,
+          axis,
+          reverse,
+          angle: -75,
+          radius: 5,
+          start: (axis === 'Y' ? -18 : 0) - dir * 4,
+        };
+        part.bend = b;
+        const strip = () => compile(readProject(JSON.stringify(project))).byId.get('strip')!;
+        for (const grip of ['startAngle', 'endAngle', 'startLine', 'endLine', 'radius'] as const) {
+          const before = strip(),
+            bend = before.part.bend!;
+          const {after, first, last, mid} = profileDimensions(before, bend);
+          const middle = (bend.start + after) / 2;
+          const isFirst = grip.startsWith('start');
+          const anchor =
+            grip === 'radius' ? middle : grip === 'startAngle' || grip === 'endLine' ? last : first;
+          const here = bendPoint(before, bend, anchor, mid);
+          const value =
+            grip === 'radius' ? 6.5 : grip.endsWith('Line') ? gripValue(before, bend, grip) + 1 : -65;
+          Object.assign(part, editGrip(before, bend, grip, value));
+          const updated = strip(),
+            next = updated.part.bend!;
+          expect(gripValue(updated, next, grip)).toBeCloseTo(value, 5);
+          expect(bendPoint(updated, next, anchor, mid).distanceTo(here)).toBeLessThan(1e-8);
+          const end = profileDimensions(updated, next).after;
+          if (grip === 'radius') {
+            expect((next.start + end) / 2).toBeCloseTo(middle, 7);
+            expect(next.angle).toBe(bend.angle);
+          } else {
+            expect(next.radius).toBe(bend.radius);
+            if (grip.endsWith('Line')) expect(next.angle).toBe(bend.angle);
+            else expect(isFirst ? end : next.start).toBeCloseTo(isFirst ? after : bend.start, 7);
+            const nearby = anchor + (anchor === last ? -dir : dir);
+            expect(
+              bendPoint(before, bend, nearby, mid).distanceTo(bendPoint(updated, next, nearby, mid))
+            ).toBeLessThan(1e-8);
+          }
+        }
+        const before = strip();
+        const last = profileDimensions(before, before.part.bend!).last;
+        const old = bendPoint(before, before.part.bend!, last, 0);
+        Object.assign(part, editGrip(before, before.part.bend!, 'startAngle', 0));
+        const flat = strip();
+        expect(flat.part.bend).toBeUndefined();
+        const tip = new Vector3(axis === 'X' ? last : 0, axis === 'Y' ? last : 0, -t / 2).applyMatrix4(
+          flat.world
+        );
+        expect(tip.distanceTo(old)).toBeLessThan(1e-8);
+      }
   });
   it('maps reversed and vertical bends and tessellates their veneer previews', () => {
     const scene = compile(readProject(sample)),

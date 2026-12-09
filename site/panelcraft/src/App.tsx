@@ -402,7 +402,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const designBase = useMemo(() => {
     if (step !== 'Design' || !selectedPiece) return [];
     const {part, span} = selectedPiece;
-    return span ? [rect(-part.width / 2, -span, part.width, span)] : outline(part);
+    return outline(part, span);
   }, [selectedPiece, step]);
   const designShapes = useMemo(
     () => (step === 'Design' && selectedPiece ? editableShapes(selectedPiece.part, designBase) : []),
@@ -468,7 +468,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
         updated.v === part.v &&
         updated.angle === part.angle &&
         updated.width === part.width &&
-        updated.height === part.height
+        updated.height === part.height &&
+        updated.bend === part.bend && updated.bendPlacement === part.bendPlacement && updated.stockOffset === part.stockOffset
       )
         return;
       const resizingBase = part.kind === 'panel' && !part.parent;
@@ -974,8 +975,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
           piece={piece}
           close={() => setBending(false)}
           project={project}
-          save={(bend, testedProject) => {
-            change({...testedProject, parts: testedProject.parts.map((part) => part.id === p.id ? {...part, bend} : part)});
+          save={(fields, testedProject) => {
+            change({...testedProject, parts: testedProject.parts.map((part) => part.id === p.id ? {...part, ...fields} : part)});
             setBending(false);
           }}
         />

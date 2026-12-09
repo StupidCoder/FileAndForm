@@ -1,3 +1,4 @@
+import {scrubValue, flatPreview, editGrip, gripValue, isAngleGrip, type BendGrip} from './bendControls';
 import {MaterialTests} from './MaterialTests';
 import {stockKey} from './stockFits';
 import {matchingTrials, trialFor} from './bendTrials';
@@ -5,13 +6,23 @@ import {useEffect, useMemo, useRef, useState, type PointerEvent} from 'react';
 import {NumberField} from '../../shared/NumberField';
 import {bounds, pathData} from '../../cutcharm/src/geometry';
 import {Vector3} from 'three';
-import type {Piece, Scene, Project} from './model';
-import {bandLength, bendFits, bendRange, bendStations, foldedPoint, hingeCuts, type Bend} from './bends';
+import {compile, type Piece, type Scene, type Project} from './model';
+import type {AssemblyEdit} from './assemblyResize';
+import {
+  bandLength,
+  bendPlacementMatrix,
+  bendFits,
+  bendRange,
+  bendStations,
+  foldedPoint,
+  hingeCuts,
+  type Bend,
+} from './bends';
 import {t} from './i18n';
 
 const mm = (v: number) => Number(v.toFixed(2));
 export function BendEditor({
-  piece,
+  piece: original,
   scene,
   project,
   save,
@@ -20,13 +31,19 @@ export function BendEditor({
   piece: Piece;
   scene: Scene;
   project: Project;
-  save: (bend: Bend | undefined, project: Project) => void;
+  save: (fields: AssemblyEdit, project: Project) => void;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
+  const [stock, setStock] = useState<Pick<AssemblyEdit, 'width' | 'height' | 'stockOffset'>>({});
+  const piece = useMemo(() => {
+    if (stock.width === undefined && stock.height === undefined) return original;
+    const parts = project.parts.map((p) => (p.id === original.part.id ? {...p, ...stock} : p));
+    return compile({...project, parts}).byId.get(original.part.id)!;
+  }, [original, project, stock]);
   const box = bounds(piece.designPaths),
     thickness = piece.part.thickness;
   const [b, set] = useState<Bend>(
@@ -40,12 +57,16 @@ export function BendEditor({
         pitch: 2.5,
         slit: 12,
         bridge: 2,
-      },
+      }
   );
+  const [placement, setPlacement] = useState(piece.part.bendPlacement);
+  const previewFrame = bendPlacementMatrix(piece.part.bendPlacement)
+    .invert()
+    .multiply(bendPlacementMatrix(placement));
   const [testedProject, setTestedProject] = useState(project);
   const trials = testedProject.bendTrials ?? [];
   const recipes = trials.filter(
-    (v) => v.result === 'pass' && stockKey(v) === stockKey(piece.part) && v.angle === Math.abs(b.angle),
+    (v) => v.result === 'pass' && stockKey(v) === stockKey(piece.part) && v.angle === Math.abs(b.angle)
   );
   const tests = matchingTrials(trials, trialFor(piece.part, b));
   const wraps = tests.find((v) => v.radius === b.radius)?.wraps ?? [];
@@ -70,7 +91,7 @@ export function BendEditor({
     from + dir * length,
   ];
   function sidePoint(s: number, z: number) {
-    const v = foldedPoint(alongX ? s : 0, alongX ? 0 : s, z, b, thickness);
+    const v = foldedPoint(alongX ? s : 0, alongX ? 0 : s, z, b, thickness).applyMatrix4(previewFrame);
     return {X: ((alongX ? v.x : v.y) - from) * dir, Y: -v.z};
   }
   const supports = useMemo(() => {
@@ -85,48 +106,80 @@ export function BendEditor({
         r.map((p) => {
           const v = new Vector3(p.X, p.Y, 0).applyMatrix4(frame);
           return {X: ((alongX ? v.x : v.y) - from) * dir, Y: -v.z};
-        }),
+        })
       );
     });
   }, [scene, piece, alongX, from, dir]);
   const front = stationPoints.map((s) => sidePoint(s, -thickness)),
     back = stationPoints.map((s) => sidePoint(s, 0));
   const section = [...front, ...back.reverse()];
-  const drag = useRef<'station' | 'angle' | 'radius' | null>(null);
+  const drag = useRef<{
+    grip: BendGrip;
+    bend: Bend;
+    piece: Piece;
+    startX: number;
+    at: number;
+    value: number;
+  } | null>(null);
   const [fixedView, setFixedView] = useState<ReturnType<typeof bounds> | null>(null);
-  function point(e: PointerEvent<SVGElement>) {
-    return new DOMPoint(e.clientX, e.clientY).matrixTransform(
-      e.currentTarget.ownerSVGElement!.getScreenCTM()!.inverse(),
+  const blankView = [box.x - pad, box.y - pad, box.w + 2 * pad, box.h + 2 * pad].join(' ');
+  const [fixedBlankView, setFixedBlankView] = useState<string>();
+  function blankStation(e: PointerEvent<SVGElement>) {
+    const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+      e.currentTarget.ownerSVGElement!.getScreenCTM()!.inverse()
     );
+    return alongX ? pt.x : pt.y;
   }
-  function grip(e: PointerEvent<SVGElement>, what: 'station' | 'angle' | 'radius') {
+  function grip(e: PointerEvent<SVGElement>, control: BendGrip) {
     if (e.button !== 0) return;
-    drag.current = what;
+    const initial = {...piece, part: {...piece.part, bend: b, bendPlacement: placement}};
+    drag.current = {
+      grip: control,
+      bend: b,
+      piece: initial,
+      startX: e.clientX,
+      at: blankStation(e),
+      value: gripValue(initial, b, control),
+    };
     setFixedView(view);
+    setFixedBlankView(blankView);
     e.currentTarget.setPointerCapture(e.pointerId);
   }
-  function move(e: PointerEvent<SVGElement>) {
-    if (!drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-    const p = point(e);
-    if (drag.current === 'station') {
-      const v = alongX ? p.x : p.y;
-      set({...b, start: mm(Math.max(low, Math.min(low + length, v)))});
-    } else if (drag.current === 'radius') {
-      const radius = Math.sign(b.angle) * (thickness / 2 - p.y) - thickness / 2;
-      set({...b, radius: mm(Math.max(1, Math.min(600, radius)))});
-    } else {
-      const sign = Math.sign(b.angle),
-        r = b.radius + thickness / 2;
-      const theta = Math.atan2(Math.max(0, p.x - lead), r - sign * (thickness / 2 - p.y));
-      set({...b, angle: sign * Math.max(1, Math.min(175, Math.round((theta * 180) / Math.PI)))});
+  function applyGrip(initial: Piece, bend: Bend, grip: BendGrip, value: number) {
+    const fields = editGrip(initial, bend, grip, value);
+    if (fields.width !== undefined || fields.height !== undefined) {
+      setStock({
+        width: fields.width ?? initial.part.width,
+        height: fields.height ?? initial.part.height,
+        stockOffset: fields.stockOffset,
+      });
     }
+    set(fields.bend ?? flatPreview(initial, bend, grip));
+    setPlacement(fields.bendPlacement);
   }
-  const end = sidePoint(b.start + dir * arc, -thickness / 2);
-  const center = {X: lead, Y: thickness / 2 - Math.sign(b.angle) * (b.radius + thickness / 2)};
-  const view = fixedView ?? bounds([section, [center]]);
+  function move(e: PointerEvent<SVGElement>) {
+    const gesture = drag.current;
+    if (!gesture || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const dx = e.clientX - gesture.startX;
+    let value = gesture.value;
+    if (isAngleGrip(gesture.grip) || gesture.grip === 'radius')
+      value = scrubValue(gesture.grip, value, dx, e.altKey);
+    else value += (blankStation(e) - gesture.at) * dir * (gesture.grip === 'startLine' ? 1 : -1);
+    applyGrip(gesture.piece, gesture.bend, gesture.grip, value);
+  }
+  const after = b.start + dir * arc;
+  const radiusPoint = sidePoint((b.start + after) / 2, -thickness / 2);
+  const anglePoints = (
+    [
+      ['startAngle', b.start - dir * scale * 0.07],
+      ['endAngle', after + dir * scale * 0.07],
+    ] as const
+  ).map(([control, s]) => ({control, point: sidePoint(s, -thickness / 2)}));
+  const view = fixedView ?? bounds([section, anglePoints.map((a) => a.point)]);
   function release() {
     drag.current = null;
     setFixedView(null);
+    setFixedBlankView(undefined);
   }
   const field = (label: string, value: number, min: number, max: number, apply: (v: number) => void) => (
     <NumberField
@@ -179,10 +232,12 @@ export function BendEditor({
             />
             {t('Anchor opposite end')}
           </label>
-          {field('First flat (mm)', lead, 0, length, (n) => set({...b, start: from + dir * n}))}
+          {field('First flat (mm)', lead, 0, 600, (n) =>
+            applyGrip({...piece, part: {...piece.part, bendPlacement: placement}}, b, 'startLine', n)
+          )}
           {field('Inside radius (mm)', b.radius, 1, 600, (radius) => set({...b, radius}))}
           {field('Bend angle (°)', b.angle, -175, 175, (angle) => {
-            if (Math.abs(angle) >= 1) set({...b, angle});
+            set({...b, angle});
           })}
           <details>
             <summary>{t('Kerf pattern')}</summary>
@@ -250,7 +305,7 @@ export function BendEditor({
             {t('Bend band')} {mm(arc)} mm · {t('Second flat')} {mm(length - lead - arc)} mm
           </p>
           {!fits && <p role="alert">{t('The bend band extends past the panel.')}</p>}
-          {!hasRows && <p role="alert">{t('The bend band has no room for hinge cuts.')}</p>}
+          {b.angle !== 0 && !hasRows && <p role="alert">{t('The bend band has no room for hinge cuts.')}</p>}
           {!minimum && <p>{t('Minimum radius is untested for this stock and pattern.')}</p>}
           {!!minimum && (
             <p>
@@ -265,17 +320,17 @@ export function BendEditor({
           )}
         </div>
         <div className="bend-views">
-          <svg
-            aria-label={t('Bend position on blank')}
-            viewBox={`${box.x - pad} ${box.y - pad} ${box.w + 2 * pad} ${box.h + 2 * pad}`}
-          >
+          <svg aria-label={t('Bend position on blank')} viewBox={fixedBlankView ?? blankView}>
             <path
               d={pathData(piece.designPaths)}
               fill="#d2af80"
               fillRule="evenodd"
               onPointerDown={(e) => {
-                grip(e, 'station');
-                move(e);
+                grip(e, 'startLine');
+                if (drag.current) {
+                  drag.current.at = b.start;
+                  move(e);
+                }
               }}
               onPointerMove={move}
               onLostPointerCapture={release}
@@ -296,19 +351,26 @@ export function BendEditor({
               opacity=".25"
               pointerEvents="none"
             />
-            <line
-              x1={alongX ? b.start : box.x}
-              x2={alongX ? b.start : box.x + box.w}
-              y1={alongX ? box.y : b.start}
-              y2={alongX ? box.y + box.h : b.start}
-              stroke="var(--accent)"
-              strokeWidth={4}
-              vectorEffect="non-scaling-stroke"
-              className="bend-grip"
-              onPointerDown={(e) => grip(e, 'station')}
-              onPointerMove={move}
-              onLostPointerCapture={release}
-            />
+            {(['startLine', 'endLine'] as const).map((control) => {
+              const at = control === 'startLine' ? b.start : after;
+              return (
+                <line
+                  key={control}
+                  aria-label={t(control === 'startLine' ? 'Move bend start' : 'Move bend end')}
+                  x1={alongX ? at : box.x}
+                  x2={alongX ? at : box.x + box.w}
+                  y1={alongX ? box.y : at}
+                  y2={alongX ? box.y + box.h : at}
+                  stroke="var(--accent)"
+                  strokeWidth={4}
+                  vectorEffect="non-scaling-stroke"
+                  className="bend-grip"
+                  onPointerDown={(e) => grip(e, control)}
+                  onPointerMove={move}
+                  onLostPointerCapture={release}
+                />
+              );
+            })}
           </svg>
           <svg
             aria-label={t('Bend side view')}
@@ -329,49 +391,52 @@ export function BendEditor({
               stroke="currentColor"
               vectorEffect="non-scaling-stroke"
             />
-            <line
-              x1={center.X}
-              y1={center.Y}
-              x2={end.X}
-              y2={end.Y}
-              stroke="var(--accent)"
-              strokeDasharray="3 3"
-              vectorEffect="non-scaling-stroke"
-            />
             <rect
               aria-label={t('Inside radius (mm)') + ' · ' + t('Bend side view')}
-              x={center.X - scale * 0.02}
-              y={center.Y - scale * 0.02}
+              x={radiusPoint.X - scale * 0.02}
+              y={radiusPoint.Y - scale * 0.02}
               width={scale * 0.04}
               height={scale * 0.04}
               fill="var(--accent)"
-              className="bend-grip"
+              className="bend-grip bend-radius"
               onPointerDown={(e) => grip(e, 'radius')}
               onPointerMove={move}
               onLostPointerCapture={release}
             >
-              <title>{t('Inside radius (mm)')}</title>
+              <title>{t('Adjust inside radius')}</title>
             </rect>
-            <circle
-              aria-label={t('Bend angle')}
-              cx={end.X}
-              cy={end.Y}
-              r={scale * 0.025}
-              fill="var(--accent)"
-              className="bend-grip"
-              onPointerDown={(e) => grip(e, 'angle')}
-              onPointerMove={move}
-              onLostPointerCapture={release}
-            />
+            {anglePoints.map(({control, point}) => (
+              <circle
+                key={control}
+                aria-label={t(control === 'startAngle' ? 'Rotate first flat' : 'Rotate last flat')}
+                cx={point.X}
+                cy={point.Y}
+                r={scale * 0.025}
+                fill="var(--accent)"
+                className="bend-grip bend-endAngle"
+                onPointerDown={(e) => grip(e, control)}
+                onPointerMove={move}
+                onLostPointerCapture={release}
+              >
+                <title>{t(control === 'startAngle' ? 'Rotate first flat' : 'Rotate last flat')}</title>
+              </circle>
+            ))}
           </svg>
         </div>
       </div>
       <div className="split-actions">
         {piece.part.bend && (
-          <button onClick={() => save(undefined, testedProject)}>{t('Remove bend')}</button>
+          <button onClick={() => save({...stock, bend: undefined, bendPlacement: placement}, testedProject)}>
+            {t('Remove bend')}
+          </button>
         )}
         <button onClick={close}>{t('Cancel')}</button>
-        <button disabled={!fits || !hasRows} onClick={() => save(b, testedProject)}>
+        <button
+          disabled={!fits || (b.angle !== 0 && !hasRows)}
+          onClick={() =>
+            save({...stock, bend: b.angle === 0 ? undefined : b, bendPlacement: placement}, testedProject)
+          }
+        >
           {t('Apply')}
         </button>
       </div>

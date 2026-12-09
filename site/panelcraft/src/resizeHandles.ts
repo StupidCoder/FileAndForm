@@ -48,9 +48,9 @@ export function installResizeHandles(
     const shown = new Set<number>();
     const z = -piece.part.thickness / 2;
     const at = (x: number, y: number) => project(new Vector3(x, y, z).applyMatrix4(piece.world));
-    const center = at(0, f.cy);
-    const u = at(1, f.cy).sub(center),
-      v = at(0, f.cy + 1).sub(center);
+    const center = at(f.cx, f.cy);
+    const u = at(f.cx + 1, f.cy).sub(center),
+      v = at(f.cx, f.cy + 1).sub(center);
     const edgeOn = Math.abs(u.cross(v)) < 0.08 * Math.max(u.lengthSq(), v.lengthSq());
     // Give the single-axis handles priority when perspective or zoom crowds the corners.
     for (const index of [1, 3, 4, 6, 0, 2, 5, 7]) {
