@@ -2,14 +2,14 @@ import {roundCorners} from '../../shared/round-corners';
 import C, { type PolyNode } from '../../shared/vendor/clipper.js';
 import {
     DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE, DEFAULT_FILIGREE_AXES,
-    DEFAULT_FOLIAGE_DENSITY, DEFAULT_FOLIAGE_FLOWERS,
+    DEFAULT_FOLIAGE_DENSITY, DEFAULT_FOLIAGE_FLOWERS, DEFAULT_HEART_TIP_ANGLE,
     DEFAULT_SNOWFLAKE_BRANCHES, DEFAULT_SNOWFLAKE_WIDTH, DEFAULT_CRESCENT_THICKNESS, DEFAULT_BELL_FLARE,
     DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_HEXAGON_TILE, DEFAULT_TRUCHET_TILE,
     DEFAULT_VEIN_PAIRS,
     DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
-    DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, DEFAULT_WASTE_RELIEF, layerFillPattern,
+    DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, DEFAULT_WASTE_RELIEF, layerFillPattern, heartProfile,
     type FillPattern, type Paths, type Point, type Project, type Layer, type ShapeLayer, type Bridge, type WoodLayer,
 } from './model';
 import { mazeWalls } from './maze';
@@ -36,17 +36,53 @@ export function boolean(a: Paths, b: Paths = [], op: 'union' | 'difference' | 'i
     c.Execute(op === 'union' ? C.ClipType.ctUnion : op === 'difference' ? C.ClipType.ctDifference : C.ClipType.ctIntersection, out, C.PolyFillType.pftNonZero, C.PolyFillType.pftNonZero);
     return floats(out);
 }
-export function offset(a: Paths, amount: number): Paths { const o = new C.ClipperOffset(2, .03 * S), out: Paths = []; o.AddPaths(ints(a), C.JoinType.jtRound, C.EndType.etClosedPolygon); o.Execute(out, amount * S); return floats(out); }
+export function offset(a: Paths, amount: number, join: 'round' | 'miter' = 'round'): Paths {
+    const o = new C.ClipperOffset(2, .03 * S), out: Paths = [];
+    o.AddPaths(ints(a), join === 'miter' ? C.JoinType.jtMiter : C.JoinType.jtRound, C.EndType.etClosedPolygon);
+    o.Execute(out, amount * S);
+    return floats(out);
+}
 export function area(p: Point[]) { return p.reduce((a, v, i) => { const n = p[(i + 1) % p.length]; return a + v.X * n.Y - n.X * v.Y; }, 0) / 2; }
 export const solid = (p: Point[]) => area(p) < 0 ? [...p].reverse() : p;
 export const circle = (r: number, x = 0, y = 0): Point[] => Array.from({ length: 96 }, (_, i) => ({ X: x + r * Math.cos(i * Math.PI / 48), Y: y + r * Math.sin(i * Math.PI / 48) }));
 export function star(r: number, n: number, depth: number): Point[] { return Array.from({ length: n * 2 }, (_, i) => { const a = i * Math.PI / n - Math.PI / 2, rr = r * (i % 2 ? depth : 1); return { X: rr * Math.cos(a), Y: rr * Math.sin(a) }; }); }
 export const rect = (x: number, y: number, w: number, h: number): Point[] => [{ X: x, Y: y }, { X: x + w, Y: y }, { X: x + w, Y: y + h }, { X: x, Y: y + h }];
-function heart(samples = 144): Point[] {
+function classicHeart(samples = 144): Point[] {
     return Array.from({ length: samples }, (_, i) => {
         const a = i * 2 * Math.PI / samples;
         return { X: 16 * Math.sin(a) ** 3, Y: -13 * Math.cos(a) + 5 * Math.cos(2 * a) + 2 * Math.cos(3 * a) + Math.cos(4 * a) };
     });
+}
+
+// Build one half from the point up to the cleft. At 90° the straight-sided
+// profile is a square with a semicircle on each of its two upper edges.
+function adjustableHeart(tipAngle: number, curvature: number): Point[] {
+    const halfAngle = tipAngle * Math.PI / 360;
+    const tipY = 1 / Math.tan(halfAngle);
+    const half: Point[] = [{ X: 0, Y: tipY }];
+    if (curvature !== 0) {
+        const steps = 32;
+        for (let i = 1; i < steps; i++) {
+            const t = i / steps;
+            // Keep the first cut segment on the exact tip tangent. The bow
+            // also eases into the shoulder so it meets the circular lobe smoothly.
+            const u = (i - 1) / (steps - 2);
+            const bow = 16 * u ** 2 * (1 - u) ** 2;
+            half.push({ X: t + .22 * (curvature / 100) * bow, Y: tipY * (1 - t) });
+        }
+    }
+    half.push({ X: 1, Y: 0 });
+
+    const cleftAngle = -3 * Math.PI / 4;
+    const radius = 1 / (Math.cos(halfAngle) - Math.cos(cleftAngle));
+    const cx = 1 - radius * Math.cos(halfAngle), cy = -radius * Math.sin(halfAngle);
+    const arcSteps = Math.ceil((halfAngle - cleftAngle) / (Math.PI / 90));
+    for (let i = 1; i < arcSteps; i++) {
+        const a = halfAngle + (cleftAngle - halfAngle) * i / arcSteps;
+        half.push({ X: cx + radius * Math.cos(a), Y: cy + radius * Math.sin(a) });
+    }
+    half.push({ X: 0, Y: cy + radius * Math.sin(cleftAngle) });
+    return [...half].reverse().concat(half.slice(1, -1).map(({ X, Y }) => ({ X: -X, Y })));
 }
 
 const classicChristmasTree = [
@@ -185,7 +221,11 @@ function rawLocalOutline(l: ShapeLayer): Paths {
                 return { X: r * Math.cos(a), Y: r * Math.sin(a) };
             })];
         case 'star': return [star(r, n, l.depth)];
-        case 'heart': return fit([heart()], l.size);
+        case 'heart': {
+            const contour = heartProfile(l) === 'classic'
+                ? classicHeart() : adjustableHeart(l.heartTipAngle ?? DEFAULT_HEART_TIP_ANGLE, l.heartSideCurvature ?? 0);
+            return fit([contour], l.size);
+        }
         case 'gear': return [gearOutline(l)];
         case 'leaf': return fit([leafOutline(l.leafStyle ?? 'smooth', l.leafSeed ?? 0)], l.size);
         case 'christmas-tree': return fit([l.treeStyle === 'detailed' ? detailedChristmasTree(l.treeSeed ?? 0, l.treeTrunk ?? false) : classicChristmasTree], l.size);
@@ -403,7 +443,7 @@ function packedShapes(layer: ShapeLayer, shape: Paths, origin: Point): Paths {
         case 'circle': templates = [circle(1).filter((_, i) => maxRadius > 18 || i % 2 === 0)]; break;
         case 'square': templates = [rect(-half, -half, 2 * half, 2 * half)]; break;
         case 'heart': {
-            const outline = fit([heart(72)], 2);
+            const outline = fit([classicHeart(72)], 2);
             templates = transform(outline, { x: 0, y: 0, rotation: 0, scale: 1 / radialExtent(outline) });
             break;
         }

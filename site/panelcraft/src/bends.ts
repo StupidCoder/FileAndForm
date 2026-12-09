@@ -167,7 +167,7 @@ export function facePoint(
   if (b.additional) {
     let shift = 0;
     for (const [i, band] of panelBends(b).entries()) {
-      const byBand = Array.isArray(correction) ? correction[i] ?? 0 : i === 0 ? correction : 0;
+      const byBand = Array.isArray(correction) ? (correction[i] ?? 0) : i === 0 ? correction : 0;
       shift += facePoint(p, band, thickness, front, byBand)[b.axis] - p[b.axis];
     }
     return {...p, [b.axis]: p[b.axis] + shift};
@@ -193,16 +193,50 @@ export function facePaths(
       .map((p) => facePoint(p, b, thickness, front, correction))
   );
 }
+// Contiguous bends cut with the same recipe share a row grid, even when
+// the editable profile uses several arcs to describe a single curved wall.
+export function hingePatterns(b: Bend, thickness: number) {
+  const ranges = panelBends(b)
+    .map((band, index) => {
+      const [lo, hi] = bendRange(band, thickness);
+      return {band, lo, hi, index};
+    })
+    .sort((a, c) => a.lo - c.lo);
+  const groups: typeof ranges = [];
+  for (const range of ranges) {
+    const prev = groups.at(-1),
+      band = range.band;
+    if (
+      prev &&
+      Math.abs(prev.hi - range.lo) < 1e-6 &&
+      prev.band.pitch === band.pitch &&
+      prev.band.slit === band.slit &&
+      prev.band.bridge === band.bridge
+    ) {
+      prev.hi = range.hi;
+      prev.index = Math.min(prev.index, range.index);
+    } else groups.push(range);
+  }
+  return groups
+    .sort((a, c) => a.index - c.index)
+    .map(({band, lo, hi}) => {
+      const rows = Math.floor((hi - lo) / band.pitch);
+      const first = (lo + hi - (rows - 1) * band.pitch) / 2;
+      return {band, lo, hi, first, rows};
+    });
+}
+export function hingeCutGroups(paths: Paths, b: Bend, thickness: number): Paths[] {
+  return hingePatterns(b, thickness).map(({band, first, rows}) => cutHingeRows(paths, band, first, rows));
+}
 export function hingeCuts(paths: Paths, b: Bend, thickness: number): Paths {
-  if (b.additional) return panelBends(b).flatMap((a) => hingeCuts(paths, a, thickness));
+  return hingeCutGroups(paths, b, thickness).flat();
+}
+function cutHingeRows(paths: Paths, b: Bend, first: number, rows: number): Paths {
   if (!paths.length) return [];
-  const box = bounds(paths),
-    [lo, hi] = bendRange(b, thickness);
+  const box = bounds(paths);
   const from = b.axis === 'X' ? box.y : box.x,
     to = from + (b.axis === 'X' ? box.h : box.w);
   const across = b.axis === 'X' ? 'Y' : 'X';
-  const rows = Math.floor((hi - lo) / b.pitch);
-  const first = (lo + hi - (rows - 1) * b.pitch) / 2;
   const point = (at: number, v: number) => (b.axis === 'X' ? {X: at, Y: v} : {X: v, Y: at});
   const scanlines = Array.from({length: rows}, (_, i) => {
     const at = first + b.pitch * i;
@@ -257,10 +291,24 @@ export function bendSolids<T extends {part: {bend?: Bend; thickness: number}; wo
     alongX = b.axis === 'X';
   const low = alongX ? box.x : box.y,
     high = low + (alongX ? box.w : box.h);
-  const cuts = [low, ...bendStations(b, piece.part.thickness).filter((v) => v > low && v < high), high];
+  const cuts = [
+    low,
+    ...bendStations(b, piece.part.thickness).filter((v) => v > low + 0.001 && v < high - 0.001),
+    high,
+  ];
+  // A midpoint tangent prism can protrude past the radial end face of
+  // a bent strip. Use the actual end frame for a short cap there so two
+  // strips meeting along a smooth seam touch at the correct plane.
+  const ranges = panelBends(b).map((band) => bendRange(band, piece.part.thickness));
+  const curvedAt = (station: number) => ranges.some(([lo, hi]) => station > lo && station < hi);
+  const firstCurve = curvedAt((cuts[0] + cuts[1]) / 2);
+  const lastCurve = curvedAt((cuts.at(-2)! + high) / 2);
+  const cap = piece.part.thickness * Math.tan(Math.PI / 90) + 0.01;
+  if (firstCurve) cuts.splice(1, 0, low + Math.min(cap, (cuts[1] - low) / 3));
+  if (lastCurve) cuts.splice(-1, 0, high - Math.min(cap, (high - cuts.at(-2)!) / 3));
   return cuts.slice(1).flatMap((hi, i) => {
-    const lo = cuts[i],
-      mid = (hi + lo) / 2;
+    const lo = cuts[i];
+    const station = i === 0 && firstCurve ? low : hi === high && lastCurve ? high : (hi + lo) / 2;
     const strip = alongX ? rect(lo, box.y - 1, hi - lo, box.h + 2) : rect(box.x - 1, lo, box.w + 2, hi - lo);
     const paths = boolean(piece.paths, [strip], 'intersection');
     return paths.length
@@ -270,7 +318,7 @@ export function bendSolids<T extends {part: {bend?: Bend; thickness: number}; wo
             paths,
             world: piece.world
               .clone()
-              .multiply(foldFrame(b, piece.part.thickness, alongX ? mid : 0, alongX ? 0 : mid)),
+              .multiply(foldFrame(b, piece.part.thickness, alongX ? station : 0, alongX ? 0 : station)),
           },
         ]
       : [];

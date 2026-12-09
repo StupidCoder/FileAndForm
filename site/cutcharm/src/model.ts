@@ -50,6 +50,9 @@ export const DEFAULT_MAX_MOTIF_SIZE = 32;
 export const DEFAULT_SNOWFLAKE_BRANCHES = 3;
 export const DEFAULT_SNOWFLAKE_WIDTH = 11;
 export const DEFAULT_CRESCENT_THICKNESS = 26;
+export const DEFAULT_HEART_TIP_ANGLE = 90;
+export const MIN_HEART_TIP_ANGLE = 20;
+export const MAX_HEART_TIP_ANGLE = 150;
 export const DEFAULT_BELL_FLARE = 36;
 export const DEFAULT_SCALLOPS = 12;
 export const DEFAULT_SCALLOP_DEPTH = 12;
@@ -127,6 +130,9 @@ export interface ShapeLayer extends LayerBase, ShapeFill {
     uniformScaling?: boolean;
     points: number;
     depth: number;
+    heartProfile?: 'classic' | 'adjustable';
+    heartSideCurvature?: number;
+    heartTipAngle?: number;
     gearToothAtTop?: boolean;
     toothWallAngle?: number;
     treeStyle?: TreeStyle;
@@ -260,6 +266,10 @@ export const label = (name: string) => labels[name] ?? name[0].toUpperCase() + n
 
 export function hasResizableAxes(layer: Layer | undefined): layer is ShapeLayer & { shape: 'circle' | 'rectangle' } {
     return layer?.type === 'shape' && (layer.shape === 'circle' || layer.shape === 'rectangle');
+}
+
+export function heartProfile(layer: ShapeLayer) {
+    return layer.heartProfile ?? (layer.heartTipAngle !== undefined || layer.heartSideCurvature !== undefined ? 'adjustable' : 'classic');
 }
 
 export function shapeAspect(width: number, height: number) {
@@ -409,6 +419,9 @@ export function validateProject(saved: Project | SingleWoodProject, positionLimi
                 throw Error('Invalid shape settings.');
             finite(l.points, 3, 24);
             finite(l.depth, .2, .9);
+            if (l.heartProfile !== undefined && !['classic', 'adjustable'].includes(l.heartProfile)) throw Error('Invalid heart profile.');
+            if (l.heartTipAngle !== undefined) finite(l.heartTipAngle, MIN_HEART_TIP_ANGLE, MAX_HEART_TIP_ANGLE);
+            if (l.heartSideCurvature !== undefined) finite(l.heartSideCurvature, -100, 100);
             if (l.gearToothAtTop !== undefined && typeof l.gearToothAtTop !== 'boolean') throw Error('Invalid gear orientation.');
             if (l.toothWallAngle !== undefined) finite(l.toothWallAngle, -90, 90);
             if (l.treeStyle !== undefined && !TREE_STYLES.includes(l.treeStyle)) throw Error('Invalid tree style.');

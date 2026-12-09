@@ -1,5 +1,5 @@
 import {Box3, Matrix4, ShapeUtils, Vector2, Vector3} from 'three';
-import {boolean, bounds, components} from '../../cutcharm/src/geometry';
+import {boolean, bounds, components, offset} from '../../cutcharm/src/geometry';
 import type {Paths, Point} from '../../cutcharm/src/model';
 import type {Part} from './model';
 
@@ -63,7 +63,11 @@ function prismOverlap(triangle: Vector2[], transform: Matrix4, thickness: number
     }
   }
   const hull = convexHull(section);
-  return hull.length >= 3 && boolean([hull], other.paths, 'intersection').length > 0;
+  if (hull.length < 3) return false;
+  const overlap = boolean([hull], other.paths, 'intersection');
+  // Apply the face contact tolerance in-plane as well as through the stock.
+  // Independently rounded strip ends can overlap by a micron at a butt seam.
+  return overlap.length > 0 && offset(overlap, -tolerance / 2).length > 0;
 }
 export function interferences(pieces: Solid[]) {
   const reported = new Set<string>();

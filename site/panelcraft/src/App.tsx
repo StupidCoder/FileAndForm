@@ -1,3 +1,4 @@
+import {resizeAssemblyHeight} from './walls';
 import {panelBends, combineBends} from './bends';
 import {defaultStock, stockAllowance, withStockFit, type Stock} from './stockFits';
 import {MaterialTests} from './MaterialTests';
@@ -358,6 +359,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const [placing, setPlacing] = useState(false),
     [revision, setRevision] = useState(0),
     [message, setMessage] = useState('');
+  const distanceField = useRef<HTMLDivElement>(null);
   const assemblyDialog = useRef<HTMLDialogElement>(null);
   const [assemblyName, setAssemblyName] = useState('');
   const newDialog = useRef<HTMLDialogElement>(null),
@@ -471,6 +473,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
         updated.u === part.u &&
         updated.v === part.v &&
         updated.angle === part.angle &&
+        updated.clearance === part.clearance &&
         updated.width === part.width &&
         updated.height === part.height &&
         updated.bend === part.bend && updated.bendPlacement === part.bendPlacement && updated.stockOffset === part.stockOffset
@@ -506,6 +509,26 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     redoButton = redo.current.length > 0;
   const sceneViews = (
     <Views
+      focusDistance={() => {
+        const input = distanceField.current?.querySelector('input');
+        const section = input?.closest('details');
+        if (section) section.open = true;
+        input?.focus();
+        input?.select();
+      }}
+      project={project}
+      onWalls={(next, id) => {
+        change(next);
+        select(id);
+      }}
+      onHeight={(ids, value, gesture) => {
+        const before = live.current;
+        const next = resizeAssemblyHeight(gesture ? dragStart.current ?? before : before, ids, value);
+        if (gesture) {
+          dragStart.current ??= before;
+          apply(next);
+        } else change(next);
+      }}
       curveIndex={curveIndex}
       onCurveIndex={(index) => setActiveCurve({id: actions.selected, index})}
       model={model}
@@ -1549,8 +1572,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         )}
                       </div>
                       {number('angle', 'Rotation (°)', -360, 360)}
-                      {placeholder
-                        ? number('clearance', 'Distance from face (mm)', 0, 600, 0.5)
+                      {placeholder || (p.flat && !p.glue)
+                        ? <div ref={distanceField}>{number('clearance', 'Distance from face (mm)', 0, 600, 0.5)}</div>
                         : !p.flat && (
                             <details>
                               <summary>{t('Joint dimensions')}</summary>

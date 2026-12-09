@@ -1,6 +1,31 @@
 import {t as shared} from '../../inlayfit/src/i18n';
 import {createTranslator, language} from '../../shared/locale';
 const de: Record<string, string> = {
+  'Strip end': 'Streifenende',
+  'Strip start': 'Streifenanfang',
+  'Create walls': 'Wände erstellen',
+  'Walls': 'Wände',
+  'Drag distance from face': 'Flächenabstand ziehen',
+  'Drag wall height': 'Wandhöhe ziehen',
+  'Wall height (mm)': 'Wandhöhe (mm)',
+  'Wall inset (mm)': 'Wandabstand vom Rand (mm)',
+  'Use a non-negative wall inset.': 'Der Wandabstand muss mindestens null sein.',
+  'The inset removes or splits the wall outline. Reduce the inset.': 'Der Abstand lässt die Wandkontur verschwinden oder zerfallen. Verringere den Abstand.',
+  'Closing seam (%)': 'Schließnaht (%)',
+  'Split at perimeter (%)': 'Teilung am Umfang (%)',
+  'Add seam': 'Naht hinzufügen',
+  'Undo seam': 'Letzte Naht entfernen',
+  'A wall has no usable floor joint. Move the seam or adjust the floor outline.': 'Eine Wand hat keine passende Bodenverbindung. Verschiebe die Naht oder passe den Boden an.',
+  'Drag the rim handle to set the inside height. Apply to add the walls and floor joints.': 'Ziehe am Griff am Rand, um die Innenhöhe einzustellen. Übernehmen fügt Wände und Bodenverbindungen hinzu.',
+  'Choose a panel with one continuous outside edge.': 'Wähle eine Platte mit durchgehendem Außenrand.',
+  'Choose a flat panel for the floor.': 'Wähle eine ebene Platte als Boden.',
+  'The wall strip exceeds the supported blank size. Add a seam.': 'Der Wandstreifen ist zu groß. Füge eine Naht hinzu.',
+  'A curve is too tight for this stock thickness. Enlarge the outline or soften the corner.': 'Eine Kurve ist für diese Materialstärke zu eng. Vergrößere die Kontur oder runde die Ecke ab.',
+  'The wall strip is too short for its end tabs. Move the seams farther apart.':
+    'Der Wandstreifen ist zu kurz für die Zapfen an seinen Enden. Vergrößere den Abstand zwischen den Nähten.',
+  'There is too little room for a floor joint. Enlarge the outline or use thinner stock.': 'Für eine Bodenverbindung fehlt Platz. Vergrößere die Kontur oder verwende dünneres Material.',
+  'This outline needs a bend radius above 600 mm. Straighten the shallow curve or add a seam.': 'Diese Kontur benötigt einen Biegeradius über 600 mm. Begradige die flache Kurve oder füge eine Naht hinzu.',
+
   'Download SVG': 'SVG herunterladen',
   'Test settings': 'Testeinstellungen',
   'Test result': 'Testergebnis',

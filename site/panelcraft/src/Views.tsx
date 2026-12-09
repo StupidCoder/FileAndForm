@@ -1,3 +1,8 @@
+import {AxisGrip, type AxisTool} from './AxisGrip';
+import {faceDistanceStops} from './faceDistance';
+import {assemblyHeight, createWalls, resizeAssemblyHeight} from './walls';
+import {compile, type Project} from './model';
+import {NumberField} from '../../shared/NumberField';
 import {installBendHandles, type BendTools} from './bendHandles';
 import {bendGrips, straightInterval, type BendGrip} from './bendControls';
 import {panelBends, bendRange, type Bend} from './bends';
@@ -22,6 +27,8 @@ type View = (typeof views)[number] | 'Bend side view';
 type Placement = {parent: string; u: number; v: number; face: 1 | -1};
 type Actions = {
   selected: string;
+  axisTool?: AxisTool;
+  previewWalls?: boolean;
   previewSide?: PanelSide;
   bendTools: BendTools;
   scope: string | null;
@@ -244,6 +251,8 @@ function ViewPane({
   expanded: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const heightOverlay = useRef<HTMLDivElement>(null);
+  const heightProjection = useRef<() => {point: T.Vector2; axis: T.Vector2} | undefined>(() => undefined);
   const resizeOverlay = useRef<HTMLDivElement>(null);
   const bendOverlay = useRef<HTMLDivElement>(null);
   const faceLabel = useRef<HTMLSpanElement>(null);
@@ -319,6 +328,7 @@ function ViewPane({
       const piece = model.byId.get(actions.selected);
       if (
         !piece ||
+        actions.previewWalls ||
         actions.navigate ||
         actions.placing ||
         art.exploded ||
@@ -393,7 +403,34 @@ function ViewPane({
       setFeedback,
       view === 'Bend side view'
     );
+    heightProjection.current = () => {
+      const tool = current.current.actions.axisTool;
+      if (!tool) return;
+      const point = screen(tool.top.clone()),
+        axis = screen(tool.top.clone().add(tool.up)).sub(point);
+      if (tool.distance) {
+        if (axis.length() < 0.1) return;
+        point.addScaledVector(axis.clone().normalize(), 30);
+      }
+      if (axis.length() < 0.1) axis.set(0, -Math.max(0.5, el.clientHeight / span));
+      return {point, axis};
+    };
     function renderHandle() {
+      const heightButton = heightOverlay.current?.firstElementChild as HTMLButtonElement | null;
+      const projection = heightProjection.current();
+      if (heightButton) {
+        heightButton.hidden = !projection;
+        if (projection) {
+          if (current.current.actions.axisTool?.distance) {
+            const angle = Math.atan2(projection.axis.y, projection.axis.x);
+            heightButton.style.setProperty('--axis-angle', angle + Math.PI / 2 + 'rad');
+            const cursors = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
+            heightButton.style.cursor = cursors[(Math.round(angle / (Math.PI / 4)) + 4) % 4];
+          } else heightButton.style.removeProperty('cursor');
+          heightButton.style.left = projection.point.x + 'px';
+          heightButton.style.top = projection.point.y + 'px';
+        }
+      }
       const grips = [...handles.paint(), ...bendHandles.paint()];
       const piece = editableSelection();
       arm.hidden =
@@ -582,6 +619,7 @@ function ViewPane({
       setFeedback(Number((degrees % 360).toFixed(2)) + '°');
     }
     function keyDown(e: KeyboardEvent) {
+      if (current.current.actions.previewWalls) return;
       if (e.key === 'Escape' && (bendHandles.cancel() || handles.cancel())) return;
       if (handles.busy() || bendHandles.busy()) return;
       if (e.key === 'Escape' && (drag || rotation)) {
@@ -623,6 +661,7 @@ function ViewPane({
     let pressX = 0,
       pressY = 0;
     function openPicked(e: MouseEvent) {
+      if (current.current.actions.previewWalls) return;
       if (
         e.button === 0 &&
         pressedAssembly &&
@@ -667,6 +706,7 @@ function ViewPane({
       if (current.current.actions.bendTools.placing) current.current.actions.bendTools.hover(undefined);
     }
     function down(e: PointerEvent) {
+      if (current.current.actions.previewWalls) return;
       previousAssembly = pressedAssembly;
       pressedAssembly = undefined;
       pressX = e.clientX;
@@ -843,6 +883,9 @@ function ViewPane({
       aria-label={t(view)}
     >
       <div className="scene-canvas" ref={host} />
+      <div ref={heightOverlay}>
+        <AxisGrip feedback={setFeedback} tool={actions.axisTool} project={() => heightProjection.current()} />
+      </div>
       <div className="assembly-resize" ref={resizeOverlay}>
         {resizeGrips.map((g) => (
           <button
@@ -943,9 +986,13 @@ function initialView(): Layout {
   return matchMedia('(max-width: 760px)').matches ? 'Orbit' : 'Four views';
 }
 export function Views({
+  focusDistance,
   curveIndex,
   onCurveIndex,
-  model,
+  project,
+  onWalls,
+  onHeight,
+  model: sourceModel,
   actions,
   revision,
   hidden,
@@ -955,6 +1002,7 @@ export function Views({
   onShowInlays,
   previewSide,
 }: {
+  focusDistance: () => void;
   curveIndex: number;
   onCurveIndex: (i: number) => void;
   hidden: Set<string>;
@@ -963,6 +1011,9 @@ export function Views({
   showInlays: boolean;
   onShowInlays: (value: boolean) => void;
   previewSide?: PanelSide;
+  project: Project;
+  onWalls: (project: Project, id: string) => void;
+  onHeight: (ids: Set<string>, value: number, gesture: boolean) => void;
   model: Scene;
   actions: Omit<Actions, 'navigate' | 'snap' | 'hidden' | 'bendTools'>;
   revision: number;
@@ -983,7 +1034,87 @@ export function Views({
     index?: number;
     hover?: number;
   } | null>(null);
-  const selectedPiece = model.byId.get(actions.selected);
+  const selectedPiece = sourceModel.byId.get(actions.selected);
+  const [wallDraft, setWallDraft] = useState<{
+    floor: string;
+    source: Project;
+    height: number;
+    seam: number;
+    splits: number[];
+    inset: number;
+  } | null>(null);
+  const draft =
+    wallDraft?.floor === actions.selected &&
+    wallDraft.source === project &&
+    !actions.placing &&
+    !hidden.has(actions.selected)
+      ? wallDraft
+      : null;
+  const splits = draft?.splits;
+  const seam = draft?.seam;
+  const inset = draft?.inset;
+  const generated = useMemo(() => {
+    if (seam === undefined || !selectedPiece) return;
+    try {
+      return {value: createWalls(project, selectedPiece, seam, splits, inset)};
+    } catch (error) {
+      return {error: error instanceof Error ? error.message : String(error)};
+    }
+  }, [project, selectedPiece, seam, splits, inset]);
+  const built = generated?.value;
+  const preview = useMemo(
+    () =>
+      built && draft
+        ? resizeAssemblyHeight(
+            built.project,
+            new Set(built.project.parts.filter((p) => p.owner === built.group.id).map((p) => p.id)),
+            draft.height
+          )
+        : undefined,
+    [built, draft?.height]
+  );
+  const model = useMemo(() => (preview ? compile(preview) : sourceModel), [preview, sourceModel]);
+  const height = useMemo(
+    () => assemblyHeight(model, built?.group.id ?? actions.selected),
+    [model, built, actions.selected]
+  );
+  const heightField = useRef<HTMLDivElement>(null);
+  const heightTool: AxisTool | undefined =
+    height && !actions.placing && !navigate && !exploded && !hidden.has(actions.selected)
+      ? {
+          ...height,
+          label: 'Drag wall height',
+          change: (value, gesture) => {
+            if (value < height.min || value > 600 || !Number.isFinite(value)) return;
+            if (draft) setWallDraft({...draft, height: value});
+            else onHeight(height.ids, value, gesture);
+          },
+          finish: (commit, original) => {
+            if (draft) {
+              if (!commit) setWallDraft({...draft, height: original});
+            } else actions.onFinish(commit);
+          },
+          focusInput: () => {
+            const input = heightField.current?.querySelector('input');
+            input?.focus();
+            input?.select();
+          },
+        }
+      : undefined;
+  useEffect(() => {
+    setWallDraft(null);
+  }, [actions.selected, actions.scope, actions.placing, project]);
+  useEffect(() => {
+    if (!draft) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setWallDraft(null);
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [!!draft]);
+  const missingJoint =
+    built && model.pieces.some(p => p.part.owner === built.group.id && !p.tabs.some(tab => tab.some(v => v.Y > 0.01)));
+  const [splitAt, setSplitAt] = useState(50);
   const eligible =
     selectedPiece &&
     !!selectedPiece.designPaths.length &&
@@ -1052,6 +1183,24 @@ export function Views({
     [model, texture, exploded, actions.scope, hidden, translucent, showInlays]
   );
   useEffect(() => () => art.dispose(), [art]);
+  const part = selectedPiece?.part;
+  const distanceTool: AxisTool | undefined =
+    selectedPiece && part?.parent && part.owner === actions.scope && !part.layer &&
+    (isPlaceholder(part) || (part.flat && !part.glue)) && part.kind !== 'assembly' &&
+    !mode && !draft && !actions.placing && !navigate && !exploded && !hidden.has(part.id)
+      ? {
+          label: 'Drag distance from face',
+          distance: true,
+          height: part.clearance,
+          min: 0,
+          top: new T.Vector3().setFromMatrixPosition(selectedPiece.world),
+          up: new T.Vector3(0, 0, -part.face).transformDirection(mountingFrame(model, part)),
+          change: (clearance, gesture) => actions.onTransform(part.id, {clearance}, gesture),
+          finish: actions.onFinish,
+          focusInput: focusDistance,
+          stops: snap ? () => faceDistanceStops(model, art.wood, part, hidden) : undefined,
+        }
+      : undefined;
   const activeArt = useMemo(() => {
     art.wood.traverse((node) => {
       if (node instanceof T.Mesh && !node.userData.veneer) {
@@ -1070,6 +1219,36 @@ export function Views({
     });
     return art;
   }, [art, actions.selected]);
+  useLayoutEffect(() => {
+    if (!built || !selectedPiece) return;
+    const points: T.Vector3[] = [];
+    const edge = (start: T.Vector3, end: T.Vector3) => points.push(start, end);
+    for (const wall of model.pieces.filter((p) => p.part.owner === built.group.id)) {
+      const p = wall.part;
+      const at = (x: number, y: number, z: number) =>
+        (p.bend ? foldedPoint(x, y, z, p.bend, p.thickness) : new T.Vector3(x, y, z)).applyMatrix4(
+          wall.world
+        );
+      // Show the closing edges and the actual tabs below the seating plane.
+      edge(at(-p.width / 2, 0, 0), at(-p.width / 2, -p.height, 0));
+      for (const path of wall.tabs)
+        path.forEach((v, i) => {
+          const next = path[(i + 1) % path.length];
+          edge(at(v.X, v.Y, 0), at(next.X, next.Y, 0));
+        });
+    }
+    const geometry = new T.BufferGeometry().setFromPoints(points);
+    const material = new T.LineBasicMaterial({color: 0x147b73, depthTest: false, depthWrite: false});
+    const lines = new T.LineSegments(geometry, material);
+    lines.renderOrder = 5;
+    art.scene.add(lines);
+    for (const repaint of art.repaints) repaint();
+    return () => {
+      art.scene.remove(lines);
+      geometry.dispose();
+      material.dispose();
+    };
+  }, [art, model, built, selectedPiece]);
   useLayoutEffect(() => {
     const panel = art.panelFaces.get(actions.selected);
     if (!previewSide || !panel) return;
@@ -1151,10 +1330,14 @@ export function Views({
             </option>
           ))}
         </select>
-        <button aria-pressed={exploded} disabled={actions.placing} onClick={() => setExploded(!exploded)}>
+        <button
+          aria-pressed={exploded}
+          disabled={actions.placing || !!draft}
+          onClick={() => setExploded(!exploded)}
+        >
           {t('Explode joints')}
         </button>
-        <button aria-pressed={navigate} onClick={() => setNavigate(!navigate)}>
+        <button aria-pressed={navigate} disabled={!!draft} onClick={() => setNavigate(!navigate)}>
           {t('Navigate')}
         </button>
         <label className="ghost-parts" title={t('Align nearby edges and corners. Hold Alt to drag freely.')}>
@@ -1177,7 +1360,18 @@ export function Views({
           />
           {t('Show inlay designs')}
         </label>
-        {eligible && (!mode || mode.stage === 'edit') && <button onClick={startBend}>{t('Add bend')}</button>}
+        {eligible && !mode && !draft && !selectedPiece.part.bend && (
+          <button
+            onClick={() =>
+              setWallDraft({floor: actions.selected, source: project, height: 35, seam: 0, splits: [], inset: 0})
+            }
+          >
+            {t('Create walls')}
+          </button>
+        )}
+        {eligible && !draft && (!mode || mode.stage === 'edit') && (
+          <button onClick={startBend}>{t('Add bend')}</button>
+        )}
         {mode?.stage === 'line' && !bands.length && mode.draft && (
           <label>
             {t('Bend along')}{' '}
@@ -1221,6 +1415,88 @@ export function Views({
         )}
         <button onClick={() => setFocus((n) => n + 1)}>{t('Fit views')}</button>
       </div>
+      {(draft || heightTool) && (
+        <div className="scene-tools wall-tools">
+          {heightTool && (
+            <div ref={heightField}>
+              <NumberField
+                label={t('Wall height (mm)')}
+                min={heightTool.min}
+                max={600}
+                step={1}
+                value={heightTool.height}
+                onChange={(v) => heightTool.change(v, false)}
+              />
+            </div>
+          )}
+          {draft && (
+            <>
+              <NumberField
+                label={t('Wall inset (mm)')}
+                min={0}
+                max={600}
+                step={0.5}
+                value={draft.inset}
+                onChange={(v) => setWallDraft({...draft, inset: Math.min(600, Math.max(0, v))})}
+              />
+              {(built?.closed || (generated?.error && draft.seam !== 0)) && (
+                <NumberField
+                  label={t('Closing seam (%)')}
+                  value={draft.seam}
+                  min={0}
+                  max={99}
+                  onChange={(v) => setWallDraft({...draft, seam: Math.min(99, Math.max(0, v))})}
+                />
+              )}
+              <NumberField
+                label={t('Split at perimeter (%)')}
+                min={0}
+                max={99}
+                value={splitAt}
+                onChange={(v) => setSplitAt(Math.min(99, Math.max(0, v)))}
+              />
+              <button
+                disabled={draft.splits.includes(splitAt)}
+                onClick={() => setWallDraft({...draft, splits: [...draft.splits, splitAt]})}
+              >
+                {t('Add seam')}
+              </button>
+              {!!draft.splits.length && (
+                <button onClick={() => setWallDraft({...draft, splits: draft.splits.slice(0, -1)})}>
+                  {t('Undo seam')}
+                </button>
+              )}
+              <button
+                disabled={!preview || !!missingJoint}
+                onClick={() => {
+                  if (preview && built) {
+                    onWalls(preview, built.group.id);
+                    setWallDraft(null);
+                  }
+                }}
+              >
+                {t('Apply')}
+              </button>
+              <button onClick={() => setWallDraft(null)}>{t('Cancel')}</button>
+              {missingJoint && (
+                <span role="alert">
+                  {t('A wall has no usable floor joint. Move the seam or adjust the floor outline.')}
+                </span>
+              )}
+              {generated?.error && <span role="alert">{t(generated.error)}</span>}
+              {built &&
+                model.issues
+                  .filter((i) => height?.ids.has(i.id) && !i.other)
+                  .slice(0, 1)
+                  .map((i) => (
+                    <span key={i.id} role="status">
+                      {t(i.message)}
+                    </span>
+                  ))}
+            </>
+          )}
+        </div>
+      )}
       <div className="assembly-viewports">
         <div className={'pane-grid ' + (!mode?.profile && layout === 'Four views' ? 'quad' : 'single')}>
           {(mode?.profile ? ['Bend side view' as const] : layout === 'Four views' ? views : [layout]).map(
@@ -1230,8 +1506,17 @@ export function Views({
                 view={v}
                 model={model}
                 art={activeArt}
-                actions={{...actions, navigate, snap, hidden, previewSide, bendTools}}
-                focus={focus + revision + Number(exploded)}
+                actions={{
+                  ...actions,
+                  navigate,
+                  snap,
+                  hidden,
+                  previewSide,
+                  bendTools,
+                  axisTool: heightTool ?? distanceTool,
+                  previewWalls: !!draft,
+                }}
+                focus={focus + revision + Number(exploded) + Number(!!draft)}
                 expanded={!!mode?.profile || layout !== 'Four views'}
                 expand={() => {
                   if (mode?.profile) setTool({...mode, profile: false});
@@ -1250,19 +1535,21 @@ export function Views({
       </div>
       <p className="scene-hint">
         {t(
-          mode?.stage === 'line'
-            ? 'Click a straight portion of the panel to place a bend.'
-            : mode?.stage === 'fold'
-              ? 'Drag the handle on the side you want to fold. Hold Alt to bypass snapping.'
-              : actions.placing
-                ? 'Click a broad face of the receiving part.'
-                : navigate || exploded
-                  ? 'Drag to navigate. Scroll or pinch to zoom.'
-                  : mode?.stage === 'edit'
-                    ? 'Slide either line along its flat. Drag ↻ or R horizontally. Angles snap near 45° increments and radii near 5 mm increments. Alt bypasses snapping.'
-                    : selectedPiece?.part.bend
-                      ? 'Drag an end square to change its flat length. Click the curve to edit the bend.'
-                      : 'Drag to move, a square to resize, or ↻ to rotate. Arrow keys move 1 mm, Shift moves 5 mm. Alt bypasses snapping.'
+          draft
+            ? 'Drag the rim handle to set the inside height. Apply to add the walls and floor joints.'
+            : mode?.stage === 'line'
+              ? 'Click a straight portion of the panel to place a bend.'
+              : mode?.stage === 'fold'
+                ? 'Drag the handle on the side you want to fold. Hold Alt to bypass snapping.'
+                : actions.placing
+                  ? 'Click a broad face of the receiving part.'
+                  : navigate || exploded
+                    ? 'Drag to navigate. Scroll or pinch to zoom.'
+                    : mode?.stage === 'edit'
+                      ? 'Slide either line along its flat. Drag ↻ or R horizontally. Angles snap near 45° increments and radii near 5 mm increments. Alt bypasses snapping.'
+                      : selectedPiece?.part.bend
+                        ? 'Drag an end square to change its flat length. Click the curve to edit the bend.'
+                        : 'Drag to move, a square to resize, or ↻ to rotate. Arrow keys move 1 mm, Shift moves 5 mm. Alt bypasses snapping.'
         )}
       </p>
     </div>

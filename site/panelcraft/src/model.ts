@@ -9,17 +9,20 @@ import {
   bendSolids,
   foldFrame,
   foldedPoint,
-  hingeCuts,
+  hingeCutGroups,
   validBend,
   type Bend,
 } from './bends';
 import {
   applyPanelJoint,
   contactBetween,
+  wallEndContact,
   crossingAtFoot,
   footRanges,
   mountLayout,
   mountingContact,
+  mountingFootprint,
+  mountingStations,
   pairKey,
   validJoints,
   validMount,
@@ -938,7 +941,7 @@ export function compile(project: Project) {
   const resolvedJoints = (project.joints ?? []).map((joint) => {
     const a = byId.get(joint.a)!,
       b = byId.get(joint.b)!;
-    const contact = contactBetween(a, b);
+    const contact = joint.wallEnd ? wallEndContact(a, b) : contactBetween(a, b);
     if (!contact || contact.type !== joint.type) {
       issues.push({id: a.part.id, other: b.part.id, message: 'Joint panels no longer meet as configured.'});
       return {joint, contact: undefined};
@@ -978,27 +981,33 @@ export function compile(project: Project) {
       const width = p.thickness + stockAllowance(project, support.part);
       const toWall = supportPlane(support, child).clone().invert().multiply(child.world);
       function addTab(tab: Paths, left: number, tabWidth: number) {
-        if (p.bend) {
-          const ranges = panelBends(p.bend).map((b) => bendRange(b, p.thickness));
+        if (p.bend?.axis === 'Y') {
           const box = bounds(tab);
-          const min = p.bend.axis === 'X' ? box.x : box.y,
-            max = min + (p.bend.axis === 'X' ? box.w : box.h);
-          if (ranges.some(([lo, hi]) => min < hi && max > lo))
-            issues.push({id: p.id, message: 'Move mounting tabs outside the bend band.'});
-          if (p.bend.axis === 'Y' && Math.abs(foldedPoint(0, edge, 0, p.bend, p.thickness).y - edge) > 0.01)
+          const crossesBend = panelBends(p.bend).some((band) => {
+            const [lo, hi] = bendRange(band, p.thickness);
+            return box.y < hi && box.y + box.h > lo;
+          });
+          if (crossesBend) issues.push({id: p.id, message: 'Move mounting tabs outside the bend band.'});
+          if (Math.abs(foldedPoint(0, edge, 0, p.bend, p.thickness).y - edge) > 0.01)
             issues.push({id: p.id, message: 'The folded mounting edge no longer reaches its support.'});
         }
         child.tabs.push(...tab);
         child.paths = boolean(child.paths, tab);
-        const slot = [
-          rect(left, -(p.thickness + width) / 2, tabWidth, width).map(({X, Y}) => {
-            const local = p.bend ? foldedPoint(X, edge, Y, p.bend, p.thickness) : new Vector3(X, edge, Y);
-            const point = local.applyMatrix4(toWall);
-            return {X: point.x, Y: point.y};
-          }),
-        ];
+        const bottom = -(p.thickness + width) / 2;
+        const stations = mountingStations(child, left, left + tabWidth);
+        const projectSlot = (top: number, height: number) =>
+          mountingFootprint(child, toWall, edge, stations, top, height);
+        let slotWidth = width;
+        if (config?.perimeter && config.flush) {
+          // Cut through the perimeter when the wall follows it. A wall
+          // moved inside the floor still receives an enclosed slot.
+          const beyond = Math.max(0.02, p.thickness / 4);
+          if (!boolean([projectSlot(beyond, 0.02)], support.designPaths, 'intersection').length)
+            slotWidth = Math.max(width, beyond - bottom);
+        }
+        const slot = [projectSlot(bottom, slotWidth)];
         if (p.bend && !boolean(slot, support.designPaths, 'intersection').length) {
-          issues.push({id:p.id, message:'A folded tab misses its support.'});
+          issues.push({id: p.id, message: 'A folded tab misses its support.'});
         }
         joints.push({child, wall: support, slot});
       }
@@ -1044,7 +1053,15 @@ export function compile(project: Project) {
     const cuts: [Paths, Paths] | undefined = allowances.some((value) => value < 0) ? [[], []] : undefined;
     if (!applyPanelJoint(a, b, contact, joint, allowances, cuts))
       issues.push({id: joint.a, message: 'The joint span is too short.'});
-    else if (cuts) pressFits.set(pairKey(joint.a, joint.b), {a, b, cuts});
+    else if (cuts) {
+      const key = pairKey(joint.a, joint.b);
+      const existing = pressFits.get(key);
+      if (existing) {
+        const index = existing.a === a ? 0 : 1;
+        existing.cuts[index].push(...cuts[0]);
+        existing.cuts[1 - index].push(...cuts[1]);
+      } else pressFits.set(key, {a, b, cuts});
+    }
   }
   for (const {child, depth, edge} of flushPieces) {
     const extensions = footRanges(child.veneerPaths, edge).map(([lo, hi]) =>
@@ -1241,7 +1258,7 @@ export function compile(project: Project) {
     if (
       fit &&
       !interferences(
-        [fit.a, fit.b].map((p, i) => ({...p, paths: boolean(p.paths, fit.cuts[i], 'difference')}))
+        [fit.a, fit.b].flatMap((p, i) => bendSolids({...p, paths: boolean(p.paths, fit.cuts[i], 'difference')}))
       ).length
     )
       continue;
@@ -1261,7 +1278,7 @@ export function compile(project: Project) {
       continue;
     }
     const bands = panelBends(bend);
-    const cuts = bands.map((band) => hingeCuts(piece.paths, band, thickness));
+    const cuts = hingeCutGroups(piece.paths, bend, thickness);
     piece.kerfs = cuts.flat();
     if (cuts.some((lines) => !lines.length))
       issues.push({id, message: 'The bend band has no room for hinge cuts.'});

@@ -689,3 +689,10 @@
 .bend-overlay .bend-band-preview { fill: #d78a284f; stroke: #b16a18; stroke-width: 3; pointer-events: none; }
 
 .scene-pane[data-place-bend] canvas { cursor:crosshair; }
+
+.wall-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; padding:.4rem .7rem; }
+.wall-tools .field { display:flex; align-items:center; gap:.4rem; margin:0; }
+.wall-tools input { width:5rem; }
+.wall-height-grip { position:absolute; z-index:5; transform:translate(-50%,-50%); touch-action:none; cursor:ns-resize; border-radius:50%; width:26px; height:26px; padding:0; background:#fff; color:#166b5c; border:2px solid currentColor; line-height:1; }
+.wall-height-grip[data-distance] { transform:translate(-50%,-50%) rotate(var(--axis-angle, 0rad)); }
+.wall-height-grip[data-distance]::after { content:""; position:absolute; top:100%; left:50%; height:15px; border-left:1px solid currentColor; pointer-events:none; }

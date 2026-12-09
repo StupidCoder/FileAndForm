@@ -3,14 +3,14 @@ import {TrashButton} from '../../shared/TrashButton';
 import { t } from './i18n';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import {
-    label, layerFillPattern, hasResizableAxes, shapeAspect, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, MIN_ASPECT, MAX_ASPECT,
+    label, layerFillPattern, heartProfile, hasResizableAxes, shapeAspect, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, MIN_ASPECT, MAX_ASPECT,
     MODES, PATTERNS, SCORE_STYLES, MAZE_STYLES, TREE_STYLES, TREE_CROWNS, LEAF_STYLES, SNOWFLAKE_TIPS, PACKED_SHAPES, WOOD_LIMIT,
     DEFAULT_MAZE_DENSITY, DEFAULT_VORONOI_DENSITY, DEFAULT_SCROLL_COUNT, DEFAULT_MIN_PATTERN_FEATURE,
     DEFAULT_FILIGREE_AXES, MIN_FILIGREE_AXES, MAX_FILIGREE_AXES,
     DEFAULT_FOLIAGE_DENSITY, DEFAULT_FOLIAGE_FLOWERS,
     DEFAULT_SNOWFLAKE_BRANCHES, DEFAULT_SNOWFLAKE_WIDTH, DEFAULT_CRESCENT_THICKNESS, DEFAULT_BELL_FLARE,
     DEFAULT_SCALLOPS, DEFAULT_SCALLOP_DEPTH, DEFAULT_FLOWER_RINGS, DEFAULT_LATTICE_TILE, DEFAULT_HEXAGON_TILE, DEFAULT_TRUCHET_TILE,
-    DEFAULT_VEIN_PAIRS,
+    DEFAULT_VEIN_PAIRS, DEFAULT_HEART_TIP_ANGLE, MIN_HEART_TIP_ANGLE, MAX_HEART_TIP_ANGLE,
     DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
@@ -303,6 +303,20 @@ export function ProceduralShapeFields({ layer, onChange }: { layer: ShapeLayer; 
                 }}/>
             <label className="check"><input type="checkbox" checked={uniform}
                 onChange={e => onChange({ ...layer, uniformScaling: e.currentTarget.checked })}/>{t("Uniform scaling")}</label>
+        </>}
+        {layer.shape === 'heart' && <>
+            <label className="field"><span>{t("Heart profile")}</span><select value={heartProfile(layer)}
+                onChange={e => onChange({ ...layer, heartProfile: e.currentTarget.value as typeof layer.heartProfile })}>
+                <option value="classic">{t("Classic")}</option>
+                <option value="adjustable">{t("Adjustable")}</option>
+            </select></label>
+            {heartProfile(layer) === 'adjustable' && <>
+                <Num label={t("Side curvature (%)")} min={-100} max={100} value={layer.heartSideCurvature ?? 0}
+                    onChange={heartSideCurvature => onChange({ ...layer, heartSideCurvature })}/>
+                <small>{t("Negative bows inward, zero gives straight sides, and positive bows outward.")}</small>
+                <Num label={t("Tip angle (°)")} min={MIN_HEART_TIP_ANGLE} max={MAX_HEART_TIP_ANGLE} value={layer.heartTipAngle ?? DEFAULT_HEART_TIP_ANGLE}
+                    onChange={heartTipAngle => onChange({ ...layer, heartTipAngle })}/>
+            </>}
         </>}
         {['star', 'polygon', 'gear'].includes(layer.shape) && <Num label={t(layer.shape === 'gear' ? "Teeth" : "Points")} min={3} max={24} value={layer.points} onChange={points => onChange({ ...layer, points: Math.round(points) })}/>}
         {(layer.shape === 'star' || layer.shape === 'gear') && <Num label={t("Inner radius ratio")} min={.2} max={.9} step={.05} value={layer.depth} onChange={depth => onChange({ ...layer, depth })}/>}

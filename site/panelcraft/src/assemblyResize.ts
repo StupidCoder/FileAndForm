@@ -12,7 +12,7 @@ export const resizeGrips = [
   {x: 1, y: 1, label: 'Resize bottom right'},
 ] as const;
 export type ResizeGrip = (typeof resizeGrips)[number];
-export type AssemblyEdit = Partial<Pick<Part, 'width' | 'height' | 'u' | 'v' | 'angle' | 'bend' | 'bendPlacement' | 'stockOffset'>>;
+export type AssemblyEdit = Partial<Pick<Part, 'width' | 'height' | 'u' | 'v' | 'angle' | 'bend' | 'bendPlacement' | 'stockOffset' | 'clearance'>>;
 
 export function resizeFrame(piece: Scene['pieces'][number]) {
   const p = piece.part;

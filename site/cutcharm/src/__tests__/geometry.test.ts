@@ -224,6 +224,43 @@ describe('wood stacks', () => {
     });
 });
 
+describe('adjustable hearts', () => {
+    it.each([20, 45, 90, 150])('keeps the cut tip at %i degrees for every side curvature', angle => {
+        for (const curvature of [-100, 0, 100]) {
+            const shape = { ...shapeLayer('heart'), heartTipAngle: angle, heartSideCurvature: curvature };
+            const [ring] = layerOutline(shape);
+            const tipIndex = ring.reduce((lowest, p, i) => p.Y > ring[lowest].Y ? i : lowest, 0);
+            const tip = ring[tipIndex], next = ring[tipIndex - 1], previous = ring[tipIndex + 1];
+            expect(next.X - tip.X).toBeCloseTo(tip.X - previous.X);
+            expect(2 * Math.atan2(next.X - tip.X, tip.Y - next.Y) * 180 / Math.PI).toBeCloseTo(angle, 6);
+            const straightX = (y: number) => tip.X + (tip.Y - y) * Math.tan(angle * Math.PI / 360);
+            if (curvature) {
+                const midSide = ring[tipIndex - 16];
+                expect(Math.sign(midSide.X - straightX(midSide.Y))).toBe(Math.sign(curvature));
+            } else {
+                // Both points adjacent to the tip are the shoulders: a single cut per straight wall.
+                expect(Math.hypot(next.X - tip.X, next.Y - tip.Y)).toBeGreaterThan(shape.size / 4);
+            }
+            expect(components(boolean([ring]))).toHaveLength(1);
+        }
+    });
+    it('round-trips both settings and preserves the outline of an older project', () => {
+        const shape = { ...shapeLayer('heart'), heartSideCurvature: -40, heartTipAngle: 55 };
+        const load = (s: typeof shape) => parseProject(JSON.stringify(project([s]))).woods[0].layers[0];
+        expect(layerOutline(load(shape))).toEqual(layerOutline(shape));
+        const legacy = shapeLayer('heart');
+        delete legacy.heartTipAngle;
+        delete legacy.heartSideCurvature;
+        const saved = parseProject(JSON.stringify(project([legacy]))).woods[0].layers[0];
+        expect(layerOutline(saved)[0]).toHaveLength(144);
+        expect(layerOutline(saved)).toEqual(layerOutline(legacy));
+        const restored = { ...shape, heartProfile: 'classic' as const };
+        expect(layerOutline(load(restored))).toEqual(layerOutline(saved));
+        expect(layerOutline(shapeLayer('heart'))).toEqual(layerOutline(saved));
+        expect(layerOutline({ ...restored, heartProfile: 'adjustable' })).toEqual(layerOutline(shape));
+    });
+});
+
 describe('bridge attachments', () => {
     it('keeps the selected bridge width as it enters a star tip', () => {
         const spiral = { ...shapeLayer('circle'), size: 120, design: 'outlined' as const, pattern: 'spiral' as const };

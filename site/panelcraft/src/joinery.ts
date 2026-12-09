@@ -1,10 +1,12 @@
-import {panelBends, bendRange, foldFrame} from './bends';
+import {panelBends, bendRange, bendStations, foldedPoint, foldFrame} from './bends';
 import {Matrix4, Vector3} from 'three';
-import {boolean, bounds, clipLines, components, rect, solid} from '../../cutcharm/src/geometry';
+import {outlineFitTolerance} from './wallOutline';
+import {boolean, bounds, clipLines, components, offset, rect, solid} from '../../cutcharm/src/geometry';
 import type {Paths} from '../../cutcharm/src/model';
 import type {Part, Piece, Project} from './model';
 
 export interface MountJoint {
+  perimeter?: boolean; // Open a floor notch when its outside edge meets the perimeter.
   mode: 'tabs' | 'fingers' | 'none';
   flush: boolean;
   count: number;
@@ -15,6 +17,7 @@ export interface MountJoint {
   centers?: number[]; // Signed distances from the middle of the seating edge.
 }
 export interface PanelJoint {
+  wallEnd?: true; // Developed right end of A enters the left end of B.
   a: string;
   b: string;
   type: 'finger' | 'cross';
@@ -44,6 +47,7 @@ export function validMount(m: MountJoint) {
     !!m &&
     ['tabs', 'fingers', 'none'].includes(m.mode) &&
     typeof m.flush === 'boolean' &&
+    (m.perimeter === undefined || typeof m.perimeter === 'boolean') &&
     Number.isInteger(m.count) &&
     num(m.count, 1, 100) &&
     num(m.margin, 0, 600) &&
@@ -63,6 +67,9 @@ export function validMount(m: MountJoint) {
         m.centers.every((n) => num(n, -600, 600))))
   );
 }
+export const jointKey = (j: Pick<PanelJoint, 'a' | 'b' | 'wallEnd'>) =>
+  j.wallEnd ? JSON.stringify(['end', j.a, j.b]) : pairKey(j.a, j.b);
+
 export function validJoints(project: Project) {
   if (project.joints === undefined) return true;
   if (!Array.isArray(project.joints) || project.joints.length > 1770) return false;
@@ -75,6 +82,7 @@ export function validJoints(project: Project) {
       !ids.has(j.b) ||
       j.a === j.b ||
       !['finger', 'cross'].includes(j.type) ||
+      (j.wallEnd !== undefined && (j.wallEnd !== true || j.type !== 'finger')) ||
       !num(j.pitch, 1, 600) ||
       !num(j.split, 0.01, 0.99) ||
       typeof j.flip !== 'boolean' ||
@@ -82,7 +90,7 @@ export function validJoints(project: Project) {
       !num(j.end, 0, 600)
     )
       return false;
-    const key = pairKey(j.a, j.b);
+    const key = jointKey(j);
     if (keys.has(key)) return false;
     keys.add(key);
     return true;
@@ -217,6 +225,109 @@ export function contactBetween(a: Piece, b: Piece) {
     type: interior(A) && interior(B) ? ('cross' as const) : ('finger' as const),
   };
 }
+// A pair of wrapped strips can meet twice. Work in the developed coordinates
+// of their actual ends so each finger remains editable in the flat cut layout.
+export function wallEndContact(a: Piece, b: Piece): Contact | undefined {
+  if (
+    !a.part.mountJoint?.perimeter ||
+    !b.part.mountJoint?.perimeter ||
+    a.part.owner !== b.part.owner ||
+    !a.designPaths.length ||
+    !b.designPaths.length ||
+    a.part.bend?.axis === 'Y' ||
+    b.part.bend?.axis === 'Y'
+  )
+    return;
+  const ax = bounds(a.designPaths).x + bounds(a.designPaths).w,
+    bx = bounds(b.designPaths).x;
+  const ta = a.part.thickness,
+    tb = b.part.thickness;
+  const frame = (p: Piece, x: number) =>
+    p.part.bend ? p.world.clone().multiply(foldFrame(p.part.bend, p.part.thickness, x, 0)) : p.world;
+  const relative = frame(b, bx).clone().invert().multiply(frame(a, ax));
+  const dir = new Vector3(1, 0, 0).transformDirection(relative);
+  if (Math.abs(dir.z) < 0.995 || relative.elements[5] < 0.99999) return;
+  const near = dir.z > 0 ? -tb : 0,
+    far = dir.z > 0 ? 0 : -tb;
+  const corners = [0, -ta].map((z) => new Vector3(ax, 0, z).applyMatrix4(relative));
+  const gaps = corners.map((v) => (near - v.z) / dir.z);
+  if (Math.min(...gaps) < -0.03 || Math.max(...gaps) > Math.max(0.5, tb * 0.25)) return;
+  const depth = Math.min(...corners.map((v) => (far - v.z) / dir.z));
+  const xs = corners.flatMap((v, i) => [v.x + dir.x * gaps[i], v.x + dir.x * depth]);
+  // The outside end of the receiver is a free edge of the notch.
+  if (Math.abs(Math.min(...xs) - bx) > Math.max(0.12, 0.12 * ta)) return;
+  let right = Math.max(...xs);
+  if (
+    panelBends(b.part.bend).some((band) => {
+      const [lo, hi] = bendRange(band, tb);
+      return lo < right - 0.05 && hi > bx + 0.05;
+    })
+  )
+    return;
+  // At a tangent-to-arc transition, the inner edge turns through a
+  // narrower radius. Allow the last corner of a finger to clear that edge.
+  for (const band of panelBends(b.part.bend)) {
+    const [lo, hi] = bendRange(band, tb);
+    if (lo <= right + tolerance && hi > right) {
+      const step = Math.abs(band.angle) / Math.ceil(Math.abs(band.angle) / 4);
+      right += (tb / 2) * Math.tan((step * Math.PI) / 360);
+      break;
+    }
+  }
+  function vertical(p: Piece, x: number) {
+    const box = bounds(p.designPaths);
+    return ranges(
+      clipLines(
+        [
+          [
+            {X: x, Y: box.y - 1},
+            {X: x, Y: box.y + box.h + 1},
+          ],
+        ],
+        p.designPaths
+      ),
+      'Y'
+    );
+  }
+  const shift = corners[0].y;
+  const overlap = vertical(a, ax - 0.01)
+    .flatMap((ar) =>
+      vertical(b, (bx + right) / 2).map((br) => ({
+        ar,
+        br,
+        lo: Math.max(ar[0], br[0] - shift),
+        hi: Math.min(ar[1], br[1] - shift),
+      }))
+    )
+    .sort((a, b) => b.hi - b.lo - (a.hi - a.lo))[0];
+  if (!overlap || overlap.hi - overlap.lo < 1) return;
+  const {lo, hi, ar, br} = overlap;
+  function side(x0: number, x1: number, y: number, extend: boolean): Side {
+    const half = (x1 - x0) / 2;
+    const point = (across: number, along: number) => ({X: x0 + half + across, Y: along + y});
+    const band = (l: number, h: number, extra = 0) => [rect(x0 - extra, l + y, x1 - x0 + 2 * extra, h - l)];
+    return {
+      half,
+      point,
+      band,
+      left: [],
+      right: [],
+      contact: [[lo, hi]],
+      extensions: extend ? [rect(x0 - 0.002, lo + y, x1 - x0 + 0.002, hi - lo)] : [],
+    };
+  }
+  return {
+    A: side(ax, ax + depth, 0, true),
+    B: side(bx - 0.02, right, shift, false),
+    ar,
+    br,
+    lo,
+    hi,
+    corner: true,
+    type: 'finger',
+  };
+}
+
 export type Contact = NonNullable<ReturnType<typeof contactBetween>>;
 export function crossingAtFoot(side: Side, lo: number, hi: number, edge = 0): Range | undefined {
   const a = side.point(0, lo),
@@ -291,39 +402,62 @@ export function applyPanelJoint(
   return true;
 }
 
+// Sample both faces at the same stations so a bent tongue seats in a curved
+// socket. The two radii differ by the stock thickness.
+export function mountingFootprint(
+  child: Piece,
+  toFace: Matrix4,
+  edge: number,
+  stations: number[],
+  z: number,
+  width: number
+) {
+  const bend = child.part.bend;
+  const point = (x: number, depth: number) => {
+    const p = (
+      bend ? foldedPoint(x, edge, depth, bend, child.part.thickness) : new Vector3(x, edge, depth)
+    ).applyMatrix4(toFace);
+    return {X: p.x, Y: p.y};
+  };
+  return solid([...stations.map((x) => point(x, z)), ...stations.map((x) => point(x, z + width)).reverse()]);
+}
+export function mountingStations(child: Piece, lo: number, hi: number) {
+  const {bend, thickness} = child.part;
+  const inside =
+    bend?.axis === 'X'
+      ? bendStations(bend, thickness).filter((x) => x > lo + 0.00001 && x < hi - 0.00001)
+      : [];
+  return [lo, ...inside, hi];
+}
+
 // Project the entire wall thickness onto the receiving face. Even a small hole
 // inside that footprint can make a proposed slot unusable.
 export function mountingContact(child: Piece, support: Piece, edge: number, toFace: Matrix4) {
   const available: Range[] = [],
     outside: Range[] = [];
   const bend = child.part.bend;
-  let ranges = footRanges(child.designPaths, edge);
-  if (bend?.axis === 'X') {
-    for (const band of panelBends(bend)) {
-      const [start, end] = bendRange(band, child.part.thickness);
-      ranges = ranges
-        .flatMap(
-          ([lo, hi]) =>
-            [
-              [lo, Math.min(hi, start)],
-              [Math.max(lo, end), hi],
-            ] as Range[]
-        )
-        .filter(([lo, hi]) => hi > lo);
-    }
-  }
+  const arcs =
+    bend?.axis === 'X' && child.part.mountJoint?.perimeter
+      ? panelBends(bend).map((b) => bendRange(b, child.part.thickness))
+      : [];
+  // A fitted arc can straddle the sampled perimeter by the contour fitting
+  // tolerance. Interior holes still exclude tabs at their exact edges.
+  const allowed = arcs.length
+    ? components(support.designPaths).flatMap(([outer, ...holes]) =>
+        boolean(offset([solid(outer)], outlineFitTolerance + tolerance), holes.map(solid), 'difference')
+      )
+    : support.designPaths;
+  const ranges = footRanges(child.designPaths, edge).flatMap(([start, end]) => {
+    const xs = mountingStations(child, start, end);
+    return xs.slice(1).map((hi, i) => [xs[i], hi] as Range);
+  });
   for (const [lo, hi] of ranges) {
     const frame = bend
       ? toFace.clone().multiply(foldFrame(bend, child.part.thickness, (lo + hi) / 2, edge))
       : toFace;
     const fromFace = frame.clone().invert();
     const strip = [
-      solid(
-        rect(lo, -child.part.thickness, hi - lo, child.part.thickness).map(({X, Y}) => {
-          const pt = new Vector3(X, edge, Y).applyMatrix4(frame);
-          return {X: pt.x, Y: pt.y};
-        })
-      ),
+      mountingFootprint(child, toFace, edge, [lo, hi], -child.part.thickness, child.part.thickness),
     ];
     function complement(polygons: Paths) {
       const covered = merged(
@@ -335,16 +469,17 @@ export function mountingContact(child: Piece, support: Piece, edge: number, toFa
       let start = lo;
       const result: Range[] = [];
       for (const [a, b] of covered) {
-        if (a > start + 0.002) result.push([start, Math.min(hi, a)]);
+        if (Math.min(hi, a) > start + 0.002) result.push([start, Math.min(hi, a)]);
         start = Math.max(start, b);
       }
       if (hi > start + 0.002) result.push([start, hi]);
       return result;
     }
-    available.push(...complement(boolean(strip, support.designPaths, 'difference')));
+    const onArc = arcs.some(([a, b]) => (lo + hi) / 2 >= a && (lo + hi) / 2 <= b);
+    available.push(...complement(boolean(strip, onArc ? allowed : support.designPaths, 'difference')));
     outside.push(...complement(boolean(strip, support.designPaths, 'intersection')));
   }
-  return {available, outside};
+  return {available: merged(available), outside: merged(outside)};
 }
 export function mountLayout(part: Part, paths: Paths, blocked: Range[] = [], edge = 0, contact?: Range[]) {
   const m =

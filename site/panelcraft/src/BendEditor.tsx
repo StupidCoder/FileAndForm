@@ -99,10 +99,13 @@ export function BendEditor({
   const from = b.reverse ? low + length : low,
     lead = (b.start - from) * dir,
     arc = bandLength(b, thickness);
-  const cuts = useMemo(() => hingeCuts(piece.paths, b, thickness), [piece, b, thickness]);
   const profile = combined(b)!;
   const interval = bands.length > 1 ? straightInterval(original, bands[index], index) : undefined;
   const [lo, hi] = bendRange(b, thickness);
+  const cuts = hingeCuts(piece.paths, profile, thickness).filter(
+    (line) => line[0][b.axis] >= lo && line[0][b.axis] <= hi
+  );
+
   const local = bands.length < 2 || (interval && lo >= interval.low - 0.001 && hi <= interval.high + 0.001);
   const fits = local && bendFits(profile, thickness, piece.designPaths),
     hasRows = cuts.length > 0;

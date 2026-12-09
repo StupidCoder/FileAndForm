@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent} from 'react';
 import {Vector3} from 'three';
+import {foldedPoint} from './bends';
 import {bounds, pathData} from '../../cutcharm/src/geometry';
 import type {Point} from '../../cutcharm/src/model';
 import {NumberField} from '../../shared/NumberField';
@@ -12,8 +13,11 @@ import {
   seatingSpan,
   mountLayout,
   mountingContact,
+  mountingStations,
   newJoint,
   pairKey,
+  wallEndContact,
+  jointKey,
   type Contact,
   type MountJoint,
   type PanelJoint,
@@ -29,6 +33,7 @@ type Row = {
   joint?: PanelJoint;
   contact?: Contact;
   suggested: boolean;
+  wallEnd?: true;
 };
 function mountable(p: Part) {
   return fabricated(p) && !!p.parent && !p.flat && !p.layer;
@@ -54,18 +59,31 @@ function rowsFor(model: Scene, focus: Piece) {
   for (const other of model.pieces) {
     if (other === focus || !fabricated(other.part)) continue;
     const key = pairKey(focus.part.id, other.part.id);
-    const saved = model.resolvedJoints.find((r) => pairKey(r.joint.a, r.joint.b) === key);
-    if (saved) {
+    const saved = model.resolvedJoints.filter((r) => pairKey(r.joint.a, r.joint.b) === key);
+    for (const entry of saved)
       rows.push({
-        key,
-        a: model.byId.get(saved.joint.a)!,
-        b: model.byId.get(saved.joint.b)!,
+        key: jointKey(entry.joint),
+        a: model.byId.get(entry.joint.a)!,
+        b: model.byId.get(entry.joint.b)!,
         mount: false,
         suggested: false,
-        ...saved,
+        wallEnd: entry.joint.wallEnd,
+        ...entry,
       });
-      continue;
+    let meetsAtEnd = false;
+    for (const [a, b] of [
+      [focus, other],
+      [other, focus],
+    ]) {
+      const endKey = jointKey({a: a.part.id, b: b.part.id, wallEnd: true});
+      if (saved.some((r) => jointKey(r.joint) === endKey)) continue;
+      const contact = wallEndContact(a, b);
+      if (contact) {
+        rows.push({key: endKey, a, b, wallEnd: true, mount: false, suggested: true, contact});
+        meetsAtEnd = true;
+      }
     }
+    if (saved.length || meetsAtEnd) continue;
     const mounted = [focus, other].find(
       (q) =>
         model.supportFor(q.part) === (q === focus ? other : focus) ||
@@ -91,8 +109,11 @@ function lineFor(row: Row, piece: Piece): Point[] {
     if (!span) return [];
     if (piece === row.a) return span.map((X) => ({X, Y: edge}));
     const relative = piece.world.clone().invert().multiply(row.a.world);
-    return span.map((x) => {
-      const p = new Vector3(x, edge, -row.a.part.thickness / 2).applyMatrix4(relative);
+    const {bend, thickness} = row.a.part;
+    return mountingStations(row.a, ...span).map((x) => {
+      const p = (
+        bend ? foldedPoint(x, edge, -thickness / 2, bend, thickness) : new Vector3(x, edge, -thickness / 2)
+      ).applyMatrix4(relative);
       return {X: p.x, Y: p.y};
     });
   }
@@ -239,8 +260,10 @@ export function JointEditor({
     const joints = [...(draft.joints ?? [])],
       parts = [...draft.parts];
     for (const r of add) {
-      if (!r.contact || joints.some((j) => pairKey(j.a, j.b) === r.key)) continue;
+      if (!r.contact || joints.some((j) => jointKey(j) === r.key)) continue;
       const j = newJoint(r.a.part.id, r.b.part.id, r.contact.type);
+      if (r.wallEnd)
+        Object.assign(j, {wallEnd: true, flip: true, pitch: Math.max(4, 2 * r.a.part.thickness)});
       if (match && match.type === j.type)
         Object.assign(j, {pitch: match.pitch, start: match.start, end: match.end});
       if (j.type === 'cross') {
@@ -460,6 +483,7 @@ export function JointEditor({
                 onClick={() => select(r.key)}
               >
                 {name(r.a === focus ? r.b.part : r.a.part)} · {t(rowTitle(r))}
+                {r.wallEnd && ' · ' + t(r.a === focus ? 'Strip end' : 'Strip start')}
                 {r.suggested ? ' · ' + t('Suggested') : ''}
               </button>
             ))}
