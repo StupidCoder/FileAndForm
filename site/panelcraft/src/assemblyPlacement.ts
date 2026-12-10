@@ -4,7 +4,7 @@ import {descendants, isPlaceholder, memberAtScope, positionParent, type Part, ty
 
 export function mountingFrame(model: Scene, part: Part) {
   const parent = model.byId.get(positionParent(part) ?? '');
-  if (parent?.part.bend && part.kind !== 'assembly')
+  if (parent?.part.bend && !part.pose && part.kind !== 'assembly')
     return parent.world
       .clone()
       .multiply(foldFrame(parent.part.bend, parent.part.thickness, part.u, part.v));
@@ -13,13 +13,8 @@ export function mountingFrame(model: Scene, part: Part) {
 
 export const limitPosition = (value: number) => Math.max(-600, Math.min(600, Number(value.toFixed(8))));
 
-export function placementSnaps(model: Scene, part: Part, hidden: Set<string>) {
-  const branch = descendants(
-    [...model.byId.values()].map((p) => p.part),
-    part.id
-  );
-  const angle = (part.angle * Math.PI) / 180;
-  const toAxes = new Matrix4().makeRotationZ(-angle).multiply(mountingFrame(model, part).clone().invert());
+function snapBounds(model: Scene, part: Part, hidden: Set<string>, toAxes: Matrix4) {
+  const branch = descendants([...model.byId.values()].map(({part}) => part), part.id);
   const moving = new Box3();
   const targets: {box: Box3; name: string}[] = [];
   const point = new Vector3();
@@ -56,6 +51,61 @@ export function placementSnaps(model: Scene, part: Part, hidden: Set<string>) {
     if (branch.has(id)) moving.union(box);
     else targets.push({box, name: solid.part.name});
   }
+  return {moving, targets};
+}
+
+export function translationSnaps(
+  model: Scene,
+  part: Part,
+  hidden: Set<string>,
+  origin: Vector3,
+  axis: string,
+  project: (point: Vector3) => Vector2
+) {
+  const {moving, targets} = snapBounds(model, part, hidden, new Matrix4());
+  const axes = (['x', 'y', 'z'] as const).filter(key => axis.includes(key.toUpperCase()));
+  const screenOrigin = project(origin.clone());
+  const reach = axes.map(key => {
+    const unit = origin.clone();
+    unit[key]++;
+    return Math.min(3, 7 / Math.max(0.001, project(unit).distanceTo(screenOrigin)));
+  });
+  return (position: Vector3) => {
+    if (moving.isEmpty()) return;
+    const delta = position.clone().sub(origin);
+    const closest: {key: 'x' | 'y' | 'z'; shift: number; score: number; name: string}[] = [];
+    for (const {box, name} of targets) {
+      for (const [index, key] of axes.entries()) {
+        const matchesFootprint = (['x', 'y', 'z'] as const).every(other =>
+          other === key || (moving.max[other] + delta[other] >= box.min[other] - 0.01 &&
+            moving.min[other] + delta[other] <= box.max[other] + 0.01)
+        );
+        if (!matchesFootprint) continue;
+        const low = moving.min[key] + delta[key], high = moving.max[key] + delta[key];
+        for (const [shift, touches] of [
+          [box.min[key] - low, false], [box.max[key] - high, false],
+          [box.min[key] - high, true], [box.max[key] - low, true],
+        ] as const) {
+          if (Math.abs(shift) > reach[index]) continue;
+          // Prefer the common outer plane near a tie so the stock can fully
+          // overlap. Opposing faces still snap when approaching a butt seam.
+          const score = Math.abs(shift) + (touches ? 0.35 : 0);
+          if (!closest[index] || score < closest[index].score) closest[index] = {key, shift, score, name};
+        }
+      }
+    }
+    const matches = closest.filter(Boolean);
+    if (!matches.length) return;
+    const snapped = position.clone();
+    for (const {key, shift} of matches) snapped[key] += shift;
+    return {position: snapped, name: matches[0].name};
+  };
+}
+
+export function placementSnaps(model: Scene, part: Part, hidden: Set<string>) {
+  const angle = (part.angle * Math.PI) / 180;
+  const toAxes = new Matrix4().makeRotationZ(-angle).multiply(mountingFrame(model, part).clone().invert());
+  const {moving, targets} = snapBounds(model, part, hidden, toAxes);
 
   return (du: number, dv: number, reach: number) => {
     const c = Math.cos(angle),
@@ -92,7 +142,7 @@ export function placementSnaps(model: Scene, part: Part, hidden: Set<string>) {
           // Prefer a butt joint with a shared edge over overlapping walls or point contact.
           const touches =
             Math.abs(Math.min(overlapX, overlapY)) < 0.00001 && Math.max(overlapX, overlapY) > 0.01;
-          const rank = Number(touches) * 2 + Number(dx !== undefined && dy !== undefined);
+          const rank = Number(touches && !part.pose) * 2 + Number(dx !== undefined && dy !== undefined);
           const distance = mx * mx + my * my;
           if (!best || rank > best.rank || (rank === best.rank && distance < best.distance)) {
             best = {dx: mx, dy: my, rank, distance, name};

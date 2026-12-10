@@ -16,6 +16,8 @@
   flex: 1;
   min-height: 0;
 }
+.scene-transform-tools { display: inline-flex; gap: 4px; }
+.scene-canvas canvas[data-transform-axis]:not([data-transform-axis=""]) { cursor: grab; }
 .scene-workbench,
 .scene-views {
   display: flex;
@@ -24,6 +26,15 @@
   min-height: 0;
   min-width: 0;
 }
+.verification-layout { flex: 1; min-height: 0; min-width: 0; }
+.verification-controls input[type='range'] { width: clamp(90px, 30vw, 320px); }
+.verification-summary {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 16px;
+  row-gap: 2px;
+}
+.verification-summary p { margin: 0; }
 .scene-layout {
   flex: 1;
   min-height: 0;
@@ -80,7 +91,8 @@
   border-radius: 4px;
 }
 .scene-workbench :is(.scene-sidebar, .scene-tools, .scene-new) button,
-.pane-expand {
+.pane-expand,
+.pane-rotate {
   border: 1px solid var(--control);
   border-radius: 5px;
   background: var(--surface);
@@ -120,6 +132,10 @@
   display: grid; width: 28px; padding: 3px; place-items: center; color: var(--muted); background: transparent; border: 0;
 }
 .scene-workbench .parts-list .shape-trash:hover:enabled { color: var(--cut); }
+.scene-workbench .parts-list .part-eye[data-isolated] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+}
 .parts-list :is(.part-eye, .shape-trash) svg { width: 16px; height: 16px; filter: none; padding: 0; }
 .scene-workbench .scene-tools .header-button {
   width: 36px;
@@ -222,6 +238,18 @@
   font-size: 18px !important;
   opacity: 0.85;
 }
+.pane-rotate {
+  position: absolute;
+  top: 5px;
+  right: 42px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--label);
+  color: var(--ink);
+  font: inherit;
+}
+.pane-rotate span { font-size: 17px; }
 .scene-hint {
   padding: 6px 12px;
   font-size: 13px;
@@ -707,3 +735,11 @@
 .join-blanks figcaption { margin-bottom:.3rem; font-weight:600; }
 .join-blanks svg { width:100%; height:130px; background:var(--surface); }
 .join-parts ul { margin:0; padding-inline-start:1.2rem; }
+
+.bitmap-dialog.model-picker-dialog.placeholder-picker[open] {
+  width: min(21rem, calc(100vw - 24px));
+  height: auto;
+  grid-template-rows: auto auto;
+}
+.placeholder-picker .bitmap-header .hint:empty { display: none; }
+.placeholder-picker .model-sample-list { justify-content: safe center; }

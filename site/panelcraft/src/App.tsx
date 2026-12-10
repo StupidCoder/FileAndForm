@@ -1,5 +1,8 @@
+import {OverlapControls} from './OverlapControls';
+import {canTransformFreely, freePosition, relativePose} from './position';
+import {panelFacePaths} from './panelInlays';
 import {JoinParts} from './JoinParts';
-import {resizeAssemblyHeight} from './walls';
+import {assemblyHeight, resizeAssemblyHeight} from './walls';
 import {panelBends, combineBends} from './bends';
 import {defaultStock, stockAllowance, withStockFit, type Stock} from './stockFits';
 import {MaterialTests} from './MaterialTests';
@@ -22,7 +25,6 @@ import {createPortal} from 'react-dom';
 import {
   boolean,
   bounds,
-  rect,
   components,
   filledShapeOutline,
   pathData,
@@ -60,6 +62,7 @@ import {
   retainingRing,
   readProject,
   maxProjectSize,
+  maxSceneNameLength,
   type Part,
   type Project,
   type Scene,
@@ -68,15 +71,17 @@ import {Views} from './Views';
 import {PartsTree} from './PartsTree';
 import {t} from './i18n';
 import {PlaceholderEditor} from './PlaceholderEditor';
+import {PlaceholderPicker} from './PlaceholderPicker';
 import {PanelDesigner} from './PanelDesigner';
 import {LayerEditor} from './LayerEditor';
 
 import type {Face, ScoreLines} from './scoring';
 import {ScrewMountEditor} from './ScrewMountEditor';
 
+const AssemblyVerification = lazy(() => import('./VerificationWorkspace').then(module => ({default: module.AssemblyVerification})));
 const ShapePicker = lazy(() => import('../../shared/ShapePicker'));
 const storageKey = 'fileandform.panelcraft.v1';
-type Step = 'Design' | 'Construction' | 'Cut layout';
+type Step = 'Design' | 'Construction' | 'Verification' | 'Cut layout';
 function recover() {
   try {
     const saved = localStorage.getItem(storageKey);
@@ -84,7 +89,7 @@ function recover() {
   } catch {
     /* usable starter if recovery is unavailable */
   }
-  return emptyScene();
+  return emptyScene('overlap');
 }
 function initialSelection(project: Project) {
   return (
@@ -317,10 +322,25 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   useLanguage();
   const [project, setProject] = useState(recover),
     [selected, setSelected] = useState(initialSelection(project));
+  const automatic = project.joinery === 'overlap';
   const [step, setStep] = useState<Step>('Construction'),
-    [picking, setPicking] = useState<'add' | 'glue' | null>(null);
-  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
-  const hiddenMembers = useMemo(() => includeMembers(project.parts, hidden), [project.parts, hidden]);
+    [picking, setPicking] = useState<'add' | 'glue' | 'placeholder' | null>(null);
+  const [visibility, setVisibility] = useState<{hidden: Set<string>; isolate: string | null}>(
+    () => ({hidden: new Set(), isolate: null})
+  );
+  const isolated = visibility.isolate && project.parts.some(part => part.id === visibility.isolate)
+    ? visibility.isolate : null;
+  const hiddenMembers = useMemo(() => {
+    const branch = (ids: Iterable<string>) => {
+      const members = includeMembers(project.parts, ids);
+      if (automatic) for (const id of members)
+        for (const child of descendants(project.parts, id)) members.add(child);
+      return members;
+    };
+    if (!isolated) return branch(visibility.hidden);
+    const shown = branch([isolated]);
+    return new Set(project.parts.filter(part => !shown.has(part.id)).map(part => part.id));
+  }, [project.parts, visibility.hidden, isolated, automatic]);
   const [showInlays, setShowInlays] = useState(() => {
     try {
       return localStorage.getItem('panelcraft.showInlays') !== 'false';
@@ -338,17 +358,26 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   }
   const [faceCue, setFaceCue] = useState<{id:string;side:PanelSide} | null>(null);
   const [translucent, setTranslucent] = useState(false);
-  function toggleVisibility(id: string) {
-    setHidden((before) => {
-      const next = new Set(before);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  function toggleVisibility(part: Part) {
+    const id = part.id;
+    if (isolated === id) {
+      setVisibility({...visibility, isolate: null});
+      return;
+    }
+    const hidden = new Set(visibility.hidden);
+    if (isolated || hidden.has(id)) {
+      hidden.delete(id);
+      setVisibility({hidden, isolate: id});
+      if (step === 'Construction') selectTreePart(part);
+    } else {
+      hidden.add(id);
+      setVisibility({hidden, isolate: null});
+    }
   }
   const [previewFace, setPreviewFace] = useState<Face>(1);
   const [showTests, setShowTests] = useState(false);
   const [activeCurve, setActiveCurve] = useState({id: '', index: 0});
+  const [constructionActions, setConstructionActions] = useState<HTMLDivElement | null>(null);
   const [bending, setBending] = useState(false);
   const [joining, setJoining] = useState(false);
   const [joinTarget, setJoinTarget] = useState<string>();
@@ -363,8 +392,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     [revision, setRevision] = useState(0),
     [message, setMessage] = useState('');
   const distanceField = useRef<HTMLDivElement>(null);
-  const assemblyDialog = useRef<HTMLDialogElement>(null);
-  const [assemblyName, setAssemblyName] = useState('');
+  const wallHeightField = useRef<HTMLDivElement>(null);
   const newDialog = useRef<HTMLDialogElement>(null),
     file = useRef<HTMLInputElement>(null);
   const [, refreshHistory] = useReducer((n: number) => n + 1, 0);
@@ -382,7 +410,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const live = useRef(project);
   live.current = project;
   const model = useMemo(() => compile(project), [project]),
-    base = cabinetBase(project.parts);
+    base = cabinetBase(project.parts) ?? project.parts.find(p => p.kind === 'panel');
   const scope =
     step !== 'Cut layout' && model.byId.get(editingScope ?? '')?.part.kind === 'assembly'
       ? editingScope
@@ -401,10 +429,27 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     visible.find((q) => q.id === selected) ?? visible[0] ?? model.byId.get(scope ?? '')?.part;
   const panels = project.parts.filter((q) => q.kind === 'panel' || q.kind === 'shelf');
   const panel = step === 'Design' ? (panels.find((q) => q.id === designId) ?? base) : visiblePart;
+  // The overlap tree can place a panel under an assembly even when its
+  // organizational owner is elsewhere. Create next to the selected part in
+  // that tree. An assembly opened for editing remains its own workspace.
+  let creationScope = scope;
+  if (automatic && visiblePart && visiblePart.id !== scope) {
+    for (let parent = positionParent(visiblePart); parent;) {
+      const part = model.byId.get(parent)?.part;
+      if (!part) break;
+      if (part.kind === 'assembly') {
+        creationScope = part.id;
+        break;
+      }
+      parent = positionParent(part);
+    }
+  }
   const profileSource = model.byId.get(panel?.profileSource ?? '')?.part;
   const selectedPiece = model.byId.get(
     (step === 'Design' ? profileSource?.id : undefined) ?? panel?.id ?? ''
   );
+  const selectedId = selectedPiece?.part.id;
+  const wallHeight = useMemo(() => selectedId ? assemblyHeight(model, selectedId) : undefined, [model, selectedId]);
   const panelCurves = panelBends(selectedPiece?.part.bend);
   const curveIndex = activeCurve.id === selectedPiece?.part.id ? Math.min(activeCurve.index, Math.max(0, panelCurves.length - 1)) : 0;
   const outward = useMemo(() => selectedPiece && outwardFace(selectedPiece, model), [model,selectedPiece]);
@@ -452,7 +497,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     placing,
     onSelect: select,
     joinTarget,
-    onSelectJoinTarget: selectJoinTarget,
+    onSelectJoinTarget: automatic ? undefined : selectJoinTarget,
     onOpenAssembly: enterAssembly,
     onPlace: (placement: {parent: string; u: number; v: number; face: 1 | -1}) => {
       if (isPlaceholder(model.byId.get(placement.parent)!.part)) {
@@ -461,6 +506,14 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       }
       if (!canMount(model.byId.get(placement.parent)!.part)) {
         setMessage('Choose a support outside this branch.');
+        return;
+      }
+      if (automatic && !isPlaceholder(selectedPiece!.part) && !selectedPiece!.part.layer) {
+        const moving = freePosition(selectedPiece!.part, model);
+        const support = model.byId.get(placement.parent)!;
+        const pose = relativePose(selectedPiece!, support);
+        edit({...moving, ...pose, ...placement});
+        setPlacing(false);
         return;
       }
       edit({
@@ -475,11 +528,12 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       const before = live.current;
       const part = before.parts.find((q) => q.id === id);
       if (!part) return;
-      const updated = {...part, ...fields};
+      const source = automatic && fields.pose && !part.pose ? freePosition(part, model) : part;
+      const updated = {...source, ...fields};
       if (
         updated.u === part.u &&
         updated.v === part.v &&
-        updated.angle === part.angle &&
+        updated.angle === part.angle && updated.pose === part.pose &&
         updated.clearance === part.clearance &&
         updated.protrusion === part.protrusion &&
         updated.width === part.width &&
@@ -487,7 +541,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
         updated.bend === part.bend && updated.bendPlacement === part.bendPlacement && updated.stockOffset === part.stockOffset
       )
         return;
-      const resizingBase = part.kind === 'panel' && !part.parent;
+      const resizingBase = !automatic && part.kind === 'panel' && !part.parent;
       const parts = before.parts.map((q) => {
         if (q === part) return updated;
         // Resizing the ground panel shifts its origin. Keep its mounted parts
@@ -515,28 +569,34 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   };
   const undoButton = undo.current.length > 0,
     redoButton = redo.current.length > 0;
+  function focusSidebarField(field: HTMLDivElement | null) {
+    const input = field?.querySelector('input');
+    const section = input?.closest('details');
+    if (section) section.open = true;
+    input?.focus();
+    input?.select();
+  }
+  function resizeWalls(ids: Set<string>, value: number, gesture = false) {
+    const before = live.current;
+    const next = resizeAssemblyHeight(gesture ? dragStart.current ?? before : before, ids, value);
+    if (next === before) return;
+    if (gesture) {
+      dragStart.current ??= before;
+      apply(next);
+    } else change(next);
+  }
   const sceneViews = (
     <Views
-      focusDistance={() => {
-        const input = distanceField.current?.querySelector('input');
-        const section = input?.closest('details');
-        if (section) section.open = true;
-        input?.focus();
-        input?.select();
-      }}
+      constructionActions={constructionActions}
+      focusDistance={() => focusSidebarField(distanceField.current)}
+      focusWallHeight={() => focusSidebarField(wallHeightField.current)}
+      wallHeight={wallHeight}
       project={project}
       onWalls={(next, id) => {
         change(next);
         select(id);
       }}
-      onHeight={(ids, value, gesture) => {
-        const before = live.current;
-        const next = resizeAssemblyHeight(gesture ? dragStart.current ?? before : before, ids, value);
-        if (gesture) {
-          dragStart.current ??= before;
-          apply(next);
-        } else change(next);
-      }}
+      onHeight={resizeWalls}
       curveIndex={curveIndex}
       onCurveIndex={(index) => setActiveCurve({id: actions.selected, index})}
       model={model}
@@ -546,7 +606,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       previewSide={faceCue?.id === selectedPiece?.part.id ? faceCue?.side : undefined}
       showInlays={showInlays}
       onShowInlays={toggleInlays}
-      translucent={translucent}
+      translucent={!isolated && translucent}
+      isolating={!!isolated}
       onTranslucent={setTranslucent}
     />
   );
@@ -558,7 +619,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
             <ProjectButton
               icon="new"
               label={t('New project')}
-              onClick={() => (dirty ? newDialog.current?.showModal() : load(emptyScene()))}
+              onClick={() => (dirty ? newDialog.current?.showModal() : load(emptyScene('overlap')))}
             />
             <ProjectButton icon="open" label={t('Open project')} onClick={() => file.current?.click()} />
             <ProjectButton
@@ -566,7 +627,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
               label={t('Save project')}
               onClick={() => {
                 const s = JSON.stringify(project);
-                download('scene.panelcraft.json', s, 'application/json');
+                const stem = project.name?.replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').trim().replace(/\.+$/, '');
+                download((stem || 'scene') + '.panelcraft.json', s, 'application/json');
                 checkpoint.current = s;
                 setDirty(false);
               }}
@@ -641,14 +703,15 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
             className="suite-button"
             onClick={() => {
               newDialog.current?.close();
-              load(emptyScene());
+              load(emptyScene('overlap'));
             }}
           >
             {t('Start new scene')}
           </button>
         </div>
       </dialog>
-      {picking && (
+      {picking === 'placeholder' && <PlaceholderPicker close={() => setPicking(null)} add={addPlaceholder} />}
+      {(picking === 'add' || picking === 'glue') && (
         <Suspense>
           <ShapePicker
             t={t}
@@ -669,7 +732,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
         active={base ? step : 'Construction'}
         label={t('PanelCraft workflow')}
         onSelect={switchStep}
-        tabs={(['Construction', 'Design', 'Cut layout'] as const).map((id) => ({
+        tabs={(['Construction', 'Design', 'Verification', 'Cut layout'] as const).map((id) => ({
           id,
           label: t(id),
           disabled: !base && id !== 'Construction',
@@ -677,7 +740,29 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       />
     </>
   );
-  if (!base || !visiblePart || !panel || !selectedPiece) {
+  const sceneNameField = (
+    <label>
+      {t('Scene name')}
+      <input value={project.name ?? ''} maxLength={maxSceneNameLength} placeholder={t('Untitled scene')}
+        onChange={event => change({...project, name: event.target.value || undefined})} />
+    </label>
+  );
+  function sceneCreateActions(showJoin = false, joinDisabled = false) {
+    return (
+      <div className="scene-create-actions" role="group" aria-label={t('Scene parts')}>
+        <ProjectButton icon="addPart" label={t('Add Part')}
+          disabled={project.parts.length >= 60} onClick={() => setPicking('add')} />
+        <ProjectButton icon="addAssembly" label={t('Add Assembly')}
+          disabled={project.parts.length >= 60} onClick={newAssembly} />
+        <ProjectButton icon="addPlaceholder" label={t('Add placeholder')}
+          disabled={project.parts.length >= 60} onClick={() => setPicking('placeholder')} />
+        {showJoin && <button type="button" disabled={joinDisabled}
+          title={t('Join two parts or assemblies. Ctrl-click or Cmd-click to select a second part.')}
+          onClick={() => setJoining(true)}>{t('Join')}</button>}
+      </div>
+    );
+  }
+  if (!visiblePart || !panel || !selectedPiece) {
     return (
       <div className="scene-workbench">
         {projectControls}
@@ -688,9 +773,10 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
           aria-labelledby="panelcraft-tab-Construction"
         >
           <aside className="scene-sidebar">
+            {sceneNameField}
             <SidebarSection title="Scene parts">
-              <p>{t('Choose the first shape to use as your base panel.')}</p>
-              <button onClick={() => setPicking('add')}>{t('Add base shape…')}</button>
+              {sceneCreateActions()}
+              <div role="tree" aria-label={t('Scene parts')} />
               {message && <p role="status">{t(message)}</p>}
             </SidebarSection>
           </aside>
@@ -699,7 +785,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       </div>
     );
   }
-  const root = base,
+  const root = base ?? visiblePart,
     scenePart = visiblePart,
     selectedPanel = panel,
     piece = selectedPiece,
@@ -708,6 +794,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     emptyScope = visible.length === 0;
   const children = descendants(project.parts, p.id);
   function edit(changes: Partial<Part>) {
+    if (changes.pose && (Math.abs(changes.pose.z) > 600 ||
+      Math.abs(changes.u ?? p.u) > 600 || Math.abs(changes.v ?? p.v) > 600)) return;
     if (changes.thickness !== undefined && p.protrusion !== undefined && changes.thickness < p.protrusion)
       changes = {...changes, protrusion: changes.thickness};
     if (
@@ -742,7 +830,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     inlayEditor.reset();
     const saved = JSON.stringify(next);
     if (JSON.stringify(project) !== saved) remember(project);
-    setHidden(new Set());
+    setVisibility({hidden: new Set(), isolate: null});
     checkpoint.current = saved;
     apply(next);
     setEditingPlaceholder(null);
@@ -817,15 +905,40 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       openScope(part.owner, part.parent ?? part.owner ?? root.id);
     }
   }
+  function withParent(current: Scene['pieces'][number], parent: string | null) {
+    if (parent && descendants(project.parts, current.part.id).has(parent)) return;
+    if (positionParent(current.part) === parent) return current.part;
+    const frame = model.byId.get(parent ?? '');
+    if (parent && (!frame || isPlaceholder(frame.part))) return;
+    const transform = relativePose(current, frame);
+    if (Math.max(Math.abs(transform.u), Math.abs(transform.v), Math.abs(transform.pose!.z)) > 600) {
+      setMessage('The part is too far from the new parent.');
+      return;
+    }
+    return {
+      ...freePosition(current.part, model), ...transform, parent,
+      freePlane: current.part.kind === 'assembly' && parent === null ? null : undefined,
+    };
+  }
   function moveTreePart(id: string, destination: TreeDestination) {
-    const next = moveScenePart(project, id, destination);
+    let next: Project;
+    if (automatic && destination.parent !== undefined) {
+      const moving = model.byId.get(id);
+      if (!moving || !canTransformFreely(moving.part)) return;
+      const moved = withParent(moving, destination.parent);
+      if (!moved) return;
+      const parts = project.parts.filter(part => part.id !== id);
+      const before = destination.before && parts.findIndex(part => part.id === destination.before);
+      parts.splice(typeof before === 'number' && before >= 0 ? before : parts.length, 0, moved);
+      next = {...project, parts};
+    } else next = moveScenePart(project, id, destination);
     if (next === project) return;
     change(next);
     if (step === 'Cut layout') {
       const index = cutSheets(compile(next)).sheets.findIndex((sheet) => sheet.items.some((item) => item.id === id));
       if (index >= 0) setPage(index);
       setCutSelection({id, section: ''});
-    } else setScope(destination.owner);
+    } else setScope(next.parts.find(part => part.id === id)?.owner ?? null);
     select(id);
   }
   function selectTreePart(part: Part) {
@@ -836,40 +949,36 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     if (step === 'Cut layout' || part.owner === scope) select(part.id);
     else openScope(part.owner, part.id);
   }
-  function newStack(convert: boolean) {
-    const support = !assembly && !isPlaceholder(p) ? p.id : (scope ?? root.id);
-    const backing = convert ? p : makePart(t('Back plate'), [rect(0, 0, 1, 1)], 96, 70, support);
-    if (!convert) {
-      backing.owner = scope;
-      backing.flat = true;
-      const host = model.byId.get(support)!.part;
-      if (host.kind !== 'assembly') {
-        backing.v = centerV(support);
-        backing.stock = host.stock;
-        backing.thickness = host.thickness;
-      }
-    }
-    const height = convert && piece.span ? piece.span : backing.height;
-    const initial = convert ? project : {...project, parts: [...project.parts, backing]};
-    const grouped = makeLayeredPanel(
-      initial,
-      backing,
-      height,
-      convert ? t(p.name) + ' · ' + t('Layered panel') : t('Layered panel')
-    );
-    const next = appendPanelLayer(grouped.project, grouped.assembly, backing.width, height, t('Panel layer'));
+  function newStack() {
+    const height = piece.span ?? p.height;
+    const grouped = makeLayeredPanel(project, p, height, t(p.name) + ' · ' + t('Layered panel'));
+    const next = appendPanelLayer(grouped.project, grouped.assembly, p.width, height, t('Panel layer'));
     change(next.project);
     openScope(grouped.assembly.id, next.part.id);
   }
+  function addPlaceholder(kind: 'box' | 'cylinder') {
+    setPicking(null);
+    if (project.parts.length >= 60) return;
+    const part = makePlaceholder(kind, creationScope);
+    part.owner = creationScope;
+    part.pose = {z: 0, tiltX: 0, tiltY: 0};
+    if (!creationScope && base) part.u = Math.min(600, base.u + (base.width + part.width) / 2 + 5);
+    change({...project, parts: [...project.parts, part]});
+    if (scope !== creationScope) openScope(creationScope, part.id);
+    else select(part.id);
+  }
   function newAssembly() {
-    const name = assemblyName.trim();
-    if (!name || project.parts.length >= 60) return;
-    const group = makeAssembly(name, scope);
-    assemblyDialog.current?.close();
+    if (project.parts.length >= 60) return;
+    const names = new Set(project.parts.map(part => t(part.name)));
+    const generic = t('Assembly');
+    let name = generic;
+    for (let suffix = 2; names.has(name); suffix++) name = generic + ' ' + suffix;
+    const group = makeAssembly(name, creationScope);
     change({...project, parts: [...project.parts, group]});
     openScope(group.id, group.id);
   }
   const placeholder = isPlaceholder(p);
+  const freeTransform = canTransformFreely(p) && (automatic || !!p.pose);
   const split = model.splits.get(p.id);
   const cutPiece =
     split?.leaves.find((leaf) => cutSelection.id === p.id && leaf.id === cutSelection.section) ??
@@ -892,6 +1001,9 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     step === 'Construction' && !placeholder
       ? oppositeWalls(model, firstWall, p.kind === 'shelf' ? children : new Set())
       : [];
+  function canParent(target: Part) {
+    return !isPlaceholder(target) && !children.has(target.id);
+  }
   function canMount(target: Part) {
     if (isPlaceholder(target) || children.has(target.id)) return false;
     if (target.kind === 'assembly' ? assembly || target.id !== scope : target.owner !== scope) return false;
@@ -918,15 +1030,9 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   }
   function accept(input: {name: string; paths: Paths}[]) {
     setPicking(null);
-    // A compound first shape is one base. Keep its contours, holes and relative positions.
-    const designs = base
-      ? input.flatMap((item) => components(item.paths).map((paths) => ({name: item.name, paths})))
-      : [
-          {
-            name: input[0]?.name ?? '',
-            paths: input.reduce<Paths>((result, item) => boolean(result, item.paths), []),
-          },
-        ];
+    const designs = automatic || base
+      ? input.flatMap(item => components(item.paths).map(paths => ({name: item.name, paths})))
+      : [{name: input[0]?.name ?? '', paths: input.reduce<Paths>((result, item) => boolean(result, item.paths), [])}];
     if (!designs.length || designs.some((d) => !d.paths.length || d.paths.flat().length > 20000)) {
       setMessage('Choose a simpler closed outline.');
       return;
@@ -942,25 +1048,31 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
           paths,
           Math.max(1, Math.min(600, b.w)),
           Math.max(1, Math.min(600, b.h)),
-          !base ? null : picking === 'glue' ? p.id : (scope ?? base.id)
+          picking === 'glue' ? selectedPiece?.part.id ?? null : automatic ? creationScope
+            : base ? creationScope ?? base.id : null
         );
-      q.owner = scope;
-      if (base && picking === 'glue') {
+      q.owner = creationScope;
+      if (picking === 'glue' && selectedPiece) {
+        const p = selectedPiece.part;
         q.flat = true;
         q.glue = 'outline';
         q.stock = p.stock;
         q.thickness = p.thickness;
         q.v = centerV(p.id);
+      } else if (automatic) {
+        q.pose = {z: 0, tiltX: 0, tiltY: 0};
+        q.stock = base?.stock ?? q.stock;
+        q.thickness = base?.thickness ?? q.thickness;
       } else if (base && scope && emptyScope) q.flat = true;
-      q.u = Math.min(300, i * 15);
+      q.u = automatic && base && !creationScope && picking !== 'glue'
+        ? Math.min(600, base.u + (base.width + q.width) / 2 + 5 + i * 15)
+        : Math.min(300, i * 15);
       return q;
     });
     change({...project, parts: [...project.parts, ...added]});
-    if (!base) {
-      setStep('Construction');
-      setRevision((n) => n + 1);
-    }
-    select(added[0].id);
+    if (!base) setStep('Construction');
+    if (!base || scope !== creationScope) openScope(creationScope, added[0].id);
+    else select(added[0].id);
   }
   function duplicate(linked = false) {
     const name = linked ? t('{name} clone', {name: t(p.name)}) : t(p.name) + ' ' + t('copy');
@@ -1031,9 +1143,9 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
           }}
         />
       )}
-      {joining && <JoinParts project={project} scene={model} first={p.id} initialTarget={joinTarget}
+      {!automatic && joining && <JoinParts project={project} scene={model} first={p.id} initialTarget={joinTarget}
         close={() => setJoining(false)} save={next => {change(next); setJoining(false);}} />}
-      {jointEditor && (
+      {!automatic && jointEditor && (
         <JointEditor
           project={project}
           initial={p.id}
@@ -1067,39 +1179,17 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
           }}
         />
       )}
-      <dialog ref={assemblyDialog} className="suite-dialog scene-new">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            newAssembly();
-          }}
-        >
-          <h2>{t('New sub-assembly')}</h2>
-          <label>
-            {t('Assembly name')}
-            <input
-              autoFocus
-              required
-              maxLength={100}
-              value={assemblyName}
-              onChange={(e) => setAssemblyName(e.target.value)}
-            />
-          </label>
-          <button type="submit" disabled={!assemblyName.trim()}>
-            {t('Create assembly')}
-          </button>
-          <button type="button" onClick={() => assemblyDialog.current?.close()}>
-            {t('Cancel')}
-          </button>
-        </form>
-      </dialog>
       <div
-        className="scene-layout"
+        className={step === 'Verification' ? 'verification-layout' : 'scene-layout'}
         id="panelcraft-panel"
         role="tabpanel"
         aria-labelledby={'panelcraft-tab-' + step}
       >
-        {step === 'Design' ? (
+        {step === 'Verification' ? (
+          <Suspense fallback={<p role="status">{t('Checking assembly…')}</p>}>
+            <AssemblyVerification project={project} scene={model} />
+          </Suspense>
+        ) : step === 'Design' ? (
           <PanelDesigner
             key={p.id}
             shapes={designShapes}
@@ -1202,45 +1292,21 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   )}
                 </SidebarSection>
               )}
+              {sceneNameField}
               <SidebarSection title="Scene parts">
-                {step === 'Construction' && (
-                  <div className="scene-create-actions" role="group" aria-label={t('Scene parts')}>
-                    <ProjectButton
-                      icon="addPart"
-                      label={t('Add part…')}
-                      disabled={project.parts.length >= 60}
-                      onClick={() => setPicking('add')}
-                    />
-                    <ProjectButton
-                      icon="addAssembly"
-                      label={t('New sub-assembly')}
-                      disabled={project.parts.length >= 60}
-                      onClick={() => {
-                        setAssemblyName('');
-                        assemblyDialog.current?.showModal();
-                      }}
-                    />
-                    <ProjectButton
-                      icon="addLayers"
-                      label={t('New layered panel')}
-                      disabled={project.parts.length > 57}
-                      onClick={() => newStack(false)}
-                    />
-                    <button type="button" disabled={placeholder || panels.length < 2}
-                      title={t('Join two parts or assemblies. Ctrl-click or Cmd-click to select a second part.')}
-                      onClick={() => setJoining(true)}>{t('Join')}</button>
-                  </div>
-                )}
+                {automatic && step === 'Construction' && <p>{t('Overlap panels to join them.')}</p>}
+                {step === 'Construction' && sceneCreateActions(!automatic, placeholder || panels.length < 2)}
                 <PartsTree
                   key={root.id}
                   project={project}
                   selected={p.id}
-                  secondary={step === 'Construction' ? joinTarget : undefined}
-                  onSecondary={step === 'Construction' ? part => selectJoinTarget(part.id) : undefined}
+                  secondary={!automatic && step === 'Construction' ? joinTarget : undefined}
+                  onSecondary={!automatic && step === 'Construction' ? part => selectJoinTarget(part.id) : undefined}
                   scope={scope}
                   onSelect={selectTreePart}
                   onOpen={enterAssembly}
                   hidden={hiddenMembers}
+                  isolated={isolated}
                   onToggleVisibility={toggleVisibility}
                   deletionBlock={(part) => deletionBlock(project, part)}
                   onDelete={removeScenePart}
@@ -1248,13 +1314,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                 />
                 {emptyScope && <p>{t('Add a shape or create a nested assembly here.')}</p>}
               </SidebarSection>
-              {assembly && !emptyScope && step !== 'Cut layout' && (
-                <SidebarSection title="Assembly">
-                  <label>
-                    {t('Name')}
-                    <input maxLength={100} value={p.name} onChange={(e) => edit({name: e.target.value})} />
-                  </label>
-                  <button onClick={() => openScope(p.id)}>{t('Open assembly')}</button>
+              {assembly && !automatic && step === 'Construction' && (
+                <SidebarSection title="Attachment">
                   <label>
                     {t('Enclosing assembly')}
                     <select
@@ -1351,56 +1412,53 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   select={(id) => openScope(layerStack.id, id)}
                 />
               )}
-              {step === 'Construction' && !assembly && (
-                <SidebarSection title="Part properties">
-                  {p.kind === 'cylinder' && mount && (
-                    <button
-                      disabled={project.parts.length >= 60 || p.width > 593 || p.height > 593}
-                      onClick={() => {
-                        const ring = retainingRing(p, model.supportFor(p)?.part ?? mount.part);
-                        change({...project, parts: [...project.parts, ring]});
-                        select(ring.id);
-                      }}
-                    >
-                      {t('Add retaining ring')}
-                    </button>
-                  )}
-                  {placeholder && (
-                    <button onClick={() => enterAssembly(p.id)}>{t('Edit placeholder')}</button>
-                  )}
-                  {!placeholder && <button onClick={() => setJointEditor(true)}>{t('Edit joints')}</button>}
-                  {!placeholder && (
-                    <button onClick={() => setBending(true)}>
-                      {t(p.bend ? 'Edit bend…' : 'Bend panel…')}
-                    </button>
-                  )}
-                  {!placeholder && <button onClick={() => setSplitting(true)}>{t('Split panel…')}</button>}
+              {step === 'Construction' && (
+                <SidebarSection title="Properties">
                   <label>
                     {t('Name')}
                     <input value={p.name} maxLength={100} onChange={(e) => edit({name: e.target.value})} />
                   </label>
-                  {profileSource && (
-                    <div>
-                      <p>{t('Design linked to {name}', {name: t(profileSource.name)})}</p>
-                      <div className="scene-fields">
-                        <button onClick={() => switchStep('Design', p.id)}>{t('Edit shared design')}</button>
-                        <button onClick={() => edit(detachProfile(project, selectedPanel))}>
-                          {t('Make independent')}
-                        </button>
-                      </div>
+                  {wallHeight && (
+                    <div ref={wallHeightField}>
+                      <NumberField label={t('Wall height (mm)')} value={wallHeight.height}
+                        min={wallHeight.min} max={600} step={1} onChange={value => {
+                          if (value >= wallHeight.min && value <= 600 && value !== wallHeight.height)
+                            resizeWalls(wallHeight.ids, value);
+                        }} />
                     </div>
                   )}
-                  <fieldset className="scene-fields profile-size" disabled={!!profileSource}>
-                    {number('width', p.kind === 'shelf' ? 'Shelf depth (mm)' : 'Width (mm)', 1, 600)}
-                    {p.kind === 'shelf' ? (
-                      <span>
-                        {t('Wall span')} · {piece.span?.toFixed(1) ?? '—'} mm
-                      </span>
-                    ) : (
-                      number('height', p.parent && !placeholder ? 'Height (mm)' : 'Depth (mm)', 1, 600)
+                  {placeholder && (
+                    <div className="scene-fields">
+                      {p.kind === 'cylinder' && p.width === p.height ? (
+                        <NumberField label={t('Diameter (mm)')} value={p.width} min={1} max={600} step={0.1}
+                          onChange={value => {
+                            if (value >= 1 && value <= 600) edit({width: value, height: value});
+                          }} />
+                      ) : <>
+                        {number('width', 'Width (mm)', 1, 600, 0.1)}
+                        {number('height', 'Depth (mm)', 1, 600, 0.1)}
+                      </>}
+                      {number('thickness', 'Placeholder height (mm)', 0.5, 600, 0.1)}
+                    </div>
+                  )}
+                  {!assembly && !placeholder && <>
+                    {profileSource && (
+                      <div>
+                        <p>{t('Design linked to {name}', {name: t(profileSource.name)})}</p>
+                        <div className="scene-fields">
+                          <button onClick={() => switchStep('Design', p.id)}>{t('Edit shared design')}</button>
+                          <button onClick={() => edit(detachProfile(project, selectedPanel))}>
+                            {t('Make independent')}
+                          </button>
+                        </div>
+                      </div>
                     )}
-                  </fieldset>
-                  {!placeholder && (
+                    <fieldset className="scene-fields profile-size" disabled={!!profileSource}>
+                      {number('width', p.kind === 'shelf' ? 'Shelf depth (mm)' : 'Width (mm)', 1, 600)}
+                      {p.kind === 'shelf' ? (
+                        <span>{t('Wall span')} · {piece.span?.toFixed(1) ?? '—'} mm</span>
+                      ) : number('height', p.parent ? 'Height (mm)' : 'Depth (mm)', 1, 600)}
+                    </fieldset>
                     <label>
                       {t('Material')}
                       <select
@@ -1415,15 +1473,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         ))}
                       </select>
                     </label>
-                  )}
-                  {number(
-                    'thickness',
-                    placeholder ? 'Placeholder height (mm)' : 'Stock thickness (mm)',
-                    0.5,
-                    placeholder ? 600 : 20,
-                    placeholder ? 0.1 : 0.01
-                  )}
-                  {!placeholder && (
+                    {number('thickness', 'Stock thickness (mm)', 0.5, 20, 0.01)}
                     <NumberField
                       label={t('Slot allowance for {stock} · {thickness} mm', {stock: t(p.stock), thickness: p.thickness})}
                       min={-0.4}
@@ -1434,9 +1484,35 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         if (v >= -0.4 && v <= 2) applyStockFit(p, v);
                       }}
                     />
-                  )}
+                  </>}
+                </SidebarSection>
+              )}
+              {step === 'Construction' && !assembly && (
+                <SidebarSection title="Actions">
                   <div className="scene-fields">
-                    {p.parent && !p.layer && (
+                    {p.kind === 'cylinder' && buttonSupport && (
+                      <button
+                        disabled={project.parts.length >= 60 || p.width > 593 || p.height > 593}
+                        onClick={() => {
+                          const ring = retainingRing(p, buttonSupport.part);
+                          change({...project, parts: [...project.parts, ring]});
+                          select(ring.id);
+                        }}
+                      >
+                        {t('Add retaining ring')}
+                      </button>
+                    )}
+                    {placeholder && (
+                      <button onClick={() => enterAssembly(p.id)}>{t('Edit placeholder')}</button>
+                    )}
+                    {!automatic && !placeholder && <button onClick={() => setJointEditor(true)}>{t('Edit joints')}</button>}
+                    {!placeholder && (
+                      <button onClick={() => setBending(true)}>
+                        {t(p.bend ? 'Edit bend…' : 'Bend panel…')}
+                      </button>
+                    )}
+                    {!placeholder && <button onClick={() => setSplitting(true)}>{t('Split panel…')}</button>}
+                    {(automatic || p.parent || placeholder) && !p.layer && (
                       <button disabled={project.parts.length >= 60} onClick={() => duplicate()}>
                         {t('Duplicate part')}
                       </button>
@@ -1446,26 +1522,64 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         {t('Create linked clone')}
                       </button>
                     )}
+                    {!placeholder && !p.layer && p.parent && (
+                      <button disabled={project.parts.length > 58} onClick={newStack}>
+                        {t('Build layers on this panel')}
+                      </button>
+                    )}
+                    {!p.layer && p.parent && project.parts.length < 60 && (
+                      <button
+                        onClick={() => {
+                          const result = groupMounted(project, p, t(p.name) + ' · ' + t('Assembly'));
+                          change(result.project);
+                          select(result.assembly.id);
+                        }}
+                      >
+                        {t('Group mounted branch')}
+                      </button>
+                    )}
                   </div>
-                  {!placeholder && !p.layer && p.parent && (
-                    <button disabled={project.parts.length > 58} onClick={() => newStack(true)}>
-                      {t('Build layers on this panel')}
-                    </button>
-                  )}
-                  {!p.layer && p.parent && project.parts.length < 60 && (
-                    <button
-                      onClick={() => {
-                        const result = groupMounted(project, p, t(p.name) + ' · ' + t('Assembly'));
-                        change(result.project);
-                        select(result.assembly.id);
-                      }}
-                    >
-                      {t('Group mounted branch')}
-                    </button>
-                  )}
+                  <div className="scene-fields" ref={setConstructionActions} />
                 </SidebarSection>
               )}
-              {step === 'Construction' && !assembly && !p.layer && (
+              {step === 'Construction' && freeTransform && (
+                <SidebarSection title="Position and rotation" initiallyOpen>
+                  {p.kind !== 'shelf' && (
+                    <label>
+                      {t('Position relative to')}
+                      <select value={positionParent(p) ?? ''} onChange={event => {
+                        const next = withParent(piece, event.target.value || null);
+                        if (next && next !== p) edit(next);
+                      }}>
+                        <option value="">{t('Scene origin')}</option>
+                        {project.parts.filter(q => q.id === positionParent(p) || canParent(q)).map(q => (
+                          <option key={q.id} value={q.id}>{t(q.name)}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <div className="scene-fields">
+                    {(['u', 'v', 'z', 'tiltX', 'tiltY', 'angle'] as const).map((axis, i) => {
+                      const moving = freePosition(p, model);
+                      const pose = moving.pose!;
+                      const maximum = i < 3 ? 600 : 360;
+                      const value = axis === 'u' || axis === 'v' || axis === 'angle' ? moving[axis] : pose[axis];
+                      return <div key={axis} ref={axis === 'z' ? distanceField : undefined}><NumberField
+                        label={t(['X (mm)', 'Y (mm)', 'Z (mm)', 'Rotate X (°)', 'Rotate Y (°)', 'Rotate Z (°)'][i])}
+                        min={-maximum} max={maximum} step={i < 3 ? 0.5 : 1} value={value}
+                        onChange={value => {
+                          if (Math.abs(value) > maximum) return;
+                          if (axis === 'u' || axis === 'v' || axis === 'angle') edit({...moving, [axis]: value});
+                          else edit({...moving, pose: {...pose, [axis]: value}});
+                        }} /></div>;
+                    })}
+                  </div>
+                </SidebarSection>
+              )}
+              {step === 'Construction' && automatic && !assembly && !placeholder && (
+                <OverlapControls project={project} model={model} part={p} update={change} />
+              )}
+              {step === 'Construction' && !assembly && !p.layer && (placeholder ? !!p.parent : !automatic || !!p.glue) && (
                 <SidebarSection title={placeholder ? 'Placement' : 'Attachment'}>
                   {p.parent ? (
                     <>
@@ -1477,7 +1591,10 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                           disabled={p.kind === 'shelf'}
                           onChange={(e) => {
                             const target = model.byId.get(e.target.value)!.part;
-                            edit({parent: target.id, u: 0, v: centerV(target.id), face: 1});
+                            if (p.pose) {
+                              const next = withParent(piece, target.id);
+                              if (next && next !== p) edit(next);
+                            } else edit({parent: target.id, u: 0, v: centerV(target.id), face: 1});
                           }}
                         >
                           {project.parts
@@ -1509,10 +1626,10 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                           </select>
                         </label>
                       )}
-                      {p.kind === 'cylinder' && (
+                      {p.kind === 'cylinder' && (buttonSupport || p.protrusion !== undefined) && (
                         <label className="mount-toggle">
                           <input type="checkbox" checked={p.protrusion !== undefined}
-                            onChange={e => edit({protrusion: e.target.checked ? Math.min(5, p.thickness) : undefined})} />
+                            onChange={e => edit({pose: undefined, protrusion: e.target.checked ? Math.min(5, p.thickness) : undefined})} />
                           {t('Mount through panel')}
                         </label>
                       )}
@@ -1637,7 +1754,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                           )}
                     </>
                   ) : (
-                    <p>{t('The base rests on the work surface. Select another part to place it.')}</p>
+                    !placeholder && <p>{t('The base rests on the work surface. Select another part to place it.')}</p>
                   )}
                 </SidebarSection>
               )}
@@ -1649,7 +1766,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   <button disabled={project.parts.length >= 60} onClick={() => setPicking('glue')}>
                     {t('Add glued shape')}
                   </button>
-                  <div className="scene-fields">
+                  {!automatic && <div className="scene-fields">
                     {(['box', 'cylinder'] as const).map((kind) => (
                       <button
                         key={kind}
@@ -1659,7 +1776,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         {t(kind === 'box' ? 'Add box placeholder' : 'Add cylinder placeholder')}
                       </button>
                     ))}
-                  </div>
+                  </div>}
                   {p.kind === 'panel' && (
                     <label>
                       {t('Shelf between walls')}
@@ -1821,7 +1938,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         <div key={side} className="veneer-face-action">
                           <button
                             type="button"
-                            disabled={!piece.veneerPaths.length}
+                            disabled={!panelFacePaths(piece, side).length}
                             title={label}
                             aria-label={label}
                             aria-describedby={'veneer-direction-' + side}

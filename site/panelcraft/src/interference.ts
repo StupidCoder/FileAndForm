@@ -5,14 +5,14 @@ import type {Part} from './model';
 
 type Solid = {part: Part; paths: Paths; world: Matrix4};
 const tolerance = 0.01; // Faces may touch at an organizer corner.
-function worldBox(s: Solid) {
+function worldBox(s: {paths: Paths; world: Matrix4; part: {thickness: number}}) {
   const b = bounds(s.paths);
   return new Box3(
     new Vector3(b.x, b.y, -s.part.thickness),
     new Vector3(b.x + b.w, b.y + b.h, 0)
   ).applyMatrix4(s.world);
 }
-function triangles(paths: Paths) {
+export function triangles(paths: Paths) {
   return components(paths).flatMap((rings) => {
     const loops = rings.map((r) => r.map((p) => new Vector2(p.X, p.Y)));
     const faces = ShapeUtils.triangulateShape(loops[0], loops.slice(1)),
@@ -101,4 +101,33 @@ export function interferences(pieces: Solid[]) {
       }
     }
   return found;
+}
+
+const sectionTriangles = new WeakMap<Paths, Vector2[][]>();
+
+// Intersect an extruded blank with a plane of constant Z in the target frame.
+export function solidSection(paths: Paths, transform: Matrix4, thickness: number, z: number): Paths {
+  const range = worldBox({paths, world: transform, part: {thickness}});
+  if (z <= range.min.z || z >= range.max.z) return [];
+  const mesh = sectionTriangles.get(paths) ?? triangles(paths);
+  sectionTriangles.set(paths, mesh);
+  const rings = mesh.flatMap(triangle => {
+    const points = [0, -thickness].flatMap(depth =>
+      triangle.map(p => new Vector3(p.x, p.y, depth).applyMatrix4(transform))
+    );
+    const section: Point[] = [];
+    for (let i = 0; i < 3; i++) {
+      const j = (i + 1) % 3;
+      for (const [a, b] of [[points[i], points[j]], [points[i + 3], points[j + 3]], [points[i], points[i + 3]]]) {
+        if (a.z === z) section.push({X: a.x, Y: a.y});
+        if (b.z === z) section.push({X: b.x, Y: b.y});
+        if ((a.z - z) * (b.z - z) >= 0) continue;
+        const at = (z - a.z) / (b.z - a.z);
+        section.push({X: a.x + at * (b.x - a.x), Y: a.y + at * (b.y - a.y)});
+      }
+    }
+    const hull = convexHull(section);
+    return hull.length >= 3 ? [hull] : [];
+  });
+  return boolean(rings);
 }

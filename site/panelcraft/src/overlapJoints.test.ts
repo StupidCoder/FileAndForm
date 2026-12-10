@@ -1,0 +1,165 @@
+import {describe, expect, it} from 'vitest';
+import {Vector2, Vector3} from 'three';
+import {translationSnaps} from './assemblyPlacement';
+import {bounds, boolean, components, localOutline, offset, rect} from '../../cutcharm/src/geometry';
+import {shapeLayer} from '../../cutcharm/src/model';
+import {compile, makePart, readProject, type Part, type Project} from './model';
+import {createWalls} from './walls';
+import {exportSvg} from './cutPages';
+import {panelFacePaths} from './panelInlays';
+import {createPanelShape} from './panelDesign';
+import {relativePose} from './position';
+
+const rectangle = [rect(0, 0, 1, 1)];
+const pose = (z = 0, tiltX = 0, tiltY = 0) => ({z, tiltX, tiltY});
+const scene = (parts: Part[]): Project => ({version: 1, stockFits: [], joinery: 'overlap', parts});
+
+describe('overlap construction', () => {
+  it('creates a joint only for overlap and exposes the interior and exterior differently', () => {
+    const floor = {...makePart('Floor', rectangle, 60, 40, null), pose: pose()};
+    const wall = {...makePart('Wall', rectangle, 60, 30, null), v: -20, pose: pose(-15, 90)};
+    const joined = compile(scene([floor, wall]));
+    const floorPiece = joined.byId.get(floor.id)!;
+    const wallPiece = joined.byId.get(wall.id)!;
+    expect(joined.overlaps).toHaveLength(1);
+    expect(joined.issues).toEqual([]);
+    expect(bounds(panelFacePaths(wallPiece, 'front')).h).toBe(30);
+    expect(bounds(panelFacePaths(wallPiece, 'back')).h).toBe(27);
+    expect(bounds(panelFacePaths(floorPiece, 'back')).h).toBe(37);
+    expect(bounds(panelFacePaths(floorPiece, 'front')).h).toBe(40);
+    expect(boolean(wallPiece.paths, wallPiece.designPaths, 'difference')).toEqual([]);
+    expect(boolean(floorPiece.paths, floorPiece.designPaths, 'difference')).toEqual([]);
+    const contact = compile(scene([floor, {...wall, pose: pose(-18, 90)}]));
+    expect(contact.overlaps).toHaveLength(0);
+    expect(contact.issues).toEqual([]);
+  });
+
+  it('keeps parenting independent of joints and retains a collision for an oblique overlap', () => {
+    const floor = {...makePart('Floor', rectangle, 60, 40, null), pose: pose()};
+    const wall = {...makePart('Wall', rectangle, 30, 30, floor.id), pose: pose(-12, 45)};
+    const previous = compile(scene([floor, wall]));
+    const moved = compile(scene([{...floor, u: 10}, wall]));
+    const worldPosition = (model: typeof previous) => new Vector3().setFromMatrixPosition(model.byId.get(wall.id)!.world);
+    expect(worldPosition(moved).x - worldPosition(previous).x).toBeCloseTo(10);
+    expect(previous.overlaps).toHaveLength(0);
+    expect(previous.issues.some(issue => issue.other === wall.id || issue.other === floor.id)).toBe(true);
+  });
+
+  it('reparents a rotated panel in place, then moves its descendants with its new parent', () => {
+    const parent = {...makePart('Parent', rectangle, 30, 20, null), u: 50, v: 10, angle: -33, pose: pose(-8, 24, 16)};
+    const child = {...makePart('Child', rectangle, 20, 15, null), u: 12, v: -16, angle: 61, pose: pose(-22, 40, -26)};
+    const leaf = {...makePart('Leaf', rectangle, 10, 10, child.id), u: 8, pose: pose(-15, 10, 4)};
+    const original = compile(scene([parent, child, leaf]));
+    const movedChild = {...child, ...relativePose(original.byId.get(child.id)!, original.byId.get(parent.id)),
+      parent: parent.id};
+    const reparented = compile(scene([parent, movedChild, leaf]));
+    for (const id of [child.id, leaf.id]) {
+      const expected = original.byId.get(id)!.world.elements;
+      reparented.byId.get(id)!.world.elements.forEach((value, i) => expect(value).toBeCloseTo(expected[i], 5));
+    }
+    const changed = compile(scene([{...parent, angle: 40, pose: pose(6, -30, 78)}, movedChild, leaf]));
+    const local = (model: typeof original) => model.byId.get(parent.id)!.world.clone().invert()
+      .multiply(model.byId.get(leaf.id)!.world).elements;
+    expect(changed.byId.get(leaf.id)!.world.elements).not.toEqual(reparented.byId.get(leaf.id)!.world.elements);
+    local(changed).forEach((value, i) => expect(value).toBeCloseTo(local(reparented)[i], 5));
+  });
+
+  it('snaps a move arrow from a partial overlap to a full-thickness joint', () => {
+    const floor = {...makePart('Floor', rectangle, 65, 42.25, null), u: 5.6, pose: pose(-0.09649104)};
+    const wall = {...makePart('Wall', rectangle, 65, 42.25, floor.id), u: -31.58177038,
+      pose: pose(-13.52932853, 0, 90)};
+    const model = compile(scene([floor, wall]));
+    expect(model.issues).toHaveLength(1);
+    expect(model.overlaps).toHaveLength(0);
+    const origin = new Vector3().setFromMatrixPosition(model.byId.get(wall.id)!.world);
+    const snap = translationSnaps(model, wall, new Set(), origin, 'X', p => new Vector2(p.x * 4, p.y * 4));
+    const result = snap(origin.clone().add(new Vector3(1.8, 0, 0)));
+    expect(result?.name).toBe('Floor');
+    expect(result!.position.x - floor.u).toBeCloseTo(-29.5);
+    expect(result!.position.y).toBeCloseTo(origin.y);
+    const aligned = compile(scene([floor, {...wall, u: result!.position.x - floor.u}]));
+    expect(aligned.overlaps).toHaveLength(1);
+    expect(aligned.issues).toEqual([]);
+  });
+
+  it('generates a reversible cross-lap and exposes disabled overlaps as collisions', () => {
+    const a = {...makePart('Divider A', rectangle, 60, 30, null), id: 'a', v: -1.5, pose: pose(-15, 90)};
+    const b = {...makePart('Divider B', rectangle, 60, 30, null), id: 'b', u: 1.5, angle: 90, pose: pose(-15, 90)};
+    const project = scene([a, b]);
+    const original = compile(project);
+    expect(original.overlaps[0]?.type).toBe('cross-lap');
+    expect(original.issues).toEqual([]);
+    const key = original.overlaps[0].key;
+    const flipped = compile({...project, overlapOverrides: {[key]: {flip: true}}});
+    expect(flipped.byId.get(a.id)!.paths).not.toEqual(original.byId.get(a.id)!.paths);
+    expect(flipped.issues).toEqual([]);
+    const disabled = compile({...project, overlapOverrides: {[key]: {disabled: true}}});
+    expect(disabled.overlaps).toEqual([]);
+    expect(disabled.issues).toHaveLength(1);
+  });
+
+  it.each([0, 5])('joins both bent wall seams on a heart with %s mm inset', inset => {
+    const outline = localOutline({...shapeLayer('heart'), size: 120, heartProfile: 'adjustable',
+      heartTipAngle: 90, heartSideCurvature: 0});
+    const box = bounds(outline);
+    const floor = {...makePart('Heart', outline, box.w, box.h, null), pose: pose()};
+    const project = scene([floor]);
+    const walls = createWalls(project, compile(project).pieces[0], 0, [], inset);
+    const model = compile(readProject(JSON.stringify(walls.project)));
+    const seams = model.overlaps.filter(joint => joint.a.part.bend && joint.b.part.bend);
+    expect(seams.map(joint => joint.type)).toEqual(['finger joint', 'finger joint']);
+    expect(model.issues).toEqual([]);
+    expect(seams.every(joint => joint.cuts.every(paths => paths.length > 0))).toBe(true);
+    for (const wall of model.pieces.filter(piece => piece.part.bend)) {
+      expect(components(wall.paths)).toHaveLength(1);
+      expect(wall.kerfs?.length ?? 0).toBeGreaterThan(0);
+    }
+    const disabled = compile({...walls.project, overlapOverrides: {[seams[0].key]: {disabled: true}}});
+    expect(disabled.overlaps).toHaveLength(2);
+    expect(disabled.issues).toHaveLength(1);
+  });
+
+  it('joins a fitted heart rim to the straight and bent sections despite a small alignment error', () => {
+    const outline = localOutline({...shapeLayer('heart'), size: 120, heartProfile: 'adjustable',
+      heartTipAngle: 90, heartSideCurvature: 0});
+    const box = bounds(outline);
+    const floor = {...makePart('Heart', outline, box.w, box.h, null), pose: pose()};
+    const project = scene([floor]);
+    const walls = createWalls(project, compile(project).pieces[0]);
+    const lid = {...makePart('Lid', outline, box.w, box.h, null), pose: pose(-35), u: 0.0215};
+    const hole = offset(outline, -8).map(ring => ring.map(({X, Y}) => ({
+      X: X - box.x - box.w / 2, Y: Y - box.y - box.h / 2,
+    })));
+    lid.design = [createPanelShape('Opening', hole, 'subtract')];
+    const aligned = compile({...project, parts: [...walls.project.parts, lid]});
+    const lidJoints = aligned.overlaps.filter(joint => joint.b.part.id === lid.id);
+    expect(lidJoints).toHaveLength(2);
+    expect(lidJoints.map(joint => joint.cuts[0].length)).toEqual([7, 7]);
+    expect(aligned.issues).toEqual([]);
+
+    const shifted = compile({...project, parts: [...walls.project.parts, {...lid, u: 0.5}]});
+    expect(shifted.issues.some(issue => issue.id === lid.id || issue.other === lid.id)).toBe(true);
+  });
+
+  it('generates box joints and follows an inset lid after save and reopen', () => {
+    const base = {...makePart('Floor', rectangle, 65, 42.25, null), pose: pose()};
+    const initial = scene([base]);
+    const walls = createWalls(initial, compile(initial).pieces[0]);
+    const lid = {...makePart('Lid', rectangle, 65, 42.25, base.id), pose: pose(-31)};
+    const project = {...walls.project, parts: [...walls.project.parts, lid]};
+    function at(z: number) {
+      return compile(readProject(JSON.stringify({...project, parts: project.parts.map(p => p === lid
+        ? {...p, pose: pose(z)} : p)})));
+    }
+    const saved = at(-31);
+    expect(saved.overlaps).toHaveLength(12);
+    expect(saved.issues).toEqual([]);
+    expect(saved.overlaps.filter(j => [j.a.part.id, j.b.part.id].includes(lid.id)).map(j => j.type))
+      .toEqual(Array(4).fill('tabs and slots'));
+    expect(exportSvg(at(-26))).not.toBe(exportSvg(saved));
+    const lifted = at(-48);
+    expect(lifted.overlaps).toHaveLength(8);
+    expect(lifted.issues).toEqual([]);
+    expect(exportSvg(at(-31))).toBe(exportSvg(saved));
+  });
+});

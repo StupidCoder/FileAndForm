@@ -1,3 +1,5 @@
+import {groundFrame, poseRotation} from './position';
+import {exposedFaces, overlapJoints, removeCutSlivers} from './overlapJoints';
 import {edgePattern, validEdgeJoints, type EdgeJoint} from './edgeJoints';
 import {
   panelBends,
@@ -140,12 +142,14 @@ export function primitivePaths(p: Primitive) {
   return movePaths([path], p.x, p.y, p.angle);
 }
 export interface Part {
+  pose?: {z: number; tiltX: number; tiltY: number};
   stockOffset?: {x: number; y: number};
   bend?: Bend;
   bendPlacement?: BendPlacement;
   mountJoint?: MountJoint;
   oppositeJoint?: MountJoint;
   inlays?: Partial<Record<'front' | 'back', InlayProject>>;
+  inlayOrigins?: Partial<Record<'front' | 'back', {x: number; y: number}>>;
   seams?: PuzzleSeam[];
   profileSource?: string;
   stack?: StackPattern;
@@ -181,7 +185,12 @@ export interface Part {
   tabWidth: number;
   tabOffset: number;
 }
+export const maxSceneNameLength = 75;
+
 export interface Project {
+  name?: string;
+  joinery?: 'overlap';
+  overlapOverrides?: Record<string, {disabled?: boolean; pitch?: number; flip?: boolean}>;
   joints?: PanelJoint[];
   edgeJoints?: EdgeJoint[];
   workArea?: WorkArea;
@@ -226,7 +235,7 @@ export function isPlaceholder(p: Part) {
   return p.kind === 'box' || p.kind === 'cylinder';
 }
 
-export function makePlaceholder(kind: 'box' | 'cylinder', parent: string) {
+export function makePlaceholder(kind: 'box' | 'cylinder', parent: string | null) {
   const shape = kind === 'box' ? rect(0, 0, 1, 1) : circle(1);
   const part = makePart(kind === 'box' ? 'Box placeholder' : 'Cylinder placeholder', [shape], 30, 30, parent);
   return {...part, kind, thickness: 20};
@@ -473,8 +482,8 @@ function nestedCabinet(): Project {
   return groupMounted(project, upper, 'Speaker module').project;
 }
 
-export function emptyScene(): Project {
-  return {version: 1, parts: [], stockFits: []};
+export function emptyScene(joinery?: Project['joinery']): Project {
+  return {version: 1, parts: [], stockFits: [], joinery};
 }
 
 export function example(
@@ -601,6 +610,15 @@ export function descendants(parts: Part[], id: string) {
   return found;
 }
 
+function validOverlapKey(key: string) {
+  try {
+    const ids = JSON.parse(key);
+    return Array.isArray(ids) && ids.length === 2 && ids.every(id => typeof id === 'string') &&
+      ids[0] !== ids[1] && pairKey(ids[0], ids[1]) === key;
+  } catch {
+    return false;
+  }
+}
 export const maxProjectSize = 64_000_000;
 export function readProject(text: string): Project {
   if (text.length > maxProjectSize) throw Error('Invalid scene file.');
@@ -608,6 +626,17 @@ export function readProject(text: string): Project {
   const num = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max;
   if (
     p?.version !== 1 ||
+    (p.name !== undefined && (typeof p.name !== 'string' || p.name.length > maxSceneNameLength)) ||
+    (p.joinery !== undefined && p.joinery !== 'overlap') ||
+    (p.overlapOverrides !== undefined && (
+      !p.overlapOverrides || typeof p.overlapOverrides !== 'object' || Array.isArray(p.overlapOverrides) ||
+      Object.keys(p.overlapOverrides).length > 1770 ||
+      Object.entries(p.overlapOverrides).some(([key, v]) => !validOverlapKey(key) || !v || typeof v !== 'object' ||
+        Array.isArray(v) ||
+        (v.disabled !== undefined && typeof v.disabled !== 'boolean') ||
+        (v.flip !== undefined && typeof v.flip !== 'boolean') ||
+        (v.pitch !== undefined && !num(v.pitch, 2, 600)))
+    )) ||
     (p.workArea !== undefined && !validWorkArea(p.workArea)) ||
     (p.allowance === undefined && p.stockFits === undefined) ||
     (p.allowance !== undefined && !num(p.allowance, -0.4, 2)) ||
@@ -619,6 +648,10 @@ export function readProject(text: string): Project {
     throw Error('Invalid scene file.');
   if (!p.parts.length) return migrateStockFits(p);
   for (const q of p.parts) {
+    if (q?.inlayOrigins !== undefined && (!q.inlayOrigins || typeof q.inlayOrigins !== 'object' ||
+      Array.isArray(q.inlayOrigins) || Object.entries(q.inlayOrigins).some(([side, point]) =>
+        !['front', 'back'].includes(side) || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))))
+      throw Error('Invalid scene file.');
     if (q?.inlays !== undefined) {
       if (
         !q.inlays ||
@@ -636,6 +669,8 @@ export function readProject(text: string): Project {
     if (q && q.owner === undefined) q.owner = null;
     if (
       !q ||
+      (q.pose !== undefined && (!q.pose || !num(q.pose.z, -600, 600) ||
+        !num(q.pose.tiltX, -360, 360) || !num(q.pose.tiltY, -360, 360))) ||
       (q.stockOffset !== undefined && (!q.stockOffset || !Number.isFinite(q.stockOffset.x) || !Number.isFinite(q.stockOffset.y))) ||
       (q.bendPlacement !== undefined && (!['panel', 'shelf'].includes(q.kind) || !validBendPlacement(q.bendPlacement))) ||
       (q.bend !== undefined && (!['panel', 'shelf'].includes(q.kind) || !validBend(q.bend))) ||
@@ -662,7 +697,7 @@ export function readProject(text: string): Project {
       !Object.hasOwn(finishes, q.stock) ||
       !['panel', 'shelf', 'box', 'cylinder', 'assembly'].includes(q.kind) ||
       !num(q.clearance, 0, 600) ||
-      (q.protrusion !== undefined && (q.kind !== 'cylinder' || !q.parent || !num(q.protrusion, 0, q.thickness))) ||
+      (q.protrusion !== undefined && (q.kind !== 'cylinder' || q.pose || !q.parent || !num(q.protrusion, 0, q.thickness))) ||
       !num(q.thickness, 0.5, isPlaceholder(q) ? 600 : 20) ||
       !num(q.width, 1, 600) ||
       !num(q.height, 1, 600) ||
@@ -730,13 +765,12 @@ export function readProject(text: string): Project {
     const b = bounds(q.paths);
     if (!b.w || !b.h) throw Error('Invalid scene file.');
   }
-  const roots = p.parts.filter((q) => q.kind !== 'assembly' && q.parent === null);
+  const roots = p.parts.filter((q) => q.kind !== 'assembly' && q.parent === null && !(isPlaceholder(q) && q.pose));
   const ids = new Map(p.parts.map((q) => [q.id, q]));
   if (
     ids.size !== p.parts.length ||
-    roots.length !== 1 ||
-    roots[0].kind !== 'panel' ||
-    roots[0].owner !== null
+    (p.joinery !== 'overlap' &&
+      (roots.length > 1 || (roots.length === 1 && roots[0].kind !== 'panel')))
   )
     throw Error('Invalid scene file.');
   for (const q of p.parts) {
@@ -815,7 +849,7 @@ export function outline(p: Part, span?: number) {
   return p.paths.map((r) =>
     r.map((v) => ({
       X: x + ((v.X - b.x) / b.w - 0.5) * p.width,
-      Y: y + ((v.Y - b.y) / b.h - (p.parent === null || p.flat || isPlaceholder(p) ? 0.5 : 1)) * p.height,
+      Y: y + ((v.Y - b.y) / b.h - (p.parent === null || p.pose || p.flat || isPlaceholder(p) ? 0.5 : 1)) * p.height,
     }))
   );
 }
@@ -840,6 +874,7 @@ export type Piece = {
   kerfs?: Paths;
   designPaths: Paths;
   veneerPaths: Paths;
+  exposedFaces?: {front: Paths; back: Paths};
   part: Part;
   paths: Paths;
   slots: Paths[];
@@ -896,7 +931,7 @@ export function compile(project: Project) {
     });
   const byId = new Map(nodes.map((p) => [p.part.id, p]));
   const pieces = nodes.filter((q) => q.part.kind !== 'assembly');
-  const ground = new Matrix4().makeRotationX(Math.PI / 2);
+  const ground = groundFrame();
   // A workplane can transmit several member joints into the same actual panel.
   function supportFor(p: Part) {
     let mounting = p.parent ? byId.get(p.parent) : undefined;
@@ -914,7 +949,10 @@ export function compile(project: Project) {
   }
   function position(child: Piece, parent?: Piece) {
     const p = child.part;
-    if (p.kind === 'assembly') {
+    if (p.pose) {
+      const local = poseRotation({pose: p.pose, angle: p.angle}).setPosition(p.u, p.v, p.pose.z);
+      child.world.multiplyMatrices(parent?.world ?? ground, local);
+    } else if (p.kind === 'assembly') {
       const local = new Matrix4().makeRotationZ((p.angle * Math.PI) / 180);
       if (p.face === -1) local.multiply(new Matrix4().makeRotationX(Math.PI));
       const surface = p.face === -1 ? -(supportFor(p)?.part.thickness ?? 0) : 0;
@@ -943,9 +981,11 @@ export function compile(project: Project) {
     child.paths = composePanel(outline(p, span), p.design, p.orderedDesign);
     child.designPaths = child.veneerPaths = child.paths;
   }
+  const automatic = project.joinery === 'overlap';
+  const overlaps = automatic ? overlapJoints(project, pieces) : [];
   const reservations = new Map<string, [number, number][]>();
   const oppositeReservations = new Map<string, [number, number][]>();
-  const resolvedJoints = (project.joints ?? []).map((joint) => {
+  const resolvedJoints = (automatic ? [] : project.joints ?? []).map((joint) => {
     const a = byId.get(joint.a)!,
       b = byId.get(joint.b)!;
     const contact = joint.wallEnd ? wallEndContact(a, b) : contactBetween(a, b);
@@ -969,7 +1009,7 @@ export function compile(project: Project) {
   const joints: {child: Piece; wall: Piece; slot: Paths}[] = [];
   for (const child of pieces) {
     const p = child.part;
-    if (!p.parent || isPlaceholder(p) || p.flat) continue;
+    if (automatic || !p.parent || isPlaceholder(p) || p.flat) continue;
     const wall = supportFor(p);
     if (!wall) {
       if (p.kind === 'shelf') issues.push({id: p.id, message: 'Mount the assembly to the first wall.'});
@@ -1070,7 +1110,26 @@ export function compile(project: Project) {
       } else pressFits.set(key, {a, b, cuts});
     }
   }
-  const edgePatterns = (project.edgeJoints ?? []).map(joint => {
+  const overlapCuts = new Map<Piece, {cut: Paths; kept: Paths}>();
+  for (const {key, a, b, cuts, nominal, kept} of overlaps) {
+    for (const [i, piece] of [a, b].entries()) {
+      const plan = overlapCuts.get(piece) ?? {cut: [], kept: []};
+      plan.cut.push(...cuts[i]);
+      plan.kept.push(...kept[i]);
+      overlapCuts.set(piece, plan);
+    }
+    const fit = pressFits.get(key);
+    if (fit) {
+      const first = fit.a === a ? 0 : 1;
+      fit.cuts[first].push(...nominal[0]);
+      fit.cuts[1 - first].push(...nominal[1]);
+    } else pressFits.set(key, {a, b, cuts: [[...nominal[0]], [...nominal[1]]]});
+  }
+  for (const [piece, {cut, kept}] of overlapCuts) {
+    piece.paths = removeCutSlivers(boolean(piece.paths, cut, 'difference'));
+    piece.tabs.push(...boolean(kept, piece.paths, 'intersection'));
+  }
+  const edgePatterns = (automatic ? [] : project.edgeJoints ?? []).map(joint => {
     const child = byId.get(joint.wall)!, wall = byId.get(joint.receiver)!;
     const pattern = edgePattern(project, child, wall, joint);
     if (!pattern) {
@@ -1314,7 +1373,7 @@ export function compile(project: Project) {
       // barrel there. Extra primitives have their own solids and still test the host.
       const parent = isPlaceholder(piece.part)
         ? rejectedOpeningHosts.get(piece)
-        : supportFor(piece.part)?.part.id;
+        : automatic ? null : supportFor(piece.part)?.part.id;
       return bendSolids({...piece, part: {...piece.part, parent: parent ?? null}});
     })
   )) {
@@ -1362,6 +1421,7 @@ export function compile(project: Project) {
       front: corrections.map((v) => v.front), back: corrections.map((v) => v.back)
     };
   }
+  if (automatic) exposedFaces(pieces);
   const splits = new Map<string, SplitResult>();
   for (const piece of pieces) {
     if (!piece.part.seams?.length) continue;
@@ -1378,6 +1438,7 @@ export function compile(project: Project) {
     splits,
     resolvedJoints,
     edgePatterns,
+    overlaps,
     reservations,
     oppositeReservations,
     workArea: project.workArea ?? defaultWorkArea,

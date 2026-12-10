@@ -99,7 +99,7 @@ async function checkBendSample(browser, origin) {
     await page.goto(origin + '/panelcraft/');
     await page.locator('input[type=file]').setInputFiles('public/panelcraft/bend-test.json');
     await page.getByRole('treeitem').filter({hasText: 'Bend test strip'}).locator('.tree-name').click();
-    await expandSection(page, 'Part properties');
+    await expandSection(page, 'Properties');
     const button = (name) => page.getByRole('button', {name, exact: true});
     await button('Bend side view').click();
     const center = async (control) => {
@@ -112,6 +112,7 @@ async function checkBendSample(browser, origin) {
       await page.mouse.down();
       await page.mouse.move(start.x+dx,start.y+dy,{steps:5});
     };
+    await expandSection(page, 'Actions');
     await button('Add bend').click();
     // Work in screen coordinates on the projected leading flat, as a user would.
     const station = await page.locator('.bend-section').evaluate(path => {
@@ -243,30 +244,116 @@ async function checkBendSample(browser, origin) {
     await page.close();
   }
 }
+async function checkPlaceholderPicker(browser, origin) {
+  const page = await browser.newPage({locale: 'en-US'});
+  try {
+    await page.goto(origin + '/panelcraft/');
+    const button = name => page.getByRole('button', {name, exact: true});
+    const field = name => page.getByLabel(name, {exact: true});
+    const picker = page.getByRole('dialog', {name: 'Add placeholder'});
+    await button('Add placeholder').click();
+    await expect(picker.getByRole('button', {name: 'Box'})).toBeVisible();
+    await expect(picker.getByRole('button', {name: 'Cylinder'})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picker).toHaveCount(0);
+    await expect(page.getByRole('treeitem')).toHaveCount(0);
+
+    await button('Add placeholder').click();
+    await picker.getByRole('button', {name: 'Box'}).click();
+    await expandSection(page, 'Properties');
+    await field('Name').fill('Mock enclosure');
+    await field('Width (mm)').fill('44');
+    await field('Depth (mm)').fill('23');
+    await field('Placeholder height (mm)').fill('18');
+
+    await button('Add Assembly').click();
+    await expandSection(page, 'Properties');
+    await field('Name').fill('Controls');
+    await button('Add placeholder').click();
+    await picker.getByRole('button', {name: 'Cylinder'}).click();
+    await expandSection(page, 'Properties');
+    await field('Diameter (mm)').fill('16');
+    await field('Z (mm)').fill('11');
+    await field('Rotate X (°)').fill('25');
+    await field('Rotate Y (°)').fill('-15');
+    await field('Rotate Z (°)').fill('45');
+    const transforms = page.getByRole('group', {name: 'Transform part'});
+    await transforms.getByRole('button', {name: 'Rotate'}).click();
+    await expect(transforms.getByRole('button', {name: 'Rotate'})).toHaveAttribute('aria-pressed', 'true');
+    const [file] = await Promise.all([page.waitForEvent('download'), button('Save project').click()]);
+    const saved = JSON.parse(await readFile(await file.path(), 'utf8'));
+    const [box, assembly, cylinder] = saved.parts;
+    assert.equal(box.parent, null);
+    assert.deepEqual([box.name, box.width, box.height, box.thickness], ['Mock enclosure', 44, 23, 18]);
+    assert.equal(cylinder.parent, assembly.id);
+    assert.equal(cylinder.owner, assembly.id);
+    assert.deepEqual([cylinder.width, cylinder.height, cylinder.angle], [16, 16, 45]);
+    assert.deepEqual(cylinder.pose, {z: 11, tiltX: 25, tiltY: -15});
+    await page.locator('input[type=file]').setInputFiles(await file.path());
+    await expect(page.getByRole('treeitem', {name: /Controls/})).toBeVisible();
+
+    await button('Add Part').click();
+    const shapes = page.getByRole('dialog', {name: 'Add shape'});
+    await shapes.getByRole('button', {name: 'Rectangle', exact: true}).click();
+    await shapes.getByRole('button', {name: 'Add region', exact: true}).click();
+    await expandSection(page, 'Properties');
+    await expect(field('Name')).toHaveValue('Rectangle');
+    await expandSection(page, 'Actions');
+    const actions = page.locator('.scene-sidebar details').filter({
+      has: page.locator('summary').getByText('Actions', {exact: true}),
+    });
+    for (const name of ['Duplicate part', 'Create linked clone', 'Bend panel…', 'Split panel…', 'Create walls', 'Add bend']) {
+      await expect(actions.getByRole('button', {name, exact: true})).toBeVisible();
+    }
+    await actions.getByRole('button', {name: 'Create walls', exact: true}).click();
+    await expect(field('Wall inset (mm)')).toBeVisible();
+    await button('Cancel').click();
+    await actions.getByRole('button', {name: 'Add bend', exact: true}).click();
+    await expect(button('Cancel bend')).toBeVisible();
+    await button('Cancel bend').click();
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkEmptyScene(page) {
   const button = (name) => page.getByRole('button', {name, exact: true});
   const rows = page.getByRole('treeitem');
   const field = (name) => page.getByLabel(name, {exact: true});
   const dialog = page.getByRole('dialog');
   await expect(rows).toHaveCount(0);
-  await expect(button('Add base shape…')).toBeVisible();
+  await expect(button('Add Part')).toBeVisible();
   await expect(page.getByRole('tab', {name: 'Cut layout'})).toBeDisabled();
   await button('New project').click();
   await expect(dialog).toHaveCount(0);
-  await button('Add base shape…').click();
+  await button('Add Part').click();
   await dialog.getByRole('button', {name: 'Close', exact: true}).click();
   await expect(rows).toHaveCount(0);
   const [file] = await Promise.all([page.waitForEvent('download'), button('Save project').click()]);
   const emptyFile = await file.path();
-  assert.deepEqual(JSON.parse(await readFile(emptyFile, 'utf8')).parts, []);
+  const empty = JSON.parse(await readFile(emptyFile, 'utf8'));
+  assert.deepEqual(empty.parts, []);
+  assert.equal(empty.joinery, 'overlap');
+  assert.equal(file.suggestedFilename(), 'scene.panelcraft.json');
+  await field('Scene name').fill('Heart box / prototype');
+  const [named] = await Promise.all([page.waitForEvent('download'), button('Save project').click()]);
+  assert.equal(named.suggestedFilename(), 'Heart box - prototype.panelcraft.json');
+  const namedFile = await named.path();
+  assert.equal(JSON.parse(await readFile(namedFile, 'utf8')).name, 'Heart box / prototype');
+  await button('New project').click();
+  await expect(field('Scene name')).toHaveValue('');
+  await page.locator('input[type=file]').setInputFiles(namedFile);
+  await expect(field('Scene name')).toHaveValue('Heart box / prototype');
+  await page.locator('input[type=file]').setInputFiles(emptyFile);
+  await expect(field('Scene name')).toHaveValue('');
 
-  await button('Add base shape…').click();
+  await button('Add Part').click();
   await dialog.getByRole('button', {name: 'Gear', exact: true}).click();
   await dialog.getByRole('button', {name: 'Add region', exact: true}).click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Gear');
   await button('Undo').click();
-  await expect(button('Add base shape…')).toBeVisible();
+  await expect(button('Add Part')).toBeVisible();
   await button('Redo').click();
   await button('Delete Gear').click();
   await expect(rows).toHaveCount(0);
@@ -289,10 +376,11 @@ async function checkEmptyScene(page) {
   await expect(dialog).toHaveCount(0);
   // Open a populated file to check the saved-project path, too.
   await openExample(page, 'Empty base');
-  await expect(page.getByRole('tab')).toHaveText(['Construction', 'Design', 'Cut layout']);
+  await expect(button('Try overlap joinery')).toHaveCount(0);
+  await expect(page.getByRole('tab')).toHaveText(['Construction', 'Design', 'Verification', 'Cut layout']);
   await expect(page.locator('.scene-sidebar > details[open] > summary')).toHaveText(['Scene parts']);
   await expect(page.getByRole('navigation', {name: 'Assembly path'})).toHaveCount(0);
-  await expandSection(page, 'Part properties');
+  await expandSection(page, 'Properties');
   const treeHeading = page.locator('summary').filter({hasText: 'Scene parts'});
   await treeHeading.focus();
   await treeHeading.press('Enter');
@@ -305,11 +393,19 @@ async function checkEmptyScene(page) {
   await button('New project').click();
   await expect(dialog).toHaveCount(0);
   await expect(rows).toHaveCount(0);
-  await button('Add base shape…').click();
+  await button('Add Part').click();
   await dialog.getByRole('button', {name: 'Gear', exact: true}).click();
   await dialog.getByRole('button', {name: 'Add region', exact: true}).click();
   await field('Width (mm)').fill('120');
   await field('Depth (mm)').fill('120');
+  const [gearFile] = await Promise.all([page.waitForEvent('download'), button('Save project').click()]);
+  const gear = JSON.parse(await readFile(await gearFile.path(), 'utf8'));
+  // Keep the mounted-placeholder regression test on its original placement model.
+  delete gear.joinery;
+  delete gear.parts[0].pose;
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'mounted-gear.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(gear)),
+  });
   await expandSection(page, 'Mount on panel');
   await button('Add box placeholder').click();
   await expandSection(page, 'Placement');
@@ -340,7 +436,7 @@ async function checkEmptyScene(page) {
   assert.deepEqual(await top.boundingBox(), before);
   await page.mouse.up();
   await page.locator('input[type=file]').setInputFiles(emptyFile);
-  await expect(button('Add base shape…')).toBeVisible();
+  await expect(button('Add Part')).toBeVisible();
   await page.reload();
   await expect(rows).toHaveCount(0);
   await field('Viewport layout').selectOption('Four views');
@@ -510,6 +606,7 @@ async function checkAssemblyPlacement(page) {
   await setViewToggle(page, 'Snap', true);
 
   // Moving a single tab handle pins it. Cancel leaves the saved project untouched.
+  await expandSection(page, 'Actions');
   await page.getByRole('button', {name: 'Edit joints', exact: true}).click();
   const joints = page.getByRole('dialog', {name: 'Edit joints'});
   await joints.getByLabel('Panel', {exact: true}).selectOption({label: 'Long wall'});
@@ -529,7 +626,7 @@ async function checkAssemblyPlacement(page) {
   await openExample(page, 'Nested cabinet');
   await page.getByRole('treeitem').filter({hasText: 'Electronics module'}).dblclick();
   await page.getByRole('treeitem').filter({hasText: 'HDD cage'}).click();
-  await expandSection(page, 'Assembly');
+  await expandSection(page, 'Attachment');
   const before = await field('Rotation (°)').inputValue();
   const handle = await rotate.boundingBox();
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
@@ -557,6 +654,7 @@ try {
     .toBe(1260);
   await card.click();
   await expect(page).toHaveURL(/\/panelcraft\/$/);
+  await checkPlaceholderPicker(browser, origin);
   await checkEmptyScene(page);
   await checkTreeMoves(page);
   await checkAssemblyPlacement(page);
@@ -579,7 +677,8 @@ try {
   assert.notDeepEqual(await sideCanvas.screenshot(), hiddenWall);
   await sideCanvas.click({position: wallPoint});
   await expect(member('Right wall')).not.toHaveAttribute('aria-selected', 'true');
-  await button('Show Right wall').click();
+  await button('Isolate Right wall').click();
+  await button('End isolation for Right wall').click();
   await setViewToggle(page, 'Show hidden parts translucently', false);
   const speakerRow = member('Speaker module');
   await speakerRow.dblclick();
@@ -593,19 +692,22 @@ try {
   await expect(member('Hard drive')).toContainText('Placeholder');
   await button('Hide Hard drive').click();
   await button('Hide Electronics module').click();
-  await expect(button('Show HDD cage')).toBeDisabled();
-  await expect(button('Show Hard drive')).toBeDisabled();
+  await expect(button('Isolate HDD cage')).toBeDisabled();
+  await expect(button('Isolate Hard drive')).toBeDisabled();
   await setViewToggle(page, 'Show hidden parts translucently', true);
   await expect(button('Hide Left wall')).toBeEnabled();
-  await button('Show Electronics module').click();
+  await button('Isolate Electronics module').click();
+  await button('End isolation for Electronics module').click();
   await expect(button('Hide HDD cage')).toBeEnabled();
-  await expect(button('Show Hard drive')).toBeEnabled();
-  await button('Show Hard drive').click();
+  await expect(button('Isolate Hard drive')).toBeEnabled();
+  await button('Isolate Hard drive').click();
+  await button('End isolation for Hard drive').click();
   await setViewToggle(page, 'Show hidden parts translucently', false);
   await button('Delete HDD cage and its contents').click();
   await expect(cageRow).toHaveCount(0);
   await button('Undo').click();
   await expect(member('Hard drive')).toBeVisible();
+  await member('Base').click();
   await cageRow.press('ArrowLeft');
   await expect(member('Hard drive')).toHaveCount(0);
   await moduleRow.locator('.tree-disclosure').click();
@@ -658,20 +760,23 @@ try {
   await member('Base').click();
   const createActions = page.getByRole('group', {name: 'Scene parts', exact: true});
   await expect(createActions.getByRole('button', {name: 'Join', exact: true})).toBeVisible();
-  for (const name of ['Add part…', 'New sub-assembly', 'New layered panel']) {
+  for (const name of ['Add Part', 'Add Assembly', 'Add placeholder']) {
     await expect(createActions.getByRole('button', {name, exact: true})).toHaveAttribute('title', name);
   }
-  await button('New sub-assembly').click();
-  await page.getByLabel('Assembly name').fill('Spare cradle');
-  await button('Create assembly').click();
+  await button('Add Assembly').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('[role=treeitem][aria-selected=true] .tree-name')).toHaveText('Assembly');
+  await expandSection(page, 'Properties');
+  await page.getByRole('textbox', {name: 'Name', exact: true}).fill('Spare cradle');
   await expect(member('Spare cradle')).toHaveAttribute('aria-selected', 'true');
-  await button('Add part…').click();
+  await button('Add Part').click();
   const shapeDialog = page.getByRole('dialog', {name: 'Add shape'});
   await shapeDialog.getByRole('button', {name: 'Star', exact: true}).click();
   await shapeDialog.getByRole('button', {name: 'Add region', exact: true}).click();
   await expect(page.getByLabel('Panel mounting')).toHaveValue('flat');
   await page.getByLabel('Panel mounting').selectOption('tab');
   await member('Spare cradle').click();
+  await expandSection(page, 'Attachment');
   await page.getByLabel('Enclosing assembly').selectOption({label: 'Electronics module'});
   await page.getByLabel('Mount assembly on').selectOption({label: 'Electronics shelf'});
   await expect(moduleRow).toHaveAttribute('aria-expanded', 'true');
@@ -756,6 +861,7 @@ try {
   // Clone the left wall, attach it elsewhere, then edit its shared profile and detach it.
   const sceneRow = (name) => page.getByRole('treeitem').filter({has: page.getByText(name, {exact: true})});
   await sceneRow('Left wall').click();
+  await expandSection(page, 'Actions');
   await button('Create linked clone').click();
   await page.getByLabel('Name', {exact: true}).fill('Spare side');
   await page.getByLabel('Support', {exact: true}).selectOption({label: 'Right wall'});
@@ -813,7 +919,7 @@ try {
   const large = await top.boundingBox();
   await top.click({position: {x: large.width * 0.54, y: large.height * 0.59}});
   await expect(page.getByRole('button', {name: 'Cancel placement'})).toHaveCount(0);
-  await page.getByRole('button', {name: 'Add part…', exact: true}).click();
+  await page.getByRole('button', {name: 'Add Part', exact: true}).click();
   const picker = page.getByRole('dialog', {name: 'Add shape'});
   await picker.getByRole('button', {name: 'Star', exact: true}).click();
   await picker.getByRole('button', {name: 'Add region', exact: true}).click();
@@ -926,7 +1032,7 @@ try {
     await picker.getByRole('button', {name: 'Add region', exact: true}).click();
   }
   await expect(page.getByRole('tree', {name: 'Scene parts'})).toHaveCount(0);
-  await expect(button('New sub-assembly')).toHaveCount(0);
+  await expect(button('Add Assembly')).toHaveCount(0);
   const rows = page.locator('.design-shapes li');
   await expect(rows).toHaveCount(1);
   await field('Shape X (mm)').fill('7');
@@ -1085,9 +1191,15 @@ try {
   ]);
   assert.match(await readFile(await curveScore.path(), 'utf8'), /Score back/);
   await tab('Construction').click();
-  await button('New layered panel').click();
+  await openExample(page, 'Organizer');
+  const attachedPanel = page.getByRole('treeitem').nth(1);
+  const attachedName = await attachedPanel.locator('.tree-name').textContent();
+  await attachedPanel.click();
+  await expandSection(page, 'Properties');
+  await expandSection(page, 'Actions');
+  await button('Build layers on this panel').click();
   await expect(layerOrder.locator('option')).toHaveCount(2);
-  await expect(member('Layered panel').first()).toHaveAttribute('aria-expanded', 'true');
+  await expect(member(attachedName + ' · Layered panel')).toHaveAttribute('aria-expanded', 'true');
   await openExample(page, 'Organizer');
   await tab('Cut layout').click();
   const svg = (await downloadPages()).join('');
@@ -1102,6 +1214,7 @@ try {
   await expect(tab('Construction')).toHaveAttribute('aria-selected', 'true');
   await openExample(page, 'Cabinet shelves');
   await sceneRow('Left wall').click();
+  await expandSection(page, 'Actions');
   await button('Split panel…').click();
   const splitDialog = page.getByRole('dialog', {name: 'Split panel · Left wall'});
   await splitDialog.getByRole('button', {name: 'Add puzzle seam'}).click();
@@ -1180,7 +1293,7 @@ try {
     .filter({has: mobile.getByText('Left wall', {exact: true})})
     .locator('.tree-name')
     .click();
-  await expandSection(mobile, 'Part properties');
+  await expandSection(mobile, 'Actions');
   await mobile.getByRole('button', {name: 'Split panel…'}).click();
   const mobileSplit = mobile.getByRole('dialog', {name: 'Split panel · Left wall'});
   await expect(mobileSplit.locator('svg').first()).toBeVisible();

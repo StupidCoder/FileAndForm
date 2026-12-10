@@ -1,5 +1,5 @@
 import {AxisGrip, type AxisTool} from './AxisGrip';
-import {faceDistanceStops} from './faceDistance';
+import {faceDistanceStops, wallHeightStops} from './faceDistance';
 import {assemblyHeight, createWalls, resizeAssemblyHeight} from './walls';
 import {compile, type Project} from './model';
 import {ProjectButton} from '../../shared/ProjectButton';
@@ -10,15 +10,18 @@ import {panelBends, bendRange, type Bend} from './bends';
 import {bendGeometry} from './bendGeometry';
 import {bendStations, divideEdge, facePaths, foldedPoint} from './bends';
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
 import * as T from 'three';
+import {TransformControls} from 'three/examples/jsm/controls/TransformControls.js';
+import {canTransformFreely, relativePose} from './position';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {veneerGeometry, veneerImage} from './veneerPreview';
 import {bounds as pathBounds, components} from '../../cutcharm/src/geometry';
-import type {PanelSide} from './panelInlays';
+import {faceDesignOffset, panelFacePaths, type PanelSide} from './panelInlays';
 import {faceNormal} from './veneerFaces';
 import {installResizeHandles} from './resizeHandles';
 import {resizeGrips, type AssemblyEdit} from './assemblyResize';
-import {arrowDelta, limitPosition, mountingFrame, placementSnaps, rotationStops} from './assemblyPlacement';
+import {arrowDelta, limitPosition, mountingFrame, placementSnaps, rotationStops, translationSnaps} from './assemblyPlacement';
 import {finishes, isPlaceholder, memberAtScope, positionParent, type Scene} from './model';
 import {t} from './i18n';
 import {stockTexture} from '../../shared/stock-texture';
@@ -28,9 +31,11 @@ type View = (typeof views)[number] | 'Bend side view';
 type Placement = {parent: string; u: number; v: number; face: 1 | -1};
 type Actions = {
   selected: string;
+  inspectOnly?: boolean;
   joinTarget?: string;
-  onSelectJoinTarget: (id: string) => void;
+  onSelectJoinTarget?: (id: string) => void;
   axisTool?: AxisTool;
+  transformMode?: 'translate' | 'rotate' | 'resize';
   previewWalls?: boolean;
   previewSide?: PanelSide;
   bendTools: BendTools;
@@ -50,7 +55,8 @@ function drawing(
   scope: string | null,
   hidden: Set<string>,
   translucent: boolean,
-  showInlays: boolean
+  showInlays: boolean,
+  showAllPieces = false
 ) {
   const repaints = new Set<() => void>();
   let disposed = false;
@@ -64,6 +70,7 @@ function drawing(
   const resources: {dispose: () => void}[] = [];
   const collisions = new Set(model.issues.flatMap((issue) => (issue.other ? [issue.id, issue.other] : [])));
   const focusBox = new T.Box3();
+  const guideParts = new Map<string, {group: T.Group; face: T.MeshStandardMaterial; edge: T.MeshStandardMaterial; origin: T.Vector3; stock: string; bounds: T.Box3}>();
   const panelFaces = new Map<string, {group: T.Group; center: T.Vector3; normal: T.Vector3; size: number}>();
 
   for (const {part, paths, veneerPaths, world, scores, kerfs} of model.solids) {
@@ -79,7 +86,7 @@ function drawing(
       color: new T.Color(color).multiplyScalar(0.5),
       roughness: 1,
     });
-    const pickId = concealed ? undefined : memberAtScope(model.byId, part.id, scope);
+    const pickId = concealed ? undefined : showAllPieces ? part.id : memberAtScope(model.byId, part.id, scope);
     if (pickId === part.id && !placeholder && veneerPaths.length) {
       const b = pathBounds(veneerPaths);
       const center = new T.Vector3(b.x + b.w / 2, b.y + b.h / 2, -part.thickness / 2);
@@ -114,10 +121,12 @@ function drawing(
     if (showInlays && part.inlays && !placeholder) {
       for (const side of ['front', 'back'] as const) {
         const design = part.inlays[side];
-        if (!design || !veneerPaths.length) continue;
+        const panel = model.byId.get(part.id)!;
+        const surface = panelFacePaths(panel, side);
+        if (!design || !surface.length) continue;
         const correction = model.byId.get(part.id)?.wrapCorrection?.[side];
-        const developed = facePaths(veneerPaths, part.bend, part.thickness, side === 'front', correction);
-        const geo = veneerGeometry(veneerPaths, side, part.thickness, part.bend, correction);
+        const developed = facePaths(surface, part.bend, part.thickness, side === 'front', correction);
+        const geo = veneerGeometry(surface, side, part.thickness, part.bend, correction);
         const material = new T.MeshStandardMaterial({
           color: design.base.color,
           // Keep the finish in front of the panel and flush tab ends at oblique angles.
@@ -133,7 +142,7 @@ function drawing(
         mesh.userData = {id: part.id, pickId, veneer: true};
         group.add(mesh);
         resources.push(geo, material);
-        void veneerImage(design, developed, side)
+        void veneerImage(design, developed, side, faceDesignOffset(panel, side, developed))
           .then((image) => {
             if (disposed) return;
             const map = new T.CanvasTexture(image);
@@ -181,6 +190,10 @@ function drawing(
       group.add(ink);
     }
     if (pickId) focusBox.expandByObject(group);
+    if (showAllPieces) guideParts.set(part.id, {
+      group, face, edge, origin: group.position.clone(), stock: finishes[part.stock],
+      bounds: new T.Box3().setFromObject(group),
+    });
   }
   const box = focusBox.isEmpty() ? new T.Box3().setFromObject(wood) : focusBox;
   if (box.isEmpty()) box.setFromCenterAndSize(new T.Vector3(), new T.Vector3(150, 0, 100));
@@ -193,6 +206,7 @@ function drawing(
     scene,
     repaints,
     panelFaces,
+    guideParts,
     bounds: new T.Box3().setFromObject(wood).getBoundingSphere(new T.Sphere()),
     wood,
     box,
@@ -216,16 +230,20 @@ function ViewPane({
   art,
   actions,
   focus,
+  framing,
   expand,
   expanded,
+  toggleRotation,
 }: {
   view: View;
   model: Scene;
   art: Drawing;
   actions: Actions;
   focus: number;
+  framing?: T.Box3;
   expand: () => void;
   expanded: boolean;
+  toggleRotation?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const heightOverlay = useRef<HTMLDivElement>(null);
@@ -236,19 +254,19 @@ function ViewPane({
   const lever = useRef<HTMLDivElement>(null);
   const rotateButton = useRef<HTMLButtonElement>(null);
   const [feedback, setFeedback] = useState('');
-  const current = useRef({model, art, actions});
+  const current = useRef({model, art, actions, framing});
   const repaint = useRef<() => void>(() => {}),
     fit = useRef<() => void>(() => {});
   const [unavailable, setUnavailable] = useState(false);
   useLayoutEffect(() => {
-    current.current = {model, art, actions};
+    current.current = {model, art, actions, framing};
     const draw = () => repaint.current();
     draw();
     art.repaints.add(draw);
     return () => {
       art.repaints.delete(draw);
     };
-  }, [model, art, actions]);
+  }, [model, art, actions, framing]);
   useEffect(() => {
     const el = host.current!;
     let renderer: T.WebGLRenderer;
@@ -269,6 +287,134 @@ function ViewPane({
       ? new T.PerspectiveCamera(36, 1, 0.1, 12000)
       : new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 12000);
     const controls = new OrbitControls(camera, canvas);
+    // Pointer handling is shared with selection and orbit, so the control
+    // uses a detached event surface and receives normalized pointers below.
+    const gizmo = new TransformControls(camera, document.createElement('div'));
+    const pivot = new T.Object3D();
+    const helper = gizmo.getHelper();
+    // Every pane has its own camera and hit targets. Draw its gizmo separately
+    // from the construction scene, which all panes share.
+    const gizmoScene = new T.Scene();
+    gizmoScene.add(pivot, helper);
+    const pivotOffset = new T.Vector3();
+    let gizmoGesture: {
+      pointer: number;
+      id: string;
+      cameraEnabled: boolean;
+      initial: T.Quaternion;
+      snap?: ReturnType<typeof translationSnaps>;
+    } | undefined;
+    gizmo.setSize(0.82);
+    gizmo.setSpace('world');
+
+    function gizmoPointer(event: PointerEvent) {
+      const box = canvas.getBoundingClientRect();
+      // TransformControls' detached pointer interface takes normalized coordinates.
+      return {
+        x: ((event.clientX - box.left) / box.width) * 2 - 1,
+        y: 1 - ((event.clientY - box.top) / box.height) * 2,
+        button: event.button,
+      } as unknown as PointerEvent;
+    }
+    function syncGizmo() {
+      const {actions} = current.current;
+      const mode = actions.transformMode;
+      const piece = editableSelection(true);
+      const visible = !!piece && canTransformFreely(piece.part) && !!mode && mode !== 'resize' &&
+        !actions.bendTools.editing && !actions.bendTools.draft && !actions.bendTools.placing;
+      if (!visible && !gizmoGesture) {
+        gizmo.detach();
+        delete canvas.dataset.transformAxis;
+        return;
+      }
+      if (!piece) return;
+      if (!gizmoGesture) {
+        if (mode === 'translate' || mode === 'rotate') gizmo.setMode(mode);
+        const box = pathBounds(piece.designPaths);
+        pivotOffset.set(box.x + box.w / 2, box.y + box.h / 2, -piece.part.thickness / 2);
+        if (piece.part.kind === 'assembly') pivotOffset.set(0, 0, 0);
+        piece.world.decompose(pivot.position, pivot.quaternion, pivot.scale);
+        pivot.position.copy(pivotOffset.clone().applyMatrix4(piece.world));
+      }
+      if (gizmo.object !== pivot) gizmo.attach(pivot);
+    }
+    function startGizmo(event: PointerEvent) {
+      const piece = editableSelection(true);
+      if (!piece || !gizmo.object || event.button !== 0 || event.shiftKey) return false;
+      const pointer = gizmoPointer(event);
+      gizmo.pointerHover(pointer);
+      if (!gizmo.axis) return false;
+      helper.updateMatrixWorld(true);
+      gizmo.pointerDown(pointer);
+      if (!gizmo.dragging) return false;
+      const {actions, model} = current.current;
+      gizmoGesture = {
+        id: piece.part.id, pointer: event.pointerId, cameraEnabled: controls.enabled, initial: pivot.quaternion.clone(),
+        snap: gizmo.getMode() === 'translate' && actions.snap
+          ? translationSnaps(model, piece.part, actions.hidden, pivot.position.clone(),
+            gizmo.axis === 'E' ? 'XYZ' : (gizmo.axis ?? ''), screen)
+          : undefined,
+      };
+      controls.enabled = false;
+      canvas.focus({preventScroll: true});
+      canvas.setPointerCapture(event.pointerId);
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      return true;
+    }
+    function moveGizmo(event: PointerEvent) {
+      if (!gizmo.object) return false;
+      const pointer = gizmoPointer(event);
+      if (!gizmoGesture) {
+        gizmo.pointerHover(pointer);
+        canvas.dataset.transformAxis = gizmo.axis ?? '';
+        render();
+        return false;
+      }
+      if (gizmoGesture.pointer !== event.pointerId) return false;
+      const {actions, model} = current.current;
+      const piece = model.byId.get(gizmoGesture.id)!;
+      gizmo.pointerMove(pointer);
+      const rotating = gizmo.getMode() === 'rotate';
+      const snapped = !event.altKey && gizmoGesture.snap?.(pivot.position);
+      if (snapped) pivot.position.copy(snapped.position);
+      if (!rotating) setFeedback(snapped ? t('Snapped to {name}', {name: t(snapped.name)}) : '');
+      if (rotating && actions.snap && !event.altKey) {
+        const initial = gizmoGesture.initial;
+        const delta = pivot.quaternion.clone().multiply(initial.clone().invert());
+        const angle = 2 * Math.atan2(Math.hypot(delta.x, delta.y, delta.z), delta.w);
+        const step = Math.PI / 4;
+        const snapped = Math.round(angle / step) * step;
+        if (Math.abs(snapped - angle) < T.MathUtils.degToRad(3) && Math.abs(Math.sin(angle / 2)) > 1e-8) {
+          const axis = new T.Vector3(delta.x, delta.y, delta.z).normalize();
+          pivot.quaternion.setFromAxisAngle(axis, snapped).multiply(initial);
+        }
+      }
+      pivot.updateMatrixWorld(true);
+      const world = pivot.matrixWorld.clone().multiply(
+        new T.Matrix4().makeTranslation(-pivotOffset.x, -pivotOffset.y, -pivotOffset.z)
+      );
+      const change = relativePose({...piece, world},
+        model.byId.get(positionParent(piece.part) ?? ''));
+      if (Math.max(Math.abs(change.u), Math.abs(change.v), Math.abs(change.pose!.z)) <= 600) {
+        const fields = rotating || !piece.part.pose
+          ? change
+          : {u: change.u, v: change.v, pose: {...piece.part.pose, z: change.pose!.z}};
+        actions.onTransform(piece.part.id, fields, true);
+      }
+      return true;
+    }
+    function finishGizmo(commit: boolean) {
+      if (!gizmoGesture) return false;
+      controls.enabled = gizmoGesture.cameraEnabled;
+      gizmoGesture = undefined;
+      gizmo.pointerUp(null);
+      delete canvas.dataset.transformAxis;
+      setFeedback('');
+      current.current.actions.onFinish(commit);
+      render();
+      return true;
+    }
     controls.enableRotate = orbit;
     controls.enableZoom = true;
     controls.minDistance = 2;
@@ -305,12 +451,13 @@ function ViewPane({
       const piece = model.byId.get(actions.selected);
       if (
         !piece ||
+        actions.inspectOnly ||
         actions.previewWalls ||
         actions.placing ||
         actions.hidden.has(actions.selected) ||
         piece.part.owner !== actions.scope ||
         piece.part.layer ||
-        (!includeBase && !piece.part.parent && piece.part.kind !== 'assembly')
+        (!includeBase && !piece.part.parent && !piece.part.pose && piece.part.kind !== 'assembly')
       )
         return;
       return piece;
@@ -355,7 +502,7 @@ function ViewPane({
           : p;
       },
       () => current.current,
-      () => !!drag || !!rotation,
+      () => !!drag || !!rotation || !!gizmoGesture,
       setFeedback
     );
     const bendHandles = installBendHandles(
@@ -410,6 +557,7 @@ function ViewPane({
       const piece = editableSelection();
       arm.hidden =
         !piece ||
+        (canTransformFreely(piece.part) && !!current.current.actions.transformMode) ||
         !!current.current.actions.bendTools.placing ||
         current.current.actions.bendTools.editing ||
         !!current.current.actions.bendTools.draft;
@@ -463,7 +611,14 @@ function ViewPane({
         else label = t(facing > 0 ? 'Front face toward you' : 'Back face toward you');
       }
       if (faceLabel.current && faceLabel.current.textContent !== label) faceLabel.current.textContent = label;
+      syncGizmo();
       renderer.render(scene, camera);
+      if (gizmo.object) {
+        renderer.autoClear = false;
+        renderer.clearDepth();
+        renderer.render(gizmoScene, camera);
+        renderer.autoClear = true;
+      }
       renderHandle();
     };
     repaint.current = render;
@@ -483,7 +638,7 @@ function ViewPane({
       render();
     }
     fit.current = () => {
-      const b = current.current.art.box,
+      const b = current.current.framing ?? current.current.art.box,
         center = b.getCenter(new T.Vector3()),
         size = b.getSize(new T.Vector3());
       const aspect = Math.max(0.1, el.clientWidth / Math.max(1, el.clientHeight));
@@ -597,6 +752,10 @@ function ViewPane({
       if (current.current.actions.previewWalls) return;
       if (e.key === 'Escape' && (bendHandles.cancel() || handles.cancel())) return;
       if (handles.busy() || bendHandles.busy()) return;
+      if (e.key === 'Escape' && finishGizmo(false)) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === 'Escape' && (drag || rotation)) {
         const handle = rotation ? knob : canvas,
           pointer = (rotation ?? drag)!.pointer;
@@ -678,10 +837,15 @@ function ViewPane({
       if (range && station > range.low + 0.001 && station < range.high - 0.001) return station;
     }
     function leave() {
+      if (gizmo.object && !gizmoGesture && gizmo.axis) {
+        gizmo.axis = null;
+        delete canvas.dataset.transformAxis;
+        render();
+      }
       if (current.current.actions.bendTools.placing) current.current.actions.bendTools.hover(undefined);
     }
     function down(e: PointerEvent) {
-      if (current.current.actions.previewWalls) return;
+      if (current.current.actions.inspectOnly || current.current.actions.previewWalls || startGizmo(e)) return;
       previousAssembly = pressedAssembly;
       pressedAssembly = undefined;
       pressX = e.clientX;
@@ -703,7 +867,7 @@ function ViewPane({
         .intersectObjects(d.wood.children, true)
         .find((h) => h.object.userData.pickId);
       if (!hit) return;
-      if ((e.ctrlKey || e.metaKey) && !a.placing && !a.bendTools.editing) {
+      if (a.onSelectJoinTarget && (e.ctrlKey || e.metaKey) && !a.placing && !a.bendTools.editing) {
         e.stopImmediatePropagation();
         a.onSelectJoinTarget(hit.object.userData.pickId);
         return;
@@ -762,7 +926,7 @@ function ViewPane({
       if (picked.part.kind === 'assembly' || isPlaceholder(picked.part)) pressedAssembly = picked.part.id;
       a.onSelect(picked.part.id);
       if (picked.part.layer) return;
-      if (!positionParent(picked.part) && picked.part.kind !== 'assembly') return;
+      if (!positionParent(picked.part) && picked.part.kind !== 'assembly' && !picked.part.pose) return;
       e.stopImmediatePropagation();
       e.preventDefault();
       const reference = mountingFrame(m, picked.part);
@@ -786,6 +950,7 @@ function ViewPane({
       canvas.setPointerCapture(e.pointerId);
     }
     function move(e: PointerEvent) {
+      if (moveGizmo(e)) return;
       const tools = current.current.actions.bendTools;
       if (tools.placing) {
         tools.hover(insertionStation(e));
@@ -806,6 +971,7 @@ function ViewPane({
       setFeedback(snapped ? t('Snapped to {name}', {name: t(snapped.name)}) : '');
     }
     function finish(e: PointerEvent) {
+      if (gizmoGesture?.pointer === e.pointerId && finishGizmo(e.type === 'pointerup')) return;
       if ((rotation ?? drag)?.pointer !== e.pointerId) return;
       rotation = undefined;
       setFeedback('');
@@ -837,6 +1003,10 @@ function ViewPane({
       knob.removeEventListener('lostpointercapture', finish);
       canvas.removeEventListener('keydown', keyDown);
       observer.disconnect();
+      if (gizmoGesture) current.current.actions.onFinish(false);
+      helper.removeFromParent();
+      pivot.removeFromParent();
+      gizmo.dispose();
       controls.dispose();
       canvas.removeEventListener('dblclick', openPicked);
       canvas.removeEventListener('pointerdown', down, true);
@@ -852,7 +1022,7 @@ function ViewPane({
       fit.current = () => {};
     };
   }, [view]);
-  useEffect(() => fit.current(), [focus]);
+  useEffect(() => fit.current(), [focus, framing]);
   return (
     <section
       className="scene-pane"
@@ -940,14 +1110,22 @@ function ViewPane({
         {t(view)}
         <span className="pane-face-label" ref={faceLabel} />
       </div>
-      <button
+      {toggleRotation && (
+        <button type="button" className="pane-rotate" onClick={toggleRotation}
+          aria-label={t(actions.transformMode === 'rotate' ? 'Switch to move arrows' : 'Show rotation rings') + ' · ' + t(view)}
+          title={t(actions.transformMode === 'rotate' ? 'Switch to move arrows' : 'Show rotation rings')}>
+          <span aria-hidden="true">{actions.transformMode === 'rotate' ? '↔' : '↻'}</span>
+          {t(actions.transformMode === 'rotate' ? 'Move' : 'Rotate')}
+        </button>
+      )}
+      {!actions.inspectOnly && <button
         className="pane-expand"
         title={t(expanded ? 'Show four views' : 'Expand view')}
         aria-label={t(expanded ? 'Show four views' : 'Expand view') + ' · ' + t(view)}
         onClick={expand}
       >
         {expanded ? '⊞' : '⛶'}
-      </button>
+      </button>}
       {unavailable && <p className="view-error">{t('3D preview needs WebGL.')}</p>}
     </section>
   );
@@ -962,8 +1140,65 @@ function initialView(): Layout {
   }
   return matchMedia('(max-width: 760px)').matches ? 'Orbit' : 'Four views';
 }
+const inspectionActions: Actions = {
+  inspectOnly: true, selected: '', scope: null, placing: false, snap: false, hidden: new Set(),
+  bendTools: {
+    editing: false, index: 0, place: () => {}, hover: () => {}, editCurve: () => {}, created: () => {}, flattened: () => {},
+  },
+  onSelect: () => {}, onOpenAssembly: () => {}, onPlace: () => {}, onTransform: () => {}, onFinish: () => {},
+};
+
+export function VerificationOrbit({model, pieces, placed, moving, blockers, offset, progress, frameParts, fitRevision}: {
+  model: Scene;
+  pieces: Scene['pieces'];
+  placed: string[];
+  moving: string[];
+  blockers: string[];
+  offset: [number, number, number];
+  progress: number;
+  frameParts: string[];
+  fitRevision: number;
+}) {
+  const texture = useMemo(() => stockTexture(100), []);
+  useEffect(() => () => texture.dispose(), [texture]);
+  const art = useMemo(() => {
+    const byId = new Map(model.byId);
+    for (const piece of pieces) byId.set(piece.part.id, piece);
+    return drawing({...model, solids: pieces, byId, issues: []}, texture, null, new Set(), false, false, true);
+  }, [model, pieces, texture]);
+  useEffect(() => () => art.dispose(), [art]);
+  const framing = useMemo(() => {
+    const box = new T.Box3();
+    for (const id of frameParts) {
+      const part = art.guideParts.get(id);
+      if (part) box.union(part.bounds);
+    }
+    return box.isEmpty() ? art.box : box;
+  }, [art, frameParts]);
+  useLayoutEffect(() => {
+    const installed = new Set(placed), active = new Set(moving), blocked = new Set(blockers);
+    const translation = new T.Vector3(...offset).multiplyScalar(1 - progress);
+    for (const [id, entry] of art.guideParts) {
+      entry.group.visible = installed.has(id) || active.has(id);
+      entry.group.position.copy(entry.origin);
+      if (active.has(id)) entry.group.position.add(translation);
+      const color = blocked.has(id) ? '#c54838' : active.has(id) ? '#53a8b7' : entry.stock;
+      entry.face.color.set(color);
+      entry.edge.color.copy(entry.face.color).multiplyScalar(0.5);
+    }
+    for (const draw of art.repaints) draw();
+  }, [art, model, placed, moving, blockers, offset, progress]);
+  return <div className="assembly-viewports"><div className="pane-grid single">
+    <ViewPane view="Orbit" model={model} art={art} actions={inspectionActions} focus={fitRevision} framing={framing}
+      expand={() => {}} expanded />
+  </div></div>;
+}
+
 export function Views({
+  constructionActions,
   focusDistance,
+  focusWallHeight,
+  wallHeight,
   curveIndex,
   onCurveIndex,
   project,
@@ -974,16 +1209,21 @@ export function Views({
   revision,
   hidden,
   translucent,
+  isolating,
   onTranslucent,
   showInlays,
   onShowInlays,
   previewSide,
 }: {
+  constructionActions: HTMLElement | null;
   focusDistance: () => void;
+  focusWallHeight: () => void;
+  wallHeight?: ReturnType<typeof assemblyHeight>;
   curveIndex: number;
   onCurveIndex: (i: number) => void;
   hidden: Set<string>;
   translucent: boolean;
+  isolating: boolean;
   onTranslucent: (value: boolean) => void;
   showInlays: boolean;
   onShowInlays: (value: boolean) => void;
@@ -992,10 +1232,11 @@ export function Views({
   onWalls: (project: Project, id: string) => void;
   onHeight: (ids: Set<string>, value: number, gesture: boolean) => void;
   model: Scene;
-  actions: Omit<Actions, 'snap' | 'hidden' | 'bendTools'>;
+  actions: Omit<Actions, 'snap' | 'hidden' | 'bendTools' | 'transformMode'>;
   revision: number;
 }) {
   const [layout, setLayout] = useState<Layout>(initialView),
+    [transformMode, setTransformMode] = useState<Actions['transformMode']>('translate'),
     [snap, setSnap] = useState(true),
     [focus, setFocus] = useState(0);
   const [tool, setTool] = useState<{
@@ -1047,15 +1288,16 @@ export function Views({
   );
   const model = useMemo(() => (preview ? compile(preview) : sourceModel), [preview, sourceModel]);
   const height = useMemo(
-    () => assemblyHeight(model, built?.group.id ?? actions.selected),
-    [model, built, actions.selected]
+    () => built ? assemblyHeight(model, built.group.id) : wallHeight,
+    [model, built, wallHeight]
   );
-  const heightField = useRef<HTMLDivElement>(null);
+  const draftHeightField = useRef<HTMLDivElement>(null);
   const heightTool: AxisTool | undefined =
     height && !actions.placing && !hidden.has(actions.selected)
       ? {
           ...height,
           label: 'Drag wall height',
+          stops: snap ? () => wallHeightStops(model, height, hidden) : undefined,
           change: (value, gesture) => {
             if (value < height.min || value > 600 || !Number.isFinite(value)) return;
             if (draft) setWallDraft({...draft, height: value});
@@ -1066,11 +1308,11 @@ export function Views({
               if (!commit) setWallDraft({...draft, height: original});
             } else actions.onFinish(commit);
           },
-          focusInput: () => {
-            const input = heightField.current?.querySelector('input');
+          focusInput: draft ? () => {
+            const input = draftHeightField.current?.querySelector('input');
             input?.focus();
             input?.select();
-          },
+          } : focusWallHeight,
         }
       : undefined;
   useEffect(() => {
@@ -1085,7 +1327,10 @@ export function Views({
     return () => window.removeEventListener('keydown', escape);
   }, [!!draft]);
   const missingJoint =
-    built && model.pieces.some(p => p.part.owner === built.group.id && !p.tabs.some(tab => tab.some(v => v.Y > 0.01)));
+    built && model.pieces.some(p => p.part.owner === built.group.id && (project.joinery === 'overlap'
+      ? !model.overlaps.some(j => [j.a.part.id, j.b.part.id].includes(p.part.id) &&
+        [j.a.part.id, j.b.part.id].includes(built.group.parent!))
+      : !p.tabs.some(tab => tab.some(v => v.Y > 0.01))));
   const [splitAt, setSplitAt] = useState(50);
   const eligible =
     selectedPiece &&
@@ -1154,19 +1399,20 @@ export function Views({
   );
   useEffect(() => () => art.dispose(), [art]);
   const part = selectedPiece?.part;
+  const freeTransform = part && canTransformFreely(part) && (project.joinery === 'overlap' || !!part.pose);
   const distanceTool: AxisTool | undefined =
-    selectedPiece && part?.parent && part.owner === actions.scope && !part.layer &&
-    (isPlaceholder(part) || (part.flat && !part.glue)) && part.kind !== 'assembly' &&
+    selectedPiece && part && part.owner === actions.scope && !part.layer &&
+    (part.pose || (part.parent && (isPlaceholder(part) || (part.flat && !part.glue)))) &&
     !mode && !draft && !actions.placing && !hidden.has(part.id)
       ? {
-          label: part.protrusion === undefined ? 'Drag distance from face' : 'Drag to adjust protrusion',
+          label: part.pose ? 'Move along reference Z' : part.protrusion === undefined ? 'Drag distance from face' : 'Drag to adjust protrusion',
           distance: true,
-          height: part.protrusion ?? part.clearance,
+          height: part.pose?.z ?? part.protrusion ?? part.clearance,
           max: part.protrusion === undefined ? 600 : part.thickness,
-          min: 0,
+          min: part.pose ? -600 : 0,
           top: new T.Vector3(0, 0, part.protrusion === undefined ? 0 : -part.thickness).applyMatrix4(selectedPiece.world),
-          up: new T.Vector3(0, 0, -part.face).transformDirection(mountingFrame(model, part)),
-          change: (value, gesture) => actions.onTransform(part.id, part.protrusion === undefined ? {clearance: value} : {protrusion: value}, gesture),
+          up: new T.Vector3(0, 0, part.pose ? 1 : -part.face).transformDirection(mountingFrame(model, part)),
+          change: (value, gesture) => actions.onTransform(part.id, part.pose ? {pose: {...part.pose, z: value}} : part.protrusion === undefined ? {clearance: value} : {protrusion: value}, gesture),
           finish: actions.onFinish,
           focusInput: focusDistance,
           stops: snap ? () => faceDistanceStops(model, art.wood, part, hidden) : undefined,
@@ -1290,6 +1536,20 @@ export function Views({
   }
   return (
     <div className="scene-views">
+      {constructionActions && createPortal(<>
+        {eligible && !mode && !draft && !selectedPiece.part.bend && (
+          <button
+            onClick={() =>
+              setWallDraft({floor: actions.selected, source: project, height: 35, seam: 0, splits: [], inset: 0})
+            }
+          >
+            {t('Create walls')}
+          </button>
+        )}
+        {eligible && !draft && (!mode || mode.stage === 'edit') && (
+          <button onClick={startBend}>{t('Add bend')}</button>
+        )}
+      </>, constructionActions)}
       <div className="scene-tools">
         <select
           aria-label={t('Viewport layout')}
@@ -1311,24 +1571,22 @@ export function Views({
           pressed={snap} onClick={() => setSnap(!snap)} />
         <ProjectButton icon="translucent" label={t('Show hidden parts translucently')}
           tooltip={t('Show hidden parts as translucent guides.')}
-          pressed={translucent} onClick={() => onTranslucent(!translucent)} />
+          pressed={translucent} disabled={isolating} onClick={() => onTranslucent(!translucent)} />
         <ProjectButton icon="inlays" label={t('Show inlay designs')}
           tooltip={t('Preview InlayFit designs on panel faces.')}
           pressed={showInlays} onClick={() => onShowInlays(!showInlays)} />
         <ProjectButton icon="fitViews" label={t('Fit views')}
           tooltip={t('Center and zoom each view to fit the assembly.')}
           onClick={() => setFocus(n => n + 1)} />
-        {eligible && !mode && !draft && !selectedPiece.part.bend && (
-          <button
-            onClick={() =>
-              setWallDraft({floor: actions.selected, source: project, height: 35, seam: 0, splits: [], inset: 0})
-            }
-          >
-            {t('Create walls')}
-          </button>
-        )}
-        {eligible && !draft && (!mode || mode.stage === 'edit') && (
-          <button onClick={startBend}>{t('Add bend')}</button>
+        {freeTransform && !mode && !draft && (
+          <div className="scene-transform-tools" role="group" aria-label={t('Transform part')}>
+            {(['translate', 'rotate', 'resize'] as const).map(tool => (
+              <button key={tool} type="button" aria-pressed={transformMode === tool}
+                onClick={() => setTransformMode(tool)}>
+                {t(tool === 'translate' ? 'Move' : tool === 'rotate' ? 'Rotate' : 'Resize')}
+              </button>
+            ))}
+          </div>
         )}
         {mode?.stage === 'line' && !bands.length && mode.draft && (
           <label>
@@ -1372,10 +1630,10 @@ export function Views({
           </button>
         )}
       </div>
-      {(draft || heightTool) && (
+      {draft && (
         <div className="scene-tools wall-tools">
           {heightTool && (
-            <div ref={heightField}>
+            <div ref={draftHeightField}>
               <NumberField
                 label={t('Wall height (mm)')}
                 min={heightTool.min}
@@ -1386,72 +1644,68 @@ export function Views({
               />
             </div>
           )}
-          {draft && (
-            <>
-              <NumberField
-                label={t('Wall inset (mm)')}
-                min={0}
-                max={600}
-                step={0.5}
-                value={draft.inset}
-                onChange={(v) => setWallDraft({...draft, inset: Math.min(600, Math.max(0, v))})}
-              />
-              {(built?.closed || (generated?.error && draft.seam !== 0)) && (
-                <NumberField
-                  label={t('Closing seam (%)')}
-                  value={draft.seam}
-                  min={0}
-                  max={99}
-                  onChange={(v) => setWallDraft({...draft, seam: Math.min(99, Math.max(0, v))})}
-                />
-              )}
-              <NumberField
-                label={t('Split at perimeter (%)')}
-                min={0}
-                max={99}
-                value={splitAt}
-                onChange={(v) => setSplitAt(Math.min(99, Math.max(0, v)))}
-              />
-              <button
-                disabled={draft.splits.includes(splitAt)}
-                onClick={() => setWallDraft({...draft, splits: [...draft.splits, splitAt]})}
-              >
-                {t('Add seam')}
-              </button>
-              {!!draft.splits.length && (
-                <button onClick={() => setWallDraft({...draft, splits: draft.splits.slice(0, -1)})}>
-                  {t('Undo seam')}
-                </button>
-              )}
-              <button
-                disabled={!preview || !!missingJoint}
-                onClick={() => {
-                  if (preview && built) {
-                    onWalls(preview, built.group.id);
-                    setWallDraft(null);
-                  }
-                }}
-              >
-                {t('Apply')}
-              </button>
-              <button onClick={() => setWallDraft(null)}>{t('Cancel')}</button>
-              {missingJoint && (
-                <span role="alert">
-                  {t('A wall has no usable floor joint. Move the seam or adjust the floor outline.')}
-                </span>
-              )}
-              {generated?.error && <span role="alert">{t(generated.error)}</span>}
-              {built &&
-                model.issues
-                  .filter((i) => height?.ids.has(i.id) && !i.other)
-                  .slice(0, 1)
-                  .map((i) => (
-                    <span key={i.id} role="status">
-                      {t(i.message)}
-                    </span>
-                  ))}
-            </>
+          <NumberField
+            label={t('Wall inset (mm)')}
+            min={0}
+            max={600}
+            step={0.5}
+            value={draft.inset}
+            onChange={(v) => setWallDraft({...draft, inset: Math.min(600, Math.max(0, v))})}
+          />
+          {(built?.closed || (generated?.error && draft.seam !== 0)) && (
+            <NumberField
+              label={t('Closing seam (%)')}
+              value={draft.seam}
+              min={0}
+              max={99}
+              onChange={(v) => setWallDraft({...draft, seam: Math.min(99, Math.max(0, v))})}
+            />
           )}
+          <NumberField
+            label={t('Split at perimeter (%)')}
+            min={0}
+            max={99}
+            value={splitAt}
+            onChange={(v) => setSplitAt(Math.min(99, Math.max(0, v)))}
+          />
+          <button
+            disabled={draft.splits.includes(splitAt)}
+            onClick={() => setWallDraft({...draft, splits: [...draft.splits, splitAt]})}
+          >
+            {t('Add seam')}
+          </button>
+          {!!draft.splits.length && (
+            <button onClick={() => setWallDraft({...draft, splits: draft.splits.slice(0, -1)})}>
+              {t('Undo seam')}
+            </button>
+          )}
+          <button
+            disabled={!preview || !!missingJoint}
+            onClick={() => {
+              if (preview && built) {
+                onWalls(preview, built.group.id);
+                setWallDraft(null);
+              }
+            }}
+          >
+            {t('Apply')}
+          </button>
+          <button onClick={() => setWallDraft(null)}>{t('Cancel')}</button>
+          {missingJoint && (
+            <span role="alert">
+              {t('A wall has no usable floor joint. Move the seam or adjust the floor outline.')}
+            </span>
+          )}
+          {generated?.error && <span role="alert">{t(generated.error)}</span>}
+          {built &&
+            model.issues
+              .filter((i) => height?.ids.has(i.id) && !i.other)
+              .slice(0, 1)
+              .map((i) => (
+                <span key={i.id} role="status">
+                  {t(i.message)}
+                </span>
+              ))}
         </div>
       )}
       <div className="assembly-viewports">
@@ -1469,9 +1723,14 @@ export function Views({
                   hidden,
                   previewSide,
                   bendTools,
-                  axisTool: heightTool ?? distanceTool,
+                  axisTool: heightTool ?? (freeTransform ? undefined : distanceTool),
+                  transformMode: freeTransform && !draft ? transformMode : undefined,
                   previewWalls: !!draft,
                 }}
+                toggleRotation={freeTransform && part &&
+                  !actions.placing && !hidden.has(part.id) && !mode && !draft
+                  ? () => setTransformMode(tool => tool === 'rotate' ? 'translate' : 'rotate')
+                  : undefined}
                 focus={focus + revision + Number(!!draft)}
                 expanded={!!mode?.profile || layout !== 'Four views'}
                 expand={() => {
@@ -1504,7 +1763,9 @@ export function Views({
                     ? 'Slide either line along its flat. Drag ↻ or R horizontally. Angles snap near 45° increments and radii near 5 mm increments. Alt bypasses snapping.'
                     : selectedPiece?.part.bend
                       ? 'Drag an end square to change its flat length. Click the curve to edit the bend.'
-                      : 'Drag to move, a square to resize, or ↻ to rotate. Arrow keys move 1 mm, Shift moves 5 mm. Alt bypasses snapping.'
+                      : freeTransform
+                        ? 'Drag an axis arrow to move or a ring to rotate. Use Orbit to see all three axes. Alt bypasses snapping.'
+                        : 'Drag to move, a square to resize, or ↻ to rotate. Arrow keys move 1 mm, Shift moves 5 mm. Alt bypasses snapping.'
         )}
       </p>
     </div>

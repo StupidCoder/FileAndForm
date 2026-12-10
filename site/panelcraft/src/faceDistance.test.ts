@@ -2,7 +2,9 @@ import {BoxGeometry, ExtrudeGeometry, Group, Mesh, Path, Shape, Vector2} from 't
 import {expect, it} from 'vitest';
 import {rect} from '../../cutcharm/src/geometry';
 import {compile, makePart} from './model';
-import {faceDistanceStops} from './faceDistance';
+import {faceDistanceStops, wallHeightStops} from './faceDistance';
+import {assemblyHeight, createWalls} from './walls';
+import type {Project} from './model';
 
 for (const face of [1, -1] as const) {
   it('snaps the rim over real material on mounting face ' + face, () => {
@@ -33,3 +35,21 @@ for (const face of [1, -1] as const) {
     expect(faceDistanceStops(scene, group, rim, new Set([ledge.id]))(33, 1)).toBeUndefined();
   });
 }
+
+it('snaps wall height to both lid faces and ignores panels between or beside the walls', () => {
+  const square = [rect(-40, -40, 80, 80)];
+  const floor = {...makePart('Floor', square, 80, 80, null), pose: {z: 0, tiltX: 0, tiltY: 0}};
+  const project: Project = {version: 1, parts: [floor], joinery: 'overlap'};
+  const walls = createWalls(project, compile(project).pieces[0]);
+  const lid = {...makePart('Lid', square, 80, 80, null), pose: {...floor.pose, z: -35}};
+  const insert = {...makePart('Insert', square, 30, 30, null), pose: {...floor.pose, z: -28}};
+  const nearby = {...lid, id: 'nearby', name: 'Nearby', u: 100, pose: {...floor.pose, z: -40}};
+  const scene = compile({...project, parts: [...walls.project.parts, lid, insert, nearby]});
+  const height = assemblyHeight(scene, walls.group.id)!;
+  const stops = wallHeightStops(scene, height, new Set());
+  expect(stops(32.4, 1)).toEqual({name: 'Lid', value: 32});
+  expect(stops(34.6, 1)).toEqual({name: 'Lid', value: 35});
+  expect(stops(28, 1)).toBeUndefined();
+  expect(stops(40, 1)).toBeUndefined();
+  expect(wallHeightStops(scene, height, new Set([lid.id]))(35, 1)).toBeUndefined();
+});

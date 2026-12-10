@@ -45,23 +45,22 @@ The same deployment is available at [fileandform.pages.dev](https://fileandform.
 
 ## PanelCraft
 
-PanelCraft opens in **Construction**. In an empty project, choose **Add base shape…** to create the first panel.
-The three icon buttons above **Scene parts** add a part, a sub-assembly, or a layered panel.
+PanelCraft opens in **Construction** with three icon buttons above **Scene parts**.
+Use **Add Part**, **Add Assembly**, or **Add placeholder** to create an item alongside the selected part in its assembly.
+Choose Box or Cylinder for a placeholder. Set its dimensions in **Properties** and use the same Move and Rotate controls as for panels.
+Open **Actions** to duplicate, clone, bend, or split the selected panel, or generate walls from its outline.
 Expand an assembly in the tree to browse its contents. Double-click it in the tree or a 3D view to edit its members.
 Select a part elsewhere in the tree to switch editing scope. Moving an assembly in its enclosing workspace moves its contents together.
 
-**New sub-assembly** opens an independent workspace at the current level. Parts on its mounting plane can
-stand upright with tabs or lie flat. In the enclosing workspace, **Mount assembly on** assigns the real panel
-that receives those tabs. **Enclosing assembly** moves a module into a different group and releases its former
-mount. **Group mounted branch** wraps an existing part and its attached components in place. Drag parts across their support in
-any viewport, or enter face coordinates and a rotation. Choose **Pick supporting
-face** to attach the selected part to another panel. The layout selector switches between
-four views and a single orbit, top, front, or side view. Each pane also has a
-maximize button. Phones start in the orbit view.
+Use **Move**, **Rotate**, and **Resize** in the viewport or set exact coordinates in **Position and rotation**.
+A part's position and rotation are relative to its parent. Drag a part onto a panel or assembly in the
+tree to set its parent while keeping it in place. The viewport selector switches between four views
+and a single orbit, top, front, or side view. Each pane also has a maximize button.
 
-Select a side wall and choose its opposite under **Shelf between walls**. The shelf spans their facing surfaces
-and generates two tabs and matching slots at each end. Adjust its height to move the shelf, slots, and mounted
-placeholders together. Box and cylinder placeholders take part in clearance checks and are omitted from cut sheets.
+Overlap panels through their stock thickness to generate tabs and slots, finger joints, or cross-laps.
+Joints follow the overlap as you reposition parts. Use **Overlap joints** to adjust the pitch, flip the
+pattern, or disable joinery for a pair. Box and cylinder placeholders participate in clearance checks
+and are omitted from cut sheets.
 
 Double-click a placeholder in the parts tree or its enclosing assembly’s viewport to open its top-view sketch.
 Add box and cylinder primitives, drag them in the sketch, and enter their elevation and dimensions. In the
@@ -78,12 +77,6 @@ centers, with X and Y measured in millimetres from the middle of the board. **Cu
 places matching cuts in the supporting panel. The panel hole diameter can be set independently, and moving
 the board moves those cuts. Other box placeholders can start with **Add four mounting holes**.
 
-Choose **New layered panel** to start a stack, or select a fabricated panel and choose **Build layers on
-this panel** to use it as the backing plate with its existing attachments. Open the assembly to edit the
-layers. Use **Layer order (back to front)** to select, add, remove, or reorder sheets in front of the backing
-plate. In **Construction**, set each sheet’s stock and thickness. Edit the **Shared screw pattern** once for the whole
-assembly and choose round, hexagonal, or omitted screw holes per layer. Screw coordinates are in millimetres from the original backing panel center.
-
 In **Design**, choose a panel. Its shape list starts with the panel outline as an additive shape.
 Click a row’s +, −, or pen button to cycle through adding material, subtracting it, and scoring. Drag rows
 to change their order. For a bridged hole, subtract a circle and place an additive rectangle after it.
@@ -92,10 +85,10 @@ to scale proportionally, a side handle to change one dimension, or the round han
 **Edit points** to move anchors or turn a corner into a smooth point and drag its Bézier handles. For an
 open scored curve, choose **Score outline** while drawing and then **Finish open line**.
 
-In **Construction**, select a support and choose **Add glued shape**, or change an existing panel’s mounting to
-**Glue to face**. Its outline scores the selected face of the support. Turn off **Score glue outline on support**
-for an unmarked glue joint. Select a cylinder placeholder and choose **Add retaining ring** for a fitted
-ring with a 0.5 mm radial gap and 3 mm rim. In the nested cabinet, **Speaker module** contains the speaker shelf, its two glued rings, and both speaker placeholders. Moving the module carries all five pieces and updates the slots on both cabinet walls. **Lay flat (no joint)** also places a part against its support, for example a loose insert, and produces no glue guide.
+In **Construction**, select a support and choose **Add glued shape**. Its outline scores the selected
+face of the support. Turn off **Score glue outline on support** for an unmarked glue joint. Select a
+cylinder mounted on a panel and choose **Add retaining ring** for a fitted ring with a 0.5 mm radial
+gap and 3 mm rim.
 
 A placeholder can also score its projected footprint as an outline or a 4 mm crosshatch on its support.
 In Design, add a score label or arrow to a fabricated panel. Drag the strokes to position the mark, or enter
@@ -107,6 +100,9 @@ left to right about the page center for the front pass.
 Select a panel and expand **Veneer** at the bottom of the Construction sidebar. Hover over **Edit front** or
 **Edit back** to highlight the face, then click to design it in InlayFit. Apply the design to preview it on the assembly.
 Export the veneer SVG from InlayFit.
+
+In **Verification**, preview an assembly sequence. Nested assemblies are built first and then move as
+units. The preview highlights a blocker when it cannot find a straight slide for the next part.
 
 In **Cut layout**, set the stock size to arrange the parts on sheets by material and thickness. Export a page as
 a full-size SVG or download all pages together. Use **Split panel…** when an individual panel exceeds the stock size.

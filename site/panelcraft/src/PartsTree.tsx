@@ -1,7 +1,7 @@
 import {TrashButton} from '../../shared/TrashButton';
 import {useEffect, useRef, useState, type DragEvent, type KeyboardEvent} from 'react';
 import {bounds, pathData} from '../../cutcharm/src/geometry';
-import {finishes, isPlaceholder, type Part, type Project} from './model';
+import {finishes, isPlaceholder, positionParent, descendants, type Part, type Project} from './model';
 import {moveScenePart, type TreeDestination} from './sceneParts';
 import {t} from './i18n';
 
@@ -14,7 +14,8 @@ interface Props {
   scope: string | null;
   onSelect: (part: Part) => void;
   hidden: Set<string>;
-  onToggleVisibility: (id: string) => void;
+  isolated: string | null;
+  onToggleVisibility: (part: Part) => void;
   deletionBlock: (part: Part) => string | undefined;
   onDelete: (part: Part) => void;
   onOpen: (id: string) => void;
@@ -30,11 +31,14 @@ export function PartsTree({
   onSelect,
   onOpen,
   hidden,
+  isolated,
   onToggleVisibility,
   deletionBlock,
   onDelete,
 }: Props) {
   const {parts} = project;
+  const hierarchy = project.joinery === 'overlap';
+  const parentOf = (part?: Part) => part ? (hierarchy ? positionParent(part) : part.owner) : null;
   const [dragged, setDragged] = useState<string | null>(null);
   const [indicator, setIndicator] = useState('');
   function endDrag() {
@@ -45,21 +49,29 @@ export function PartsTree({
     if (!dragged) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const y = (e.clientY - rect.top) / rect.height;
-    const inside = part?.kind === 'assembly' && y >= 0.25 && y <= 0.75;
+    const inside = part && (part.kind === 'assembly' || (hierarchy && part.kind === 'panel')) && y >= 0.25 && y <= 0.75;
     const after = part && !inside && y >= 0.5;
-    const siblings = parts.filter((p) => p.owner === part?.owner);
+    const parent = inside ? part.id : parentOf(part);
+    const siblings = parts.filter(p => parentOf(p) === parent && p.id !== dragged);
     const destination: TreeDestination = {
       owner: inside ? part.id : (part?.owner ?? null),
       before: !part || inside ? null : after ? (siblings[siblings.indexOf(part) + 1]?.id ?? null) : part.id,
+      ...(hierarchy && {parent}),
     };
     const mode = inside ? 'inside' : after ? 'after' : 'before';
-    if (part?.id === dragged || moveScenePart(project, dragged, destination) === project) {
+    const source = parts.find(p => p.id === dragged);
+    const valid = hierarchy
+      ? source && !source.layer && !source.glue && source.kind !== 'shelf' && source.protrusion === undefined &&
+        (parent === null || !descendants(parts, dragged).has(parent))
+      : moveScenePart(project, dragged, destination) !== project;
+    if (part?.id === dragged || !valid) {
       setIndicator('');
       return;
     }
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (e.type === 'drop') {
+      if (inside) setExpanded(prev => new Set([...prev, part.id]));
       onMove(dragged, destination);
       endDrag();
     } else setIndicator(part ? part.id + ':' + mode : 'root');
@@ -69,11 +81,11 @@ export function PartsTree({
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   // Reveal the editing path when selection changes elsewhere (canvas or cut sheet).
   const ancestors: string[] = [];
-  let owner = parts.find((p) => p.id === selected)?.owner;
+  let owner = parentOf(parts.find(p => p.id === selected));
   if (selected === scope) ancestors.push(selected);
   while (owner) {
     ancestors.push(owner);
-    owner = parts.find((p) => p.id === owner)?.owner;
+    owner = parentOf(parts.find(p => p.id === owner));
   }
   const ancestry = JSON.stringify(ancestors);
   useEffect(() => {
@@ -85,10 +97,10 @@ export function PartsTree({
 
   const rows: {part: Part; level: number; index: number; siblings: number}[] = [];
   function visit(parent: string | null, level: number) {
-    const members = parts.filter((p) => p.owner === parent);
+    const members = parts.filter(p => parentOf(p) === parent);
     members.forEach((part, index) => {
       rows.push({part, level, index, siblings: members.length});
-      if (part.kind === 'assembly' && expanded.has(part.id)) visit(part.id, level + 1);
+      if (expanded.has(part.id)) visit(part.id, level + 1);
     });
   }
   visit(null, 1);
@@ -116,14 +128,14 @@ export function PartsTree({
         next = rows.at(-1)?.part.id;
         break;
       case 'ArrowRight':
-        if (part.kind === 'assembly') {
+        if (parts.some(q => parentOf(q) === part.id)) {
           if (!expanded.has(part.id)) toggle(part.id);
-          else if (rows[index + 1]?.part.owner === part.id) next = rows[index + 1].part.id;
+          else if (parentOf(rows[index + 1]?.part) === part.id) next = rows[index + 1].part.id;
         }
         break;
       case 'ArrowLeft':
         if (expanded.has(part.id)) toggle(part.id);
-        else next = part.owner;
+        else next = parentOf(part);
         break;
       case 'Enter':
         if (part.kind !== 'assembly' && !isPlaceholder(part)) return;
@@ -149,13 +161,16 @@ export function PartsTree({
     >
       {rows.map(({part, level, siblings, index}, row) => {
         const assembly = part.kind === 'assembly';
-        const hasChildren = assembly && parts.some((q) => q.owner === part.id);
+        const hasChildren = parts.some(q => parentOf(q) === part.id);
         const open = expanded.has(part.id);
         const profile = part.profileSource ? parts.find((p) => p.id === part.profileSource)! : part;
         const box = bounds(profile.paths);
-        const inherited = !!part.owner && hidden.has(part.owner);
+        const parent = parentOf(part);
+        const inherited = !isolated && parent !== null && hidden.has(parent);
         const concealed = hidden.has(part.id);
-        const label = t(concealed ? 'Show {name}' : 'Hide {name}', {name: t(part.name)});
+        const isIsolated = isolated === part.id;
+        const label = t(isIsolated ? 'End isolation for {name}' : isolated || concealed ? 'Isolate {name}' : 'Hide {name}', {name: t(part.name)});
+        const state = t(isIsolated ? 'Isolated' : concealed ? 'Hidden' : 'Visible');
         const block = deletionBlock(part);
         return (
           <div
@@ -171,7 +186,8 @@ export function PartsTree({
               type="button"
               role="treeitem"
               draggable
-              title={t('Drag between parts to reorder, or onto an assembly to move inside.')}
+              title={t(hierarchy ? 'Drag onto a panel or assembly to make it the parent.' :
+                'Drag between parts to reorder, or onto an assembly to move inside.')}
               onDragStart={(e) => {
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', part.id);
@@ -239,13 +255,15 @@ export function PartsTree({
               type="button"
               className="part-eye"
               aria-label={label}
-              title={inherited ? t('Show the enclosing assembly first.') : label}
+              title={inherited ? t(hierarchy ? 'Show the parent part first.' : 'Show the enclosing assembly first.') : state + ' · ' + label}
               disabled={inherited}
-              onClick={() => onToggleVisibility(part.id)}
+              data-isolated={isIsolated || undefined}
+              onClick={() => onToggleVisibility(part)}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
                 <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z" />
                 <circle cx="12" cy="12" r="3" />
+                {isIsolated && <path d="M2 7V2h5m10 0h5v5M2 17v5h5m10 0h5v-5" />}
                 {concealed && <path d="M3 3l18 18" strokeWidth="2.5" />}
               </svg>
             </button>

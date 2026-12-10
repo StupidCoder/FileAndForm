@@ -1,7 +1,7 @@
 import {useEffect, useRef, type RefObject} from 'react';
 import {validateInlayProject, type InlayProject} from '../../inlayfit/src/model';
 import {compile, maxProjectSize, type Project, type Scene} from './model';
-import {faceDesign, type PanelSide} from './panelInlays';
+import {exposedFaceOrigin, faceDesign, type PanelSide} from './panelInlays';
 
 type Session = {
   window: Window;
@@ -11,6 +11,7 @@ type Session = {
   opened: boolean;
   design: InlayProject;
   original?: InlayProject;
+  origin?: {x: number; y: number};
 };
 
 export function useInlayEditor(
@@ -46,6 +47,7 @@ export function useInlayEditor(
         if (
           !piece ||
           piece.part.inlays?.[side] !== session.original ||
+          JSON.stringify(exposedFaceOrigin(piece, side)) !== JSON.stringify(session.origin) ||
           JSON.stringify(faceDesign(piece, side).panelOutline) !== JSON.stringify(session.design.panelOutline)
         ) {
           reply('panel-inlay-error', {message: 'The panel changed. Reopen its face from PanelCraft.'});
@@ -67,7 +69,9 @@ export function useInlayEditor(
         const next = {
           ...project,
           parts: project.parts.map((p) =>
-            p.id === part ? {...p, inlays: {...p.inlays, [side]: design}} : p
+            p.id === part ? {...p, inlays: {...p.inlays, [side]: design},
+              ...(session.origin && {inlayOrigins: {...p.inlayOrigins, [side]: session.origin}}),
+            } : p
           ),
         };
         if (JSON.stringify(next).length > maxProjectSize) throw Error();
@@ -88,6 +92,7 @@ export function useInlayEditor(
     reset: () => sessions.current.clear(),
     open(piece: Scene['pieces'][number], side: PanelSide) {
       const design = faceDesign(piece, side);
+      const origin = exposedFaceOrigin(piece, side);
       // Keep at most one current editor session per face. A late apply from an older
       // window must never replace a newer version of the same panel.
       const existing = [...sessions.current.values()].find(
@@ -95,6 +100,7 @@ export function useInlayEditor(
           session.part === piece.part.id &&
           session.side === side &&
           session.original === piece.part.inlays?.[side] &&
+          JSON.stringify(session.origin) === JSON.stringify(origin) &&
           JSON.stringify(session.design.panelOutline) === JSON.stringify(design.panelOutline)
       );
       const token = existing?.token ?? crypto.randomUUID();
@@ -125,6 +131,7 @@ export function useInlayEditor(
         side,
         design,
         original: piece.part.inlays?.[side],
+        origin,
         opened: existing?.opened ?? false,
       });
     },

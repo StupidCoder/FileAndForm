@@ -7,7 +7,7 @@ import type {Paths} from '../../cutcharm/src/model';
 import {compile} from '../../inlayfit/src/fabrication';
 import type {InlayProject, Stock} from '../../inlayfit/src/model';
 import {stockGrain} from '../../inlayfit/src/wood';
-import {boardOutline, type PanelSide} from './panelInlays';
+import {boardOutline, moveInlayRegions, type PanelSide} from './panelInlays';
 
 async function grain(stock: Stock) {
   const url = stockGrain(stock);
@@ -57,13 +57,13 @@ async function paint(design: InlayProject, width: number, height: number, panelO
   return canvas;
 }
 const cache = new WeakMap<InlayProject, {outline: string; image: Promise<HTMLCanvasElement>}>();
-export function veneerImage(design: InlayProject, paths: Paths, side: PanelSide) {
+export function veneerImage(design: InlayProject, paths: Paths, side: PanelSide, offset = {x: 0, y: 0}) {
   const outline = boardOutline(paths, side);
-  const signature = pathData(outline);
+  const signature = JSON.stringify([offset, pathData(outline)]);
   const previous = cache.get(design);
   if (previous?.outline === signature) return previous.image;
   const {w, h} = bounds(paths);
-  const image = paint(design, w, h, outline);
+  const image = paint(moveInlayRegions(design, offset), w, h, outline);
   cache.set(design, {outline: signature, image});
   return image;
 }

@@ -432,17 +432,18 @@ export function mountingStations(child: Piece, lo: number, hi: number) {
 
 // Project the entire wall thickness onto the receiving face. Even a small hole
 // inside that footprint can make a proposed slot unusable.
-export function mountingContact(child: Piece, support: Piece, edge: number, toFace: Matrix4, seating?: Range[]) {
+export function mountingContact(
+  child: Piece, support: Piece, edge: number, toFace: Matrix4, seating?: Range[],
+  {fitStraightPerimeter = false}: {fitStraightPerimeter?: boolean} = {}
+) {
   const available: Range[] = [],
     outside: Range[] = [];
   const bend = child.part.bend;
-  const arcs =
-    bend?.axis === 'X' && child.part.mountJoint?.perimeter
-      ? panelBends(bend).map((b) => bendRange(b, child.part.thickness))
-      : [];
-  // A fitted arc can straddle the sampled perimeter by the contour fitting
-  // tolerance. Interior holes still exclude tabs at their exact edges.
-  const allowed = arcs.length
+  const fitted = bend?.axis === 'X' && child.part.mountJoint?.perimeter;
+  const arcs = fitted ? panelBends(bend).map(band => bendRange(band, child.part.thickness)) : [];
+  // Fitted outlines can straddle a matching panel's outer edge by the
+  // contour tolerance. Interior holes still exclude tabs at their exact edges.
+  const allowed = fitted
     ? components(support.designPaths).flatMap(([outer, ...holes]) =>
         boolean(offset([solid(outer)], outlineFitTolerance + tolerance), holes.map(solid), 'difference')
       )
@@ -476,7 +477,8 @@ export function mountingContact(child: Piece, support: Piece, edge: number, toFa
       return result;
     }
     const onArc = arcs.some(([a, b]) => (lo + hi) / 2 >= a && (lo + hi) / 2 <= b);
-    available.push(...complement(boolean(strip, onArc ? allowed : support.designPaths, 'difference')));
+    const fitPerimeter = fitted && (onArc || fitStraightPerimeter);
+    available.push(...complement(boolean(strip, fitPerimeter ? allowed : support.designPaths, 'difference')));
     outside.push(...complement(boolean(strip, support.designPaths, 'intersection')));
   }
   return {available: merged(available), outside: merged(outside)};

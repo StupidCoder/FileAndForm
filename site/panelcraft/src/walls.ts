@@ -2,7 +2,7 @@ import {alignTabToKerfs, newJoint} from './joinery';
 import {Vector3} from 'three';
 import {rect} from '../../cutcharm/src/geometry';
 import {combineBends, foldedPoint, hingePatterns, type Bend} from './bends';
-import {makeAssembly, makePart, type Piece, type Project, type Scene} from './model';
+import {makeAssembly, makePart, type Part, type Piece, type Project, type Scene} from './model';
 import {resizeFrame} from './assemblyResize';
 import {stockKey} from './stockFits';
 import {wallOutline} from './wallOutline';
@@ -80,6 +80,20 @@ export function createWalls(project: Project, floor: Piece, seam = 0, splits: nu
       }
       station += span.length;
     }
+    wall.bend = combineBends(bands);
+    if (project.joinery === 'overlap') {
+      // The starting blank reaches the underside and overlaps the next strip
+      // at a square corner. A smooth seam still divides adjacent blanks.
+      const extension = fingerAtEnd[i] ? t : 0;
+      wall.height += t;
+      wall.width += extension;
+      wall.stockOffset = {x: extension / 2, y: -wall.height / 2};
+      wall.pose = {z: 0, tiltX: 90, tiltY: 0};
+      wall.u += Math.sin(run.heading) * t / 2;
+      wall.v -= Math.cos(run.heading) * t / 2;
+      if (wall.bend) wall.mountJoint = {mode: 'none', perimeter: true, flush: false, count: 1, margin: 0};
+      return wall;
+    }
     const atStart = smoothSeams[i],
       atEnd = smoothSeams[(i + 1) % runs.length];
     // A tab can span several short fitted arcs along a smooth strip.
@@ -88,7 +102,6 @@ export function createWalls(project: Project, floor: Piece, seam = 0, splits: nu
       throw new Error(
         'There is too little room for a floor joint. Enlarge the outline or use thinner stock.'
       );
-    wall.bend = combineBends(bands);
     wall.tabWidth = Math.max(1, Math.min(10, 2 * t, ...runsForTabs.map((s) => s.length * 0.65)));
     const patterns = wall.bend ? hingePatterns(wall.bend, t) : [];
     const half = wall.tabWidth / 2;
@@ -139,6 +152,8 @@ export function createWalls(project: Project, floor: Piece, seam = 0, splits: nu
     };
     return wall;
   });
+  if (project.joinery === 'overlap')
+    return {project: {...project, parts: [...project.parts, group, ...walls]}, group, closed};
   const joints = [...(project.joints ?? [])];
   if (walls.length > 1)
     walls.forEach((wall, i) => {
@@ -178,7 +193,10 @@ export function assemblyHeight(scene: Scene, id: string) {
         p.part.face !== walls[0].part.face ||
         p.part.bend?.axis === 'Y' ||
         p.part.bendPlacement ||
-        p.part.stockOffset?.y ||
+        (p.part.pose
+          ? p.part.pose.tiltX !== 90 || p.part.pose.tiltY !== 0 ||
+            Math.abs((p.part.stockOffset?.y ?? 0) + p.part.height / 2) > 0.00001
+          : !!p.part.stockOffset?.y) ||
         !resizeFrame(p)
     )
   )
@@ -193,27 +211,32 @@ export function assemblyHeight(scene: Scene, id: string) {
     .sub(top)
     .normalize();
   return {
-    height: p.height,
+    height: p.height - (p.pose ? p.thickness : 0),
     top,
     up,
     ids: new Set(walls.map((w) => w.part.id)),
-    min: Math.ceil((p.height / Math.min(...walls.map((w) => w.part.height))) * 10) / 10,
+    min: p.pose ? 1 : Math.ceil((p.height / Math.min(...walls.map((w) => w.part.height))) * 10) / 10,
   };
 }
 export function resizeAssemblyHeight(project: Project, ids: Set<string>, value: number) {
   const members = project.parts.filter((p) => ids.has(p.id));
-  const tallest = Math.max(...members.map((p) => p.height));
+  const foot = (part: Part) => part.pose ? part.thickness : 0;
+  const tallest = Math.max(...members.map((p) => p.height - foot(p)));
+  const resized = (p: Part) => Number((((p.height - foot(p)) * value) / tallest + foot(p)).toFixed(5));
   if (
     !Number.isFinite(value) ||
     !members.length ||
     value > 600 ||
-    members.some((p) => (p.height * value) / tallest < 1 - 1e-8)
+    members.some((p) => resized(p) < 1 - 1e-8 || resized(p) > 600)
   )
     return project;
   return {
     ...project,
-    parts: project.parts.map((p) =>
-      ids.has(p.id) ? {...p, height: Number(((p.height * value) / tallest).toFixed(5))} : p
-    ),
+    parts: project.parts.map(p => {
+      if (!ids.has(p.id)) return p;
+      const height = resized(p);
+      const stockOffset = p.pose ? {x: p.stockOffset?.x ?? 0, y: -height / 2} : p.stockOffset;
+      return {...p, height, stockOffset};
+    }),
   };
 }

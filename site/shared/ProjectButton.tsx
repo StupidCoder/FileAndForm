@@ -7,7 +7,7 @@ const icons = {
     fitViews: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6m4-6h10v6H7z',
     addPart: 'm3 7 6.5-3.5L16 7l-6.5 3.5zM3 7v8l6.5 3.5 4-2.1M9.5 10.5v8M16 7v4m3 2v8m-4-4h8',
     addAssembly: 'M3 18V5h6l2 3h10v4M3 18h10m5-5v8m-4-4h8',
-    addLayers: 'm2 7 9-4.5L20 7l-9 4.5zM2 11l9 4.5 3-1.5M2 15l9 4.5 2-1m6-6v8m-4-4h8',
+    addPlaceholder: 'M15 6a6 2.5 0 1 1-12 0 6 2.5 0 1 1 12 0zM3 6v10c0 1.4 2.7 2.5 6 2.5h2M15 6v5m4 2v8m-4-4h8',
     bend: 'M3 4h6a11 11 0 0 1 11 11v6h-3v-6a8 8 0 0 0-8-8H3zM11 5v2m4 0-1 2m4 1-2 2',
     caliper: 'M3 4v11h18v-4H6V4zM3 15v5l3-2v-3m6-4V5m3 6V7m-3 8v5l3-2v-3',
     help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm-2.6-12a2.7 2.7 0 0 1 5.3.4c0 2-2.7 2.3-2.7 4.1m0 3h.01',

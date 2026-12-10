@@ -3,7 +3,7 @@ import type {Part, Project} from './model';
 
 // Panels mounted upright have their origin on the seating edge. Flat panels use the centre.
 function profileCenterY(part: Part, height: number) {
-  return part.flat || !part.parent ? 0 : -height / 2;
+  return part.pose || part.flat || !part.parent ? 0 : -height / 2;
 }
 
 /** Resolve authored geometry in this instance's coordinates, before generating any joint or fastener. */
@@ -34,10 +34,10 @@ export function copyPart(project: Project, part: Part, name: string, linked = fa
     ...snapshot,
     id: crypto.randomUUID(),
     name: name.slice(0, 100),
-    u: Math.min(600, (part.parent ? part.u : 0) + part.tabWidth + 4),
-    v: part.parent ? part.v : 0,
-    parent: part.parent ?? part.id,
-    flat: part.parent ? part.flat : true,
+    u: Math.min(600, part.pose ? part.u + snapshot.width + 5 : (part.parent ? part.u : 0) + part.tabWidth + 4),
+    v: part.pose || part.parent ? part.v : 0,
+    parent: part.pose ? part.parent : part.parent ?? part.id,
+    flat: part.pose || part.parent ? part.flat : true,
     layer: undefined,
     ...(linked && {
       profileSource: part.profileSource ?? part.id,

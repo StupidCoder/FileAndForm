@@ -1,4 +1,5 @@
 import {Matrix4, Vector3} from 'three';
+import {poseRotation} from './position';
 import {descendants, isPlaceholder, memberAtScope, type Part, type Scene} from './model';
 
 export const resizeGrips = [
@@ -12,7 +13,7 @@ export const resizeGrips = [
   {x: 1, y: 1, label: 'Resize bottom right'},
 ] as const;
 export type ResizeGrip = (typeof resizeGrips)[number];
-export type AssemblyEdit = Partial<Pick<Part, 'width' | 'height' | 'u' | 'v' | 'angle' | 'bend' | 'bendPlacement' | 'stockOffset' | 'clearance' | 'protrusion'>>;
+export type AssemblyEdit = Partial<Pick<Part, 'width' | 'height' | 'u' | 'v' | 'angle' | 'bend' | 'bendPlacement' | 'stockOffset' | 'clearance' | 'protrusion' | 'pose'>>;
 
 export function resizeFrame(piece: Scene['pieces'][number]) {
   const p = piece.part;
@@ -24,7 +25,7 @@ export function resizeFrame(piece: Scene['pieces'][number]) {
     !p.orderedDesign
   );
   if (!stockDriven) return;
-  const seated = !!p.parent && !p.flat && !isPlaceholder(p);
+  const seated = !!p.parent && !p.pose && !p.flat && !isPlaceholder(p);
   const height = piece.span ?? p.height;
   return {width: p.width, height, cx: p.stockOffset?.x ?? 0, cy: (seated ? -height / 2 : 0) + (p.stockOffset?.y ?? 0), seated, span: p.kind === 'shelf'};
 }
@@ -141,6 +142,13 @@ export function resizedPanel(
   const height = g.y ? dimension((y - anchor.y) * g.y) : p.height;
   const shiftX = (g.x * (width - p.width)) / 2,
     shiftY = f.seated ? 0 : (g.y * (height - p.height)) / 2;
+  if (p.pose) {
+    const shift = new Vector3(shiftX, shiftY, 0).applyMatrix4(poseRotation({pose: p.pose, angle: p.angle}));
+    const round = (n: number) => Number(n.toFixed(8));
+    const u = round(p.u + shift.x), v = round(p.v + shift.y), z = round(p.pose.z + shift.z);
+    if (Math.max(Math.abs(u), Math.abs(v), Math.abs(z)) > 600) return;
+    return {fields: {width, height, u, v, pose: {...p.pose, z}}, snapName};
+  }
   const a = p.parent ? (p.angle * Math.PI) / 180 : 0,
     face = p.parent ? p.face : 1;
   const u = p.u + shiftX * Math.cos(a) - shiftY * face * Math.sin(a);

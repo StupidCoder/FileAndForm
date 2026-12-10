@@ -12,7 +12,8 @@ export function includeMembers(parts: Part[], ids: Iterable<string>): Set<string
 }
 
 export function deletionBlock(project: Project, part: Part) {
-  if (part.kind === 'panel' && !part.parent && project.parts.length > 1)
+  if (part.kind === 'panel' && !part.parent && project.parts.length > 1 &&
+    (project.joinery !== 'overlap' || project.parts.filter(p => p.kind === 'panel').length === 1))
     return 'The scene needs its base panel.';
   const branch = includeMembers(project.parts, [part.id]);
   const layers = part.layer ? orderedLayers(project, part.owner!) : [];
@@ -47,6 +48,7 @@ export function deletePart(project: Project, part: Part): Project {
 }
 
 export interface TreeDestination {
+  parent?: string | null;
   owner: string | null;
   before: string | null;
 }
@@ -148,7 +150,18 @@ export function moveScenePart(project: Project, id: string, {owner, before}: Tre
     const siblings = project.parts.filter((p) => p.owner === owner);
     if ((siblings[siblings.indexOf(source) + 1]?.id ?? null) === before) return project;
   }
-  const parts = source.owner === owner ? project.parts : changeOwner(project, source, owner);
+  let parts: Part[] | undefined = project.parts;
+  if (source.owner !== owner) {
+    if (project.joinery === 'overlap' && source.pose) {
+      if (source.layer || (owner !== null && (
+        project.parts.find(p => p.id === owner)?.kind !== 'assembly' ||
+        includeMembers(project.parts, [id]).has(owner)
+      ))) return project;
+      const moved = {...source, owner};
+      if (source.kind === 'assembly' && !source.parent) moved.freePlane = positionParent(source);
+      parts = project.parts.map(p => p === source ? moved : p);
+    } else parts = changeOwner(project, source, owner);
+  }
   if (!parts) return project;
   const moved = parts.find((p) => p.id === id)!;
   const ordered = parts.filter((p) => p.id !== id);

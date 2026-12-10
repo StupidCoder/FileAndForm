@@ -1,7 +1,7 @@
 import {useRef, type PointerEvent} from 'react';
 import {Vector2, type Vector3} from 'three';
 import {t} from './i18n';
-import type {faceDistanceStops} from './faceDistance';
+import type {AxisSnap} from './faceDistance';
 
 export type AxisTool = {
   top: Vector3;
@@ -11,7 +11,7 @@ export type AxisTool = {
   max?: number;
   label: string;
   distance?: boolean;
-  stops?: () => ReturnType<typeof faceDistanceStops>;
+  stops?: () => AxisSnap;
   change: (height: number, gesture: boolean) => void;
   finish: (commit: boolean, original: number) => void;
   focusInput: () => void;
@@ -32,7 +32,7 @@ export function AxisGrip({
     axis: Vector2;
     height: number;
     moved: boolean;
-    snap?: ReturnType<typeof faceDistanceStops>;
+    snap?: AxisSnap;
   } | null>(null);
   function finish(e: PointerEvent<HTMLButtonElement>, commit: boolean) {
     const g = gesture.current;
@@ -73,10 +73,10 @@ export function AxisGrip({
         const stop = !e.altKey && g.snap?.(value, Math.min(3, 7 / g.axis.length()));
         const next = Math.min(tool.max ?? 600, stop ? stop.value : Math.round(value * 10) / 10);
         tool.change(next, true);
-        if (tool.distance) {
+        if (tool.distance || stop) {
           const label = stop ? ' · ' + t('Snapped to {name}', {name: t(stop.name)}) : '';
           feedback(next + ' mm' + label);
-        }
+        } else feedback('');
       }}
       onPointerUp={(e) => finish(e, true)}
       onLostPointerCapture={(e) => finish(e, false)}
