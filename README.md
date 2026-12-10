@@ -77,7 +77,7 @@ centers, with X and Y measured in millimetres from the middle of the board. **Cu
 places matching cuts in the supporting panel. The panel hole diameter can be set independently, and moving
 the board moves those cuts. Other box placeholders can start with **Add four mounting holes**.
 
-In **Design**, choose a panel. Its shape list starts with the panel outline as an additive shape.
+Choose **Design** in a Construction viewport, then select a panel in the scene. The shape list starts with the locked panel outline.
 Click a row’s +, −, or pen button to cycle through adding material, subtracting it, and scoring. Drag rows
 to change their order. For a bridged hole, subtract a circle and place an additive rectangle after it.
 Select a shape on the canvas or in the list to see its properties. Drag the shape to move it, a corner

@@ -9,7 +9,7 @@ import {bendGrips, straightInterval, type BendGrip} from './bendControls';
 import {panelBends, bendRange, type Bend} from './bends';
 import {bendGeometry} from './bendGeometry';
 import {bendStations, divideEdge, facePaths, foldedPoint} from './bends';
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import * as T from 'three';
 import {TransformControls} from 'three/examples/jsm/controls/TransformControls.js';
@@ -17,6 +17,7 @@ import {canTransformFreely, relativePose} from './position';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {veneerGeometry, veneerImage} from './veneerPreview';
 import {bounds as pathBounds, components} from '../../cutcharm/src/geometry';
+import type {Paths} from '../../cutcharm/src/model';
 import {faceDesignOffset, panelFacePaths, type PanelSide} from './panelInlays';
 import {faceNormal} from './veneerFaces';
 import {installResizeHandles} from './resizeHandles';
@@ -26,8 +27,16 @@ import {finishes, isPlaceholder, memberAtScope, positionParent, type Scene} from
 import {t} from './i18n';
 import {stockTexture} from '../../shared/stock-texture';
 
-const views = ['Orbit', 'Top', 'Front', 'Side'] as const;
-type View = (typeof views)[number] | 'Bend side view';
+import {
+  constructionViews, ViewportDivider, viewportLayouts, type ConstructionView, type ViewportLayout, type useViewportLayout,
+} from './ViewportLayout';
+
+type View = Exclude<ConstructionView, 'Design'> | 'Bend side view';
+export type ViewportDesignPreview = {source: Scene; model: Scene; side: PanelSide; highlight: Paths};
+const transformModes = ['translate', 'rotate', 'locked'] as const;
+const transformLabels = {translate: 'Move', rotate: 'Rotate', locked: 'Locked'} as const;
+type TransformMode = typeof transformModes[number];
+
 type Placement = {parent: string; u: number; v: number; face: 1 | -1};
 type Actions = {
   selected: string;
@@ -35,7 +44,8 @@ type Actions = {
   joinTarget?: string;
   onSelectJoinTarget?: (id: string) => void;
   axisTool?: AxisTool;
-  transformMode?: 'translate' | 'rotate' | 'resize';
+  transformMode?: Exclude<TransformMode, 'locked'>;
+  locked?: boolean;
   previewWalls?: boolean;
   previewSide?: PanelSide;
   bendTools: BendTools;
@@ -44,11 +54,28 @@ type Actions = {
   snap: boolean;
   hidden: Set<string>;
   onSelect: (id: string) => void;
+  onSelectPanel?: (id: string) => void;
   onOpenAssembly: (id: string) => void;
   onPlace: (p: Placement) => void;
   onTransform: (id: string, fields: AssemblyEdit, gesture: boolean) => void;
   onFinish: (commit: boolean) => void;
 };
+function surfaceSegments(paths: Paths, z: number, part: Scene['pieces'][number]['part']) {
+  const {bend, thickness} = part;
+  const stations = bend ? bendStations(bend, thickness) : [];
+  const points: T.Vector3[] = [];
+  for (const line of paths) {
+    for (let i = 1; i < line.length; i++) {
+      const edge = bend ? divideEdge(line[i - 1], line[i], bend.axis, stations) : [line[i - 1]];
+      const vertices = [...edge, line[i]].map(p =>
+        bend ? foldedPoint(p.X, p.Y, z, bend, thickness) : new T.Vector3(p.X, p.Y, z)
+      );
+      for (let j = 1; j < vertices.length; j++) points.push(vertices[j - 1], vertices[j]);
+    }
+  }
+  return points;
+}
+
 function drawing(
   model: Scene,
   texture: T.Texture,
@@ -166,22 +193,11 @@ function drawing(
         surfaceLines.push({face: 1, paths: line}, {face: -1, paths: line});
       }
     if (surfaceLines.some((mark) => mark.paths.length)) {
-      const points: T.Vector3[] = [];
-      for (const mark of surfaceLines) {
-        if (showInlays && part.inlays?.[mark.face === 1 ? 'front' : 'back']) continue;
+      const points = surfaceLines.flatMap(mark => {
+        if (showInlays && part.inlays?.[mark.face === 1 ? 'front' : 'back']) return [];
         const z = mark.face === 1 ? -part.thickness - 0.015 : 0.015;
-        for (const line of mark.paths)
-          for (let i = 1; i < line.length; i++) {
-            const bend = part.bend;
-            const edge = bend
-              ? [...divideEdge(line[i - 1], line[i], bend.axis, bendStations(bend, part.thickness)), line[i]]
-              : [line[i - 1], line[i]];
-            const vertices = edge.map((p) =>
-              bend ? foldedPoint(p.X, p.Y, z, bend, part.thickness) : new T.Vector3(p.X, p.Y, z)
-            );
-            for (let j = 1; j < vertices.length; j++) points.push(vertices[j - 1], vertices[j]);
-          }
-      }
+        return surfaceSegments(mark.paths, z, part);
+      });
       const ink = new T.LineSegments(
         new T.BufferGeometry().setFromPoints(points),
         new T.LineBasicMaterial({color: '#664328', transparent: !pickId, opacity: pickId ? 1 : 0.12})
@@ -231,9 +247,7 @@ function ViewPane({
   actions,
   focus,
   framing,
-  expand,
-  expanded,
-  toggleRotation,
+  hasViewportHeader = false,
 }: {
   view: View;
   model: Scene;
@@ -241,9 +255,7 @@ function ViewPane({
   actions: Actions;
   focus: number;
   framing?: T.Box3;
-  expand: () => void;
-  expanded: boolean;
-  toggleRotation?: () => void;
+  hasViewportHeader?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const heightOverlay = useRef<HTMLDivElement>(null);
@@ -320,7 +332,7 @@ function ViewPane({
       const {actions} = current.current;
       const mode = actions.transformMode;
       const piece = editableSelection(true);
-      const visible = !!piece && canTransformFreely(piece.part) && !!mode && mode !== 'resize' &&
+      const visible = !!piece && canTransformFreely(piece.part) && !!mode &&
         !actions.bendTools.editing && !actions.bendTools.draft && !actions.bendTools.placing;
       if (!visible && !gizmoGesture) {
         gizmo.detach();
@@ -430,8 +442,8 @@ function ViewPane({
         ? new T.Vector3(0, 1, 0)
         : view === 'Front'
           ? new T.Vector3(0, 0, 1)
-          : view === 'Side'
-            ? new T.Vector3(1, 0, 0)
+          : view === 'Left'
+            ? new T.Vector3(-1, 0, 0)
             : new T.Vector3(0.55, 0.65, 1).normalize();
     if (view === 'Bend side view') {
       const piece = current.current.model.byId.get(current.current.actions.selected)!;
@@ -452,6 +464,7 @@ function ViewPane({
       if (
         !piece ||
         actions.inspectOnly ||
+        actions.locked ||
         actions.previewWalls ||
         actions.placing ||
         actions.hidden.has(actions.selected) ||
@@ -638,12 +651,12 @@ function ViewPane({
       render();
     }
     fit.current = () => {
-      const b = current.current.framing ?? current.current.art.box,
-        center = b.getCenter(new T.Vector3()),
+      const b = current.current.framing ?? current.current.art.box;
+      const center = b.getCenter(new T.Vector3()),
         size = b.getSize(new T.Vector3());
       const aspect = Math.max(0.1, el.clientWidth / Math.max(1, el.clientHeight));
       span =
-        1.28 * Math.max(12, (view === 'Side' ? size.z : size.x) / aspect, view === 'Top' ? size.z : size.y);
+        1.28 * Math.max(12, (view === 'Left' ? size.z : size.x) / aspect, view === 'Top' ? size.z : size.y);
       camera.zoom = 1;
       let distance = 2200;
       if (view === 'Bend side view') {
@@ -749,7 +762,7 @@ function ViewPane({
       setFeedback(Number((degrees % 360).toFixed(2)) + '°');
     }
     function keyDown(e: KeyboardEvent) {
-      if (current.current.actions.previewWalls) return;
+      if (current.current.actions.previewWalls || current.current.actions.locked) return;
       if (e.key === 'Escape' && (bendHandles.cancel() || handles.cancel())) return;
       if (handles.busy() || bendHandles.busy()) return;
       if (e.key === 'Escape' && finishGizmo(false)) {
@@ -792,10 +805,11 @@ function ViewPane({
     // assemblies, a placement click or the end of a drag cannot count as opening one.
     let previousAssembly: string | undefined;
     let pressedAssembly: string | undefined;
+    let lockedPress: {pointer: number; x: number; y: number} | undefined;
     let pressX = 0,
       pressY = 0;
     function openPicked(e: MouseEvent) {
-      if (current.current.actions.previewWalls) return;
+      if (current.current.actions.previewWalls || current.current.actions.locked) return;
       if (
         e.button === 0 &&
         pressedAssembly &&
@@ -845,14 +859,22 @@ function ViewPane({
       if (current.current.actions.bendTools.placing) current.current.actions.bendTools.hover(undefined);
     }
     function down(e: PointerEvent) {
-      if (current.current.actions.inspectOnly || current.current.actions.previewWalls || startGizmo(e)) return;
+      const {actions: a, model: m, art: d} = current.current;
+      if (a.inspectOnly || a.previewWalls) return;
+      if (a.locked) {
+        // Leave the entire gesture to OrbitControls, even over opaque geometry.
+        lockedPress = e.button === 0 && e.isPrimary && !a.placing &&
+          !a.bendTools.placing && !a.bendTools.draft && !a.bendTools.editing
+          ? {pointer: e.pointerId, x: e.clientX, y: e.clientY} : undefined;
+        return;
+      }
+      if (startGizmo(e)) return;
       previousAssembly = pressedAssembly;
       pressedAssembly = undefined;
       pressX = e.clientX;
       pressY = e.clientY;
       if (e.button !== 0 || drag || rotation || handles.busy() || e.shiftKey) return;
       canvas.focus({preventScroll: true});
-      const {actions: a, model: m, art: d} = current.current;
       if (a.bendTools.placing) {
         e.stopImmediatePropagation();
         const at = insertionStation(e);
@@ -924,7 +946,10 @@ function ViewPane({
       }
       const picked = m.byId.get(hit.object.userData.pickId)!;
       if (picked.part.kind === 'assembly' || isPlaceholder(picked.part)) pressedAssembly = picked.part.id;
-      a.onSelect(picked.part.id);
+      if (a.onSelectPanel && (piece.part.kind === 'panel' || piece.part.kind === 'shelf')) {
+        a.onSelectPanel(piece.part.id);
+        if (picked.part.id !== piece.part.id) return;
+      } else a.onSelect(picked.part.id);
       if (picked.part.layer) return;
       if (!positionParent(picked.part) && picked.part.kind !== 'assembly' && !picked.part.pose) return;
       e.stopImmediatePropagation();
@@ -950,6 +975,11 @@ function ViewPane({
       canvas.setPointerCapture(e.pointerId);
     }
     function move(e: PointerEvent) {
+      if (current.current.actions.locked) {
+        if (lockedPress?.pointer === e.pointerId &&
+          Math.hypot(e.clientX - lockedPress.x, e.clientY - lockedPress.y) > 3) lockedPress = undefined;
+        return;
+      }
       if (moveGizmo(e)) return;
       const tools = current.current.actions.bendTools;
       if (tools.placing) {
@@ -971,6 +1001,20 @@ function ViewPane({
       setFeedback(snapped ? t('Snapped to {name}', {name: t(snapped.name)}) : '');
     }
     function finish(e: PointerEvent) {
+      if (lockedPress?.pointer === e.pointerId) {
+        const {actions: a, model: m, art} = current.current;
+        const {x, y} = lockedPress;
+        lockedPress = undefined;
+        if (a.locked && e.type === 'pointerup' && Math.hypot(e.clientX - x, e.clientY - y) <= 3) {
+          const hit = pointerRay(e).intersectObjects(art.wood.children, true).find(h => h.object.userData.pickId);
+          if (hit) {
+            const panel = m.byId.get(hit.object.userData.id)?.part;
+            if (a.onSelectPanel && (panel?.kind === 'panel' || panel?.kind === 'shelf')) a.onSelectPanel(panel.id);
+            else a.onSelect(hit.object.userData.pickId);
+          }
+        }
+        return;
+      }
       if (gizmoGesture?.pointer === e.pointerId && finishGizmo(e.type === 'pointerup')) return;
       if ((rotation ?? drag)?.pointer !== e.pointerId) return;
       rotation = undefined;
@@ -1106,39 +1150,13 @@ function ViewPane({
         </button>
       </div>
       {feedback && <span className="assembly-snap-feedback">{feedback}</span>}
-      <div className="pane-label">
-        {t(view)}
+      <div className="pane-label" data-viewport-header={hasViewportHeader || undefined}>
+        {!hasViewportHeader && t(view)}
         <span className="pane-face-label" ref={faceLabel} />
       </div>
-      {toggleRotation && (
-        <button type="button" className="pane-rotate" onClick={toggleRotation}
-          aria-label={t(actions.transformMode === 'rotate' ? 'Switch to move arrows' : 'Show rotation rings') + ' · ' + t(view)}
-          title={t(actions.transformMode === 'rotate' ? 'Switch to move arrows' : 'Show rotation rings')}>
-          <span aria-hidden="true">{actions.transformMode === 'rotate' ? '↔' : '↻'}</span>
-          {t(actions.transformMode === 'rotate' ? 'Move' : 'Rotate')}
-        </button>
-      )}
-      {!actions.inspectOnly && <button
-        className="pane-expand"
-        title={t(expanded ? 'Show four views' : 'Expand view')}
-        aria-label={t(expanded ? 'Show four views' : 'Expand view') + ' · ' + t(view)}
-        onClick={expand}
-      >
-        {expanded ? '⊞' : '⛶'}
-      </button>}
       {unavailable && <p className="view-error">{t('3D preview needs WebGL.')}</p>}
     </section>
   );
-}
-type Layout = 'Four views' | View;
-function initialView(): Layout {
-  try {
-    const saved = localStorage.getItem('panelcraft.view');
-    if (saved === 'Four views' || views.includes(saved as (typeof views)[number])) return saved as Layout;
-  } catch {
-    /* optional */
-  }
-  return matchMedia('(max-width: 760px)').matches ? 'Orbit' : 'Four views';
 }
 const inspectionActions: Actions = {
   inspectOnly: true, selected: '', scope: null, placing: false, snap: false, hidden: new Set(),
@@ -1189,13 +1207,15 @@ export function VerificationOrbit({model, pieces, placed, moving, blockers, offs
     for (const draw of art.repaints) draw();
   }, [art, model, placed, moving, blockers, offset, progress]);
   return <div className="assembly-viewports"><div className="pane-grid single">
-    <ViewPane view="Orbit" model={model} art={art} actions={inspectionActions} focus={fitRevision} framing={framing}
-      expand={() => {}} expanded />
+    <ViewPane view="Orbit" model={model} art={art} actions={inspectionActions} focus={fitRevision} framing={framing} />
   </div></div>;
 }
 
 export function Views({
+  viewports,
   constructionActions,
+  renderDesign,
+  onPickDesignPanel,
   focusDistance,
   focusWallHeight,
   wallHeight,
@@ -1209,13 +1229,15 @@ export function Views({
   revision,
   hidden,
   translucent,
-  isolating,
   onTranslucent,
   showInlays,
   onShowInlays,
   previewSide,
 }: {
+  viewports: ReturnType<typeof useViewportLayout>;
   constructionActions: HTMLElement | null;
+  renderDesign: (preview: (value: ViewportDesignPreview | null) => void, fitRevision: number) => ReactNode;
+  onPickDesignPanel: (id: string) => void;
   focusDistance: () => void;
   focusWallHeight: () => void;
   wallHeight?: ReturnType<typeof assemblyHeight>;
@@ -1223,7 +1245,6 @@ export function Views({
   onCurveIndex: (i: number) => void;
   hidden: Set<string>;
   translucent: boolean;
-  isolating: boolean;
   onTranslucent: (value: boolean) => void;
   showInlays: boolean;
   onShowInlays: (value: boolean) => void;
@@ -1235,8 +1256,9 @@ export function Views({
   actions: Omit<Actions, 'snap' | 'hidden' | 'bendTools' | 'transformMode'>;
   revision: number;
 }) {
-  const [layout, setLayout] = useState<Layout>(initialView),
-    [transformMode, setTransformMode] = useState<Actions['transformMode']>('translate'),
+  const {layout, expanded, setExpanded, designRequest} = viewports;
+  const [designPreview, setDesignPreview] = useState<ViewportDesignPreview | null>(null);
+  const [transformMode, setTransformMode] = useState<TransformMode>('translate'),
     [snap, setSnap] = useState(true),
     [focus, setFocus] = useState(0);
   const [tool, setTool] = useState<{
@@ -1286,7 +1308,8 @@ export function Views({
         : undefined,
     [built, draft?.height]
   );
-  const model = useMemo(() => (preview ? compile(preview) : sourceModel), [preview, sourceModel]);
+  const panelPreview = designPreview?.source === sourceModel ? designPreview.model : sourceModel;
+  const model = useMemo(() => preview ? compile(preview) : panelPreview, [preview, panelPreview]);
   const height = useMemo(
     () => built ? assemblyHeight(model, built.group.id) : wallHeight,
     [model, built, wallHeight]
@@ -1341,7 +1364,7 @@ export function Views({
     !hidden.has(actions.selected) &&
     !actions.placing;
   const mode = eligible && tool?.id === actions.selected ? tool : null;
-  useEffect(() => setTool(null), [actions.selected, actions.scope, actions.placing]);
+  useEffect(() => setTool(null), [actions.selected, actions.scope, actions.placing, designRequest]);
   const bands = panelBends(selectedPiece?.part.bend);
   const index =
     mode?.stage === 'fold' || mode?.stage === 'line'
@@ -1439,6 +1462,26 @@ export function Views({
     return art;
   }, [art, actions.selected, actions.joinTarget]);
   useLayoutEffect(() => {
+    if (!designPreview || designPreview.source !== sourceModel || !selectedPiece) return;
+    const {side, highlight} = designPreview;
+    const group = art.panelFaces.get(actions.selected)?.group;
+    if (!group || !highlight.length) return;
+    const p = selectedPiece.part;
+    const depth = side === 'front' ? -p.thickness - 0.08 : 0.08;
+    const line = new T.LineSegments(
+      new T.BufferGeometry().setFromPoints(surfaceSegments(highlight, depth, p)),
+      new T.LineBasicMaterial({color: 0x008a79})
+    );
+    group.add(line);
+    for (const repaint of art.repaints) repaint();
+    return () => {
+      group.remove(line);
+      line.geometry.dispose();
+      line.material.dispose();
+      for (const repaint of art.repaints) repaint();
+    };
+  }, [art, designPreview, sourceModel, selectedPiece, actions.selected]);
+  useLayoutEffect(() => {
     if (!built || !selectedPiece) return;
     const points: T.Vector3[] = [];
     const edge = (start: T.Vector3, end: T.Vector3) => points.push(start, end);
@@ -1526,14 +1569,12 @@ export function Views({
   const placementIssue = selectedPiece?.part.protrusion !== undefined
     ? model.issues.find(i => i.id === actions.selected && !i.other && !i.clearance)
     : undefined;
-  function choose(l: Layout) {
-    setLayout(l);
-    try {
-      localStorage.setItem('panelcraft.view', l);
-    } catch {
-      /* optional */
-    }
-  }
+  const paneViews = viewports.views[layout];
+  const visiblePanes = expanded === null ? paneViews.map((_, i) => i) : [expanded];
+  const hasDesign = visiblePanes.some(index => paneViews[index] === 'Design');
+  const gridLayout = mode?.profile || expanded !== null || layout === 'One view' ? 'single' :
+    layout === 'Two views' ? 'two' : 'four';
+  const ratios = {'--viewport-width': viewports.split.width + '%', '--viewport-height': viewports.split.height + '%'} as CSSProperties;
   return (
     <div className="scene-views">
       {constructionActions && createPortal(<>
@@ -1551,43 +1592,30 @@ export function Views({
         )}
       </>, constructionActions)}
       <div className="scene-tools">
-        <select
-          aria-label={t('Viewport layout')}
-          value={mode?.profile ? 'Bend side view' : layout}
-          onChange={(e) => {
-            if (mode) setTool({...mode, profile: false});
-            choose(e.target.value as Layout);
-          }}
-        >
-          {mode?.profile && <option value="Bend side view">{t('Bend side view')}</option>}
-          {(['Four views', ...views] as const).map((v) => (
-            <option key={v} value={v}>
-              {t(v)}
-            </option>
-          ))}
+        <select aria-label={t('Viewport layout')} value={layout} onChange={event => {
+          if (mode?.profile) setTool({...mode, profile: false});
+          setExpanded(null);
+          viewports.setLayout(event.target.value as ViewportLayout);
+        }}>
+          {viewportLayouts.map(value => <option key={value} value={value}>{t(value)}</option>)}
         </select>
+        <button type="button" className="scene-transform-mode"
+          title={t('Cycle viewport mode: Move, Rotate, Locked')}
+          onClick={() => setTransformMode(mode => transformModes[(transformModes.indexOf(mode) + 1) % transformModes.length])}>
+          {t(transformLabels[transformMode])}
+        </button>
         <ProjectButton icon="snap" label={t('Snap')}
           tooltip={t('Align nearby edges and corners. Hold Alt to drag freely.')}
           pressed={snap} onClick={() => setSnap(!snap)} />
         <ProjectButton icon="translucent" label={t('Show hidden parts translucently')}
           tooltip={t('Show hidden parts as translucent guides.')}
-          pressed={translucent} disabled={isolating} onClick={() => onTranslucent(!translucent)} />
+          pressed={translucent} onClick={() => onTranslucent(!translucent)} />
         <ProjectButton icon="inlays" label={t('Show inlay designs')}
           tooltip={t('Preview InlayFit designs on panel faces.')}
           pressed={showInlays} onClick={() => onShowInlays(!showInlays)} />
         <ProjectButton icon="fitViews" label={t('Fit views')}
           tooltip={t('Center and zoom each view to fit the assembly.')}
           onClick={() => setFocus(n => n + 1)} />
-        {freeTransform && !mode && !draft && (
-          <div className="scene-transform-tools" role="group" aria-label={t('Transform part')}>
-            {(['translate', 'rotate', 'resize'] as const).map(tool => (
-              <button key={tool} type="button" aria-pressed={transformMode === tool}
-                onClick={() => setTransformMode(tool)}>
-                {t(tool === 'translate' ? 'Move' : tool === 'rotate' ? 'Rotate' : 'Resize')}
-              </button>
-            ))}
-          </div>
-        )}
         {mode?.stage === 'line' && !bands.length && mode.draft && (
           <label>
             {t('Bend along')}{' '}
@@ -1709,37 +1737,48 @@ export function Views({
         </div>
       )}
       <div className="assembly-viewports">
-        <div className={'pane-grid ' + (!mode?.profile && layout === 'Four views' ? 'quad' : 'single')}>
-          {(mode?.profile ? ['Bend side view' as const] : layout === 'Four views' ? views : [layout]).map(
-            (v) => (
-              <ViewPane
-                key={v === 'Bend side view' ? v + (mode?.draft?.axis ?? selectedPiece?.part.bend?.axis) : v}
-                view={v}
-                model={model}
-                art={activeArt}
-                actions={{
-                  ...actions,
-                  snap,
-                  hidden,
-                  previewSide,
-                  bendTools,
-                  axisTool: heightTool ?? (freeTransform ? undefined : distanceTool),
-                  transformMode: freeTransform && !draft ? transformMode : undefined,
-                  previewWalls: !!draft,
-                }}
-                toggleRotation={freeTransform && part &&
-                  !actions.placing && !hidden.has(part.id) && !mode && !draft
-                  ? () => setTransformMode(tool => tool === 'rotate' ? 'translate' : 'rotate')
-                  : undefined}
-                focus={focus + revision + Number(!!draft)}
-                expanded={!!mode?.profile || layout !== 'Four views'}
-                expand={() => {
-                  if (mode?.profile) setTool({...mode, profile: false});
-                  else choose(layout === 'Four views' ? v : 'Four views');
-                }}
-              />
-            )
-          )}
+        <div className={'pane-grid construction-viewports ' + gridLayout} style={ratios}>
+          {mode?.profile ? (
+            <div className="viewport-cell">
+              <div className="viewport-header">
+                <span>{t('Bend side view')}</span>
+                <button type="button" onClick={() => setTool({...mode, profile: false})}>{t('Restore views')}</button>
+              </div>
+              <ViewPane key={mode.draft?.axis ?? selectedPiece?.part.bend?.axis} view="Bend side view"
+                model={model} art={activeArt} actions={{...actions, snap, hidden, bendTools, locked: transformMode === 'locked'}}
+                focus={focus + revision} hasViewportHeader />
+            </div>
+          ) : visiblePanes.map(index => {
+            const view = paneViews[index];
+            const expandLabel = t(expanded === null ? 'Expand view' : 'Restore views') + ' · ' + t(view);
+            return <div key={index} className="viewport-cell">
+              <div className="viewport-header">
+                <select aria-label={t('Viewport {n}', {n: index + 1})} value={view}
+                  onChange={event => viewports.setView(index, event.target.value as ConstructionView)}>
+                  {constructionViews.map(option => <option key={option} value={option}>{t(option)}</option>)}
+                </select>
+                {paneViews.length > 1 && <button type="button" title={expandLabel} aria-label={expandLabel}
+                  onClick={() => setExpanded(expanded === null ? index : null)}>
+                  {expanded === null ? '⛶' : '⊞'}
+                </button>}
+              </div>
+              {view === 'Design' ? renderDesign(setDesignPreview, focus) : (
+                <ViewPane view={view} model={model} art={activeArt} actions={{
+                    ...actions, snap, hidden, previewSide, bendTools,
+                    locked: transformMode === 'locked',
+                    axisTool: transformMode === 'locked' ? undefined : heightTool ?? (freeTransform ? undefined : distanceTool),
+                    transformMode: freeTransform && !draft && transformMode !== 'locked' ? transformMode : undefined,
+                    previewWalls: !!draft,
+                    onSelectPanel: hasDesign ? onPickDesignPanel : undefined,
+                  }}
+                  focus={focus + revision + Number(!!draft)} hasViewportHeader />
+              )}
+            </div>;
+          })}
+          {gridLayout !== 'single' && <>
+            <ViewportDivider axis="width" value={viewports.split.width} change={value => viewports.setSplit('width', value)} />
+            <ViewportDivider axis="height" value={viewports.split.height} change={value => viewports.setSplit('height', value)} />
+          </>}
         </div>
         {(collision || placementIssue) && (
           <p className="scene-hint collision-hint" role="status">
@@ -1751,7 +1790,9 @@ export function Views({
       </div>
       <p className="scene-hint">
         {t(
-          draft
+          transformMode === 'locked'
+            ? 'Drag anywhere in a 3D viewport to control the camera.'
+            : draft
             ? 'Drag the rim handle to set the inside height. Apply to add the walls and floor joints.'
             : mode?.stage === 'line'
               ? 'Click a straight portion of the panel to place a bend.'

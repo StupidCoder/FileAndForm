@@ -1,4 +1,4 @@
-import {expandSection, openExample, setViewToggle} from './panelcraft-example.mjs';
+import {expandSection, openExample, selectSceneView, setViewToggle} from './panelcraft-example.mjs';
 import {checkPanelInlayLink} from './check-panel-inlay-link.mjs';
 import {chromium, expect} from '@playwright/test';
 import assert from 'node:assert/strict';
@@ -277,9 +277,10 @@ async function checkPlaceholderPicker(browser, origin) {
     await field('Rotate X (°)').fill('25');
     await field('Rotate Y (°)').fill('-15');
     await field('Rotate Z (°)').fill('45');
-    const transforms = page.getByRole('group', {name: 'Transform part'});
-    await transforms.getByRole('button', {name: 'Rotate'}).click();
-    await expect(transforms.getByRole('button', {name: 'Rotate'})).toHaveAttribute('aria-pressed', 'true');
+    const mode = page.locator('.scene-transform-mode');
+    await expect(mode).toHaveText('Move');
+    await mode.click();
+    await expect(mode).toHaveText('Rotate');
     const [file] = await Promise.all([page.waitForEvent('download'), button('Save project').click()]);
     const saved = JSON.parse(await readFile(await file.path(), 'utf8'));
     const [box, assembly, cylinder] = saved.parts;
@@ -311,6 +312,93 @@ async function checkPlaceholderPicker(browser, origin) {
     await actions.getByRole('button', {name: 'Add bend', exact: true}).click();
     await expect(button('Cancel bend')).toBeVisible();
     await button('Cancel bend').click();
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkConstructionViewports(browser, origin) {
+  const page = await browser.newPage({locale: 'en-US', viewport: {width: 1440, height: 900}});
+  try {
+    await page.goto(origin + '/panelcraft/');
+    const part = (id, name, u) => ({
+      id, name, u, v: 0, angle: 0, kind: 'panel', owner: null, parent: null, opposite: null,
+      clearance: 0, face: 1, stock: 'Birch', width: 40, height: 30, thickness: 3, tabWidth: 12, tabOffset: 0,
+      pose: {z: 0, tiltX: 0, tiltY: 0}, paths: [[{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 1}]],
+    });
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'viewport-test.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({version: 1, joinery: 'overlap', stockFits: [],
+        parts: [part('a', 'Left panel', -32), part('b', 'Right panel', 32)]})),
+    });
+    const layout = page.getByLabel('Viewport layout', {exact: true});
+    const view = index => page.getByLabel('Viewport ' + index, {exact: true});
+    await layout.selectOption('Two views');
+    await expect(view(2)).toHaveValue('Design');
+    await view(1).selectOption('Top');
+    const top = page.getByRole('region', {name: 'Top', exact: true}).locator('canvas');
+    const design = page.locator('.viewport-design-editor');
+    await expect(design.getByText('Shapes', {exact: true})).toBeVisible();
+    await expect(design.locator('.scene-tools')).toHaveCount(0);
+    await expect(design.getByText('Design tools', {exact: true})).toHaveCount(0);
+    await expect(design.locator('.viewport-design-tools').getByLabel('Preview face')).toBeVisible();
+    const before = await top.boundingBox();
+    for (const [name, fraction] of [['Left panel', 0.25], ['Right panel', 0.75]]) {
+      await top.click({position: {x: before.width * fraction, y: before.height / 2}});
+      await expect(design.locator('.flat-preview')).toHaveAttribute('aria-label', 'Design for ' + name);
+    }
+    const mode = page.locator('.scene-transform-mode');
+    await expect(mode).toHaveText('Move');
+    assert(await mode.evaluate(el => el.nextElementSibling?.getAttribute('aria-label') === 'Snap'));
+    await mode.click();
+    await expect(mode).toHaveText('Rotate');
+    await mode.click();
+    await expect(mode).toHaveText('Locked');
+    const beforePan = await top.screenshot();
+    const scene = () => page.evaluate(() => localStorage.getItem('fileandform.panelcraft.v1'));
+    const beforeDrag = await scene();
+    await page.mouse.move(before.x + before.width * 0.75, before.y + before.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(before.x + before.width * 0.75 + 40, before.y + before.height / 2 + 20, {steps: 6});
+    await page.mouse.up();
+    assert.notDeepEqual(await top.screenshot(), beforePan);
+    assert.equal(await scene(), beforeDrag);
+    await expect(design.locator('.flat-preview')).toHaveAttribute('aria-label', 'Design for Right panel');
+    await page.getByRole('button', {name: 'Fit views', exact: true}).click();
+    await top.click({position: {x: before.width * 0.25, y: before.height / 2}});
+    await expect(design.locator('.flat-preview')).toHaveAttribute('aria-label', 'Design for Left panel');
+    await mode.click();
+    await expect(mode).toHaveText('Move');
+    const columns = page.getByRole('separator', {name: 'Resize viewport columns'});
+    const handle = await columns.boundingBox();
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handle.x - 85, handle.y + handle.height / 2, {steps: 5});
+    await page.mouse.up();
+    await expect.poll(async () => (await top.boundingBox()).width).toBeLessThan(before.width - 50);
+    await layout.selectOption('Four views');
+    const rows = page.getByRole('separator', {name: 'Resize viewport rows'});
+    await rows.press('ArrowUp');
+    await expect(rows).toHaveAttribute('aria-valuenow', '48');
+    await view(4).selectOption('Design');
+    await expandSection(page, 'Shape properties');
+    await rows.press('End');
+    const tools = page.locator('.viewport-design-tools');
+    await expect.poll(() => tools.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    assert(await tools.evaluate(el => el.getBoundingClientRect().bottom <=
+      el.closest('.viewport-cell').getBoundingClientRect().bottom + 1));
+    await tools.hover();
+    await page.mouse.wheel(0, 180);
+    await expect.poll(() => tools.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await layout.selectOption('One view');
+    await view(1).selectOption('Design');
+    await expect(page.locator('.viewport-cell')).toHaveCount(1);
+    await layout.selectOption('Two views');
+    await page.reload();
+    await expect(layout).toHaveValue('Two views');
+    await expect(view(1)).toHaveValue('Top');
+    await expect(view(2)).toHaveValue('Design');
+    await expect.poll(async () => (await top.boundingBox()).width).toBeLessThan(before.width - 50);
   } finally {
     await page.close();
   }
@@ -377,7 +465,7 @@ async function checkEmptyScene(page) {
   // Open a populated file to check the saved-project path, too.
   await openExample(page, 'Empty base');
   await expect(button('Try overlap joinery')).toHaveCount(0);
-  await expect(page.getByRole('tab')).toHaveText(['Construction', 'Design', 'Verification', 'Cut layout']);
+  await expect(page.getByRole('tab')).toHaveText(['Construction', 'Verification', 'Cut layout']);
   await expect(page.locator('.scene-sidebar > details[open] > summary')).toHaveText(['Scene parts']);
   await expect(page.getByRole('navigation', {name: 'Assembly path'})).toHaveCount(0);
   await expandSection(page, 'Properties');
@@ -416,7 +504,7 @@ async function checkEmptyScene(page) {
   await field('Across face (mm)').blur();
   await expect(button('Delete Gear')).toBeDisabled();
   await setViewToggle(page, 'Snap', false);
-  await field('Viewport layout').selectOption('Top');
+  await selectSceneView(page, 'Top');
   await button('Fit views').click();
   const top = page.getByRole('region', {name: 'Top', exact: true}).locator('canvas');
   const before = await top.boundingBox();
@@ -439,7 +527,7 @@ async function checkEmptyScene(page) {
   await expect(button('Add Part')).toBeVisible();
   await page.reload();
   await expect(rows).toHaveCount(0);
-  await field('Viewport layout').selectOption('Four views');
+  await selectSceneView(page, 'Four views');
 }
 async function checkTreeMoves(page) {
   const part = (name) => page.getByRole('treeitem').filter({has: page.getByText(name, {exact: true})});
@@ -503,7 +591,7 @@ async function checkAssemblyPlacement(page) {
       buffer: Buffer.from(JSON.stringify({...template, parts: [base, side, end]})),
     });
   const field = (name) => page.getByLabel(name, {exact: true});
-  await field('Viewport layout').selectOption('Top');
+  await selectSceneView(page, 'Top');
   await setViewToggle(page, 'Snap', true);
   await page.getByRole('treeitem').filter({hasText: 'End wall'}).click();
   await page.getByRole('button', {name: 'Fit views', exact: true}).click();
@@ -592,7 +680,7 @@ async function checkAssemblyPlacement(page) {
   await undo.click();
 
   // In front view a corner changes wall height and width while leaving its foot seated.
-  await field('Viewport layout').selectOption('Front');
+  await selectSceneView(page, 'Front');
   const front = page.getByRole('region', {name: 'Front', exact: true});
   const topRight = await centerOf(front, 'Resize top right');
   const frontLeft = await centerOf(front, 'Resize left');
@@ -602,7 +690,7 @@ async function checkAssemblyPlacement(page) {
   assert.ok(Math.abs(Number(await field('Width (mm)').inputValue()) - 68) < 0.35);
   assert.ok(Math.abs(Number(await field('Height (mm)').inputValue()) - 31) < 0.35);
   await undo.click();
-  await field('Viewport layout').selectOption('Top');
+  await selectSceneView(page, 'Top');
   await setViewToggle(page, 'Snap', true);
 
   // Moving a single tab handle pins it. Cancel leaves the saved project untouched.
@@ -636,7 +724,7 @@ async function checkAssemblyPlacement(page) {
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await expect(field('Rotation (°)')).toHaveValue(before);
-  await field('Viewport layout').selectOption('Four views');
+  await selectSceneView(page, 'Four views');
 }
 try {
   const page = await browser.newPage({viewport: {width: 1360, height: 900}, locale: 'en-US'});
@@ -655,6 +743,7 @@ try {
   await card.click();
   await expect(page).toHaveURL(/\/panelcraft\/$/);
   await checkPlaceholderPicker(browser, origin);
+  await checkConstructionViewports(browser, origin);
   await checkEmptyScene(page);
   await checkTreeMoves(page);
   await checkAssemblyPlacement(page);
@@ -666,19 +755,23 @@ try {
   await expect(page.getByRole('tree', {name: 'Scene parts'})).toBeVisible();
   await expect(moduleRow).toHaveAttribute('aria-expanded', 'false');
   await setViewToggle(page, 'Snap', false);
-  const sideCanvas = page.getByRole('region', {name: 'Side', exact: true}).locator('canvas');
+  const sideCanvas = page.getByRole('region', {name: 'Left', exact: true}).locator('canvas');
   const sideBox = await sideCanvas.boundingBox();
   const wallPoint = {x: sideBox.width / 2, y: sideBox.height * 0.28};
   await sideCanvas.click({position: wallPoint});
-  await expect(member('Right wall')).toHaveAttribute('aria-selected', 'true');
-  await button('Hide Right wall').click();
+  await expect(member('Left wall')).toHaveAttribute('aria-selected', 'true');
+  await button('Hide Left wall').click();
   const hiddenWall = await sideCanvas.screenshot();
   await setViewToggle(page, 'Show hidden parts translucently', true);
   assert.notDeepEqual(await sideCanvas.screenshot(), hiddenWall);
   await sideCanvas.click({position: wallPoint});
-  await expect(member('Right wall')).not.toHaveAttribute('aria-selected', 'true');
-  await button('Isolate Right wall').click();
-  await button('End isolation for Right wall').click();
+  await expect(member('Left wall')).not.toHaveAttribute('aria-selected', 'true');
+  await button('Isolate Left wall').click();
+  const isolatedCanvas = page.getByRole('region', {name: 'Orbit', exact: true}).locator('canvas');
+  const withGuides = await isolatedCanvas.screenshot();
+  await setViewToggle(page, 'Show hidden parts translucently', false);
+  assert.notDeepEqual(await isolatedCanvas.screenshot(), withGuides);
+  await button('End isolation for Left wall').click();
   await setViewToggle(page, 'Show hidden parts translucently', false);
   const speakerRow = member('Speaker module');
   await speakerRow.dblclick();
@@ -877,11 +970,12 @@ try {
   await button('Edit shared design').click();
   await expect(page.getByText('Editing the original design of Left wall.')).toBeVisible();
   await expandSection(page, 'Shapes');
+  await button('Unlock panel outline').click();
   await expandSection(page, 'Shape properties');
   await page.getByLabel('Corner radius (mm)', {exact: true}).fill('4');
-  await page.getByLabel('Panel', {exact: true}).selectOption({label: 'Left wall'});
+  await sceneRow('Left wall').click();
   await expect(page.getByLabel('Corner radius (mm)', {exact: true})).toHaveValue('4');
-  await assembleTab.click();
+  await sceneRow('Spare side').click();
   await button('Make independent').click();
   await expect(cloneWidth).toBeEnabled();
   await sceneRow('Left wall').click();
@@ -889,8 +983,8 @@ try {
   await sceneRow('Spare side').click();
   await expect(cloneWidth).toHaveValue('142');
   await openExample(page, 'Village');
-  const views = page.getByLabel('Viewport layout'),
-    tab = (name) => page.getByRole('tab', {name, exact: true});
+  await selectSceneView(page, 'Four views');
+  const tab = (name) => page.getByRole('tab', {name, exact: true});
   const field = (name) => page.getByLabel(name, {exact: true});
   await expect(page.locator('.scene-pane canvas')).toHaveCount(4);
   const top = page.getByRole('region', {name: 'Top', exact: true}).locator('canvas');
@@ -905,16 +999,19 @@ try {
   await expect.poll(async () => Number(await field('Across face (mm)').inputValue())).toBeCloseTo(-34, 0);
   await page.getByRole('button', {name: 'Undo', exact: true}).click();
   await expect(field('Across face (mm)')).toHaveValue('-42');
-  for (const name of ['Orbit', 'Top', 'Side', 'Front']) {
-    await views.selectOption(name);
+  for (const name of ['Orbit', 'Top', 'Left', 'Front']) {
+    await selectSceneView(page, name);
     await expect(page.locator('.scene-pane')).toHaveCount(1);
     await expect(page.getByRole('region', {name, exact: true}).locator('canvas')).toBeVisible();
   }
-  await page.getByRole('button', {name: 'Show four views · Front'}).click();
+  await selectSceneView(page, 'Four views');
   await page.getByRole('button', {name: 'Expand view · Top'}).click();
-  await expect(views).toHaveValue('Top');
+  await expect(page.locator('.scene-pane canvas')).toHaveCount(1);
+  await page.getByRole('button', {name: 'Restore views · Top'}).click();
+  await expect(page.locator('.scene-pane canvas')).toHaveCount(4);
+  await selectSceneView(page, 'Top');
   await page.reload();
-  await expect(views).toHaveValue('Top');
+  await expect(page.getByLabel('Viewport 1', {exact: true})).toHaveValue('Top');
   await page.getByRole('button', {name: 'Pick supporting face'}).click();
   const large = await top.boundingBox();
   await top.click({position: {x: large.width * 0.54, y: large.height * 0.59}});
@@ -939,7 +1036,7 @@ try {
   await field('Score glue outline on support').check();
   await field('Mounting face').selectOption('-1');
   await member('Base').click();
-  await tab('Design').click();
+  await selectSceneView(page, 'Design');
   await button('Add label').click();
   await field('Score text').fill('LEFT');
   const labelHandle = page.locator('.panel-shape-handle').last();
@@ -1024,17 +1121,33 @@ try {
   for (const name of ['Screen back plate', 'Rear spacer frame', 'Front spacer frame', 'Front bezel'])
     assert.ok(screenSvg.includes('<title>' + name + '</title>'));
   await openExample(page, 'Empty base');
-  await tab('Design').click();
+  await selectSceneView(page, 'Design');
   async function insertDesign(name) {
     await button('Insert shape…').click();
     const picker = page.getByRole('dialog', {name: 'Add shape'});
     await picker.getByRole('button', {name, exact: true}).click();
     await picker.getByRole('button', {name: 'Add region', exact: true}).click();
   }
-  await expect(page.getByRole('tree', {name: 'Scene parts'})).toHaveCount(0);
-  await expect(button('Add Assembly')).toHaveCount(0);
+  await expect(page.getByRole('tree', {name: 'Scene parts'})).toBeVisible();
+  await expect(tab('Design')).toHaveCount(0);
+  await field('Preview face').selectOption('-1');
+  await expect(field('Preview face')).toHaveValue('-1');
+  await field('Preview face').selectOption('1');
   const rows = page.locator('.design-shapes li');
   await expect(rows).toHaveCount(1);
+  await expect(button('Unlock panel outline')).toBeVisible();
+  await expect(field('Shape X (mm)')).toBeDisabled();
+  await expect(page.locator('.shape-transforms')).toHaveCount(0);
+  const lockedOutline = page.locator('.panel-shape-handle[data-locked]');
+  const lockedBounds = await lockedOutline.boundingBox();
+  const lockedX = lockedBounds.x + lockedBounds.width / 2;
+  const lockedY = lockedBounds.y + lockedBounds.height / 2;
+  await page.mouse.move(lockedX, lockedY);
+  await page.mouse.down();
+  await page.mouse.move(lockedX + 25, lockedY + 10, {steps: 4});
+  await page.mouse.up();
+  await expect(field('Shape X (mm)')).toHaveValue('0');
+  await button('Unlock panel outline').click();
   await field('Shape X (mm)').fill('7');
   await field('Shape X (mm)').blur();
   await expect(field('Shape X (mm)')).toHaveValue('7');
@@ -1044,6 +1157,8 @@ try {
   await expect(page.locator('.flat-preview > g > path').first()).toHaveAttribute('d', '');
   await button('Undo').click();
   await expect(rows).toHaveCount(1);
+  await button('Lock panel outline').click();
+  await expect(field('Shape X (mm)')).toBeDisabled();
   await insertDesign('Circle');
   const circleRow = rows.filter({has: button('Circle')});
   await circleRow.locator('.shape-mode').click();
@@ -1284,7 +1399,8 @@ try {
     locale: 'en-US',
   });
   await mobile.goto(new URL('/panelcraft/', origin).href);
-  await expect(mobile.getByLabel('Viewport layout')).toHaveValue('Orbit');
+  await expect(mobile.getByLabel('Viewport layout')).toHaveValue('One view');
+  await expect(mobile.getByLabel('Viewport 1', {exact: true})).toHaveValue('Orbit');
   await expect(mobile.locator('.scene-pane canvas')).toBeVisible();
   assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await openExample(mobile, 'Nested cabinet');

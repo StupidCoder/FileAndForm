@@ -19,8 +19,8 @@ import {faceDirections, outwardFace} from './veneerFaces';
 import {SplitEditor} from './SplitEditor';
 import {copyPart, detachProfile} from './profiles';
 import {includeMembers, deletionBlock, deletePart, moveScenePart, type TreeDestination} from './sceneParts';
-import {editableShapes} from './panelDesign';
-import {lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, type ReactNode} from 'react';
+import {editableShapes, validDesign, type PanelShape} from './panelDesign';
+import {lazy, Suspense, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {
   boolean,
@@ -64,15 +64,17 @@ import {
   maxProjectSize,
   maxSceneNameLength,
   type Part,
+  type Piece,
   type Project,
   type Scene,
 } from './model';
-import {Views} from './Views';
+import {Views, type ViewportDesignPreview} from './Views';
+import {useViewportLayout} from './ViewportLayout';
 import {PartsTree} from './PartsTree';
 import {t} from './i18n';
 import {PlaceholderEditor} from './PlaceholderEditor';
 import {PlaceholderPicker} from './PlaceholderPicker';
-import {PanelDesigner} from './PanelDesigner';
+import {PanelDesigner, type PanelDesignPreview} from './PanelDesigner';
 import {LayerEditor} from './LayerEditor';
 
 import type {Face, ScoreLines} from './scoring';
@@ -81,7 +83,7 @@ import {ScrewMountEditor} from './ScrewMountEditor';
 const AssemblyVerification = lazy(() => import('./VerificationWorkspace').then(module => ({default: module.AssemblyVerification})));
 const ShapePicker = lazy(() => import('../../shared/ShapePicker'));
 const storageKey = 'fileandform.panelcraft.v1';
-type Step = 'Design' | 'Construction' | 'Verification' | 'Cut layout';
+type Step = 'Construction' | 'Verification' | 'Cut layout';
 function recover() {
   try {
     const saved = localStorage.getItem(storageKey);
@@ -119,28 +121,40 @@ function ScoreOverlay({lines}: {lines: ScoreLines[]}) {
     </g>
   );
 }
+function PreviewFacePicker({face, setFace}: {face: Face; setFace: (face: Face) => void}) {
+  return <select aria-label={t('Preview face')} value={face}
+    onChange={event => setFace(Number(event.target.value) as Face)}>
+    <option value={1}>{t('Front face')}</option>
+    <option value={-1}>{t('Back face')}</option>
+  </select>;
+}
+
 function Drawing({
   model,
   id,
   cutLayout,
-  pageIndex,
+  pageIndex = 0,
   setPage,
   select,
   face,
   setFace,
   preview,
+  jointGuides = [],
+  showToolbar = true,
   overlay,
   extent = [],
 }: {
   model: Scene;
   id: string;
   cutLayout?: CutLayout;
-  pageIndex: number;
-  setPage: (index: number) => void;
-  select: (id: string, section?: string) => void;
+  pageIndex?: number;
+  setPage?: (index: number) => void;
+  select?: (id: string, section?: string) => void;
   face: Face;
   setFace: (f: Face) => void;
   preview?: {material: Paths; scores: ScoreLines[]};
+  jointGuides?: Paths;
+  showToolbar?: boolean;
   overlay?: (zoom: number) => ReactNode;
   extent?: Paths;
 }) {
@@ -148,7 +162,7 @@ function Drawing({
   const layout = !!cutLayout;
   const page = cutLayout?.sheets[pageIndex];
   function showPage(index: number) {
-    setPage(index);
+    setPage?.(index);
     nav.fit();
   }
   const part = model.byId.get(id)!;
@@ -163,7 +177,7 @@ function Drawing({
     c = nav.camera;
   return (
     <div className="scene-views">
-      <div className="scene-tools">
+      {showToolbar && <div className="scene-tools">
         {layout && page ? (
           <div className="stock-page-picker">
             <button
@@ -200,16 +214,7 @@ function Drawing({
         ) : (
           <strong>{layout ? t('Cut layout') : t(part.part.name)}</strong>
         )}
-        {(layout || !isPlaceholder(part.part)) && (
-          <select
-            aria-label={t('Preview face')}
-            value={face}
-            onChange={(e) => setFace(Number(e.target.value) as Face)}
-          >
-            <option value={1}>{t('Front face')}</option>
-            <option value={-1}>{t('Back face')}</option>
-          </select>
-        )}
+        {(layout || !isPlaceholder(part.part)) && <PreviewFacePicker face={face} setFace={setFace} />}
         <button onClick={nav.fit}>{t('Fit')}</button>
         <button aria-label={t('Zoom out')} onClick={() => nav.move(0.8)}>
           −
@@ -217,10 +222,11 @@ function Drawing({
         <button aria-label={t('Zoom in')} onClick={() => nav.move(1.25)}>
           +
         </button>
-      </div>
+      </div>}
       <svg
         className="flat-preview"
-        aria-label={t(layout ? 'Cut layout' : 'Part outline')}
+        aria-label={showToolbar ? t(layout ? 'Cut layout' : 'Part outline')
+          : t('Design for {name}', {name: t(part.part.name)})}
         {...nav.svgProps}
         viewBox={[b.x + (b.w - w) / 2 + c.x * w, b.y + (b.h - h) / 2 + c.y * h, w / c.zoom, h / c.zoom].join(
           ' '
@@ -242,7 +248,7 @@ function Drawing({
               >
                 <path
                   d={pathData(item.paths)}
-                  onClick={() => select(item.id, item.section)}
+                  onClick={() => select?.(item.id, item.section)}
                   fill="transparent"
                   stroke="var(--cut)"
                   strokeWidth="1.25"
@@ -298,6 +304,10 @@ function Drawing({
               />
             ))}
             <ScoreOverlay lines={(preview?.scores ?? part.scores).filter((s) => s.face === face)} />
+            {jointGuides.length > 0 && (
+              <path className="design-joint-guides" d={pathData(jointGuides)} vectorEffect="non-scaling-stroke"
+                aria-label={t('Joint guides')} />
+            )}
             {overlay?.(nav.camera.zoom)}
             {part.part.screwMount?.centers.map(({x, y}, i) => (
               <text
@@ -318,11 +328,73 @@ function Drawing({
     </div>
   );
 }
+function ViewportDesignDrawing({project, scene, id, preview, side, onPreview, draw}: {
+  project: Project;
+  scene: Scene;
+  id: string;
+  preview: PanelDesignPreview;
+  side: PanelSide;
+  onPreview: (value: ViewportDesignPreview | null) => void;
+  draw: (model: Scene, jointGuides: Paths) => ReactNode;
+}) {
+  const {draft} = preview;
+  const model = useMemo(() => {
+    if (!draft || !validDesign([draft])) return scene;
+    const piece = scene.byId.get(id)!;
+    const design = editableShapes(piece.part, outline(piece.part, piece.span))
+      .map(shape => shape.id === draft.id ? draft : shape);
+    return compile({...project, parts: project.parts.map(part => part.id === id
+      ? {...part, design, orderedDesign: true, marks: undefined}
+      : part)});
+  }, [project, scene, id, draft]);
+  const jointGuides = useMemo(() => {
+    const part = model.byId.get(id)!;
+    const cuts = model.overlaps.flatMap(join => join.a.part.id === id ? join.cuts[0]
+      : join.b.part.id === id ? join.cuts[1] : []);
+    const joinery = project.joinery === 'overlap'
+      ? boolean(cuts, part.designPaths, 'intersection') : part.tabs;
+    return boolean([...part.slots.flat(), ...joinery]);
+  }, [model, id, project.joinery]);
+  useLayoutEffect(() => {
+    onPreview({source: scene, model, side, highlight: preview.highlight});
+    return () => onPreview(null);
+  }, [model, scene, side, preview.highlight, onPreview]);
+  return draw(model, jointGuides);
+}
+
+function ViewportPanelDesigner({project, scene, piece, linkedName, fitRevision, onPreview, update}: {
+  project: Project;
+  scene: Scene;
+  piece: Piece;
+  linkedName?: string;
+  fitRevision: number;
+  onPreview: (value: ViewportDesignPreview | null) => void;
+  update: (design: PanelShape[]) => void;
+}) {
+  const [face, setFace] = useState<Face>(1);
+  const base = useMemo(() => outline(piece.part, piece.span), [piece]);
+  const shapes = useMemo(() => editableShapes(piece.part, base), [piece.part, base]);
+  const id = piece.part.id;
+  return <PanelDesigner base={base} shapes={shapes} face={face} setFace={setFace} update={update}
+    panelPicker={<>
+      <label>{t('Preview face')}<PreviewFacePicker face={face} setFace={setFace} /></label>
+      {linkedName && <p>{t('Editing the original design of {name}.', {name: linkedName})}</p>}
+    </>}
+    draw={(overlay, extent, preview) => (
+      <ViewportDesignDrawing project={project} scene={scene} id={id} preview={preview} onPreview={onPreview}
+        side={face === 1 ? 'front' : 'back'}
+        draw={(model, jointGuides) => <Drawing key={fitRevision} model={model} id={id} showToolbar={false}
+          overlay={overlay} extent={extent} preview={preview} jointGuides={jointGuides} face={face} setFace={setFace} />}
+      />
+    )} />;
+}
+
 export default function App({toolbar}: {toolbar: HTMLElement}) {
   useLanguage();
   const [project, setProject] = useState(recover),
     [selected, setSelected] = useState(initialSelection(project));
   const automatic = project.joinery === 'overlap';
+  const viewports = useViewportLayout();
   const [step, setStep] = useState<Step>('Construction'),
     [picking, setPicking] = useState<'add' | 'glue' | 'placeholder' | null>(null);
   const [visibility, setVisibility] = useState<{hidden: Set<string>; isolate: string | null}>(
@@ -385,7 +457,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const [splitting, setSplitting] = useState(false);
   const [requestedPage, setPage] = useState(0);
   const [cutSelection, setCutSelection] = useState({id: '', section: ''});
-  const [designId, setDesignId] = useState('');
   const [editingPlaceholder, setEditingPlaceholder] = useState<string | null>(null);
   const [editingScope, setScope] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false),
@@ -428,7 +499,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const visiblePart =
     visible.find((q) => q.id === selected) ?? visible[0] ?? model.byId.get(scope ?? '')?.part;
   const panels = project.parts.filter((q) => q.kind === 'panel' || q.kind === 'shelf');
-  const panel = step === 'Design' ? (panels.find((q) => q.id === designId) ?? base) : visiblePart;
+  const panel = visiblePart;
   // The overlap tree can place a panel under an assembly even when its
   // organizational owner is elsewhere. Create next to the selected part in
   // that tree. An assembly opened for editing remains its own workspace.
@@ -445,9 +516,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     }
   }
   const profileSource = model.byId.get(panel?.profileSource ?? '')?.part;
-  const selectedPiece = model.byId.get(
-    (step === 'Design' ? profileSource?.id : undefined) ?? panel?.id ?? ''
-  );
+  const selectedPiece = model.byId.get(panel?.id ?? '');
   const selectedId = selectedPiece?.part.id;
   const wallHeight = useMemo(() => selectedId ? assemblyHeight(model, selectedId) : undefined, [model, selectedId]);
   const panelCurves = panelBends(selectedPiece?.part.bend);
@@ -455,15 +524,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const outward = useMemo(() => selectedPiece && outwardFace(selectedPiece, model), [model,selectedPiece]);
   const buttonSupport = selectedPiece?.part.kind === 'cylinder' ? model.supportFor(selectedPiece.part) : undefined;
   const buttonOutside = useMemo(() => buttonSupport && outwardFace(buttonSupport, model), [buttonSupport, model]);
-  const designBase = useMemo(() => {
-    if (step !== 'Design' || !selectedPiece) return [];
-    const {part, span} = selectedPiece;
-    return outline(part, span);
-  }, [selectedPiece, step]);
-  const designShapes = useMemo(
-    () => (step === 'Design' && selectedPiece ? editableShapes(selectedPiece.part, designBase) : []),
-    [selectedPiece, designBase, step]
-  );
   useEffect(() => {
     try {
       localStorage.setItem(storageKey, JSON.stringify(project));
@@ -587,7 +647,24 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   }
   const sceneViews = (
     <Views
+      viewports={viewports}
       constructionActions={constructionActions}
+      renderDesign={(onPreview, fitRevision) => {
+        if (!panel || (panel.kind !== 'panel' && panel.kind !== 'shelf'))
+          return <p className="scene-hint viewport-empty">{t('Select a panel to edit its design.')}</p>;
+        const designPiece = model.byId.get(profileSource?.id ?? panel.id)!;
+        const id = designPiece.part.id;
+        return <ViewportPanelDesigner key={panel.id} project={project} scene={model} piece={designPiece}
+          fitRevision={fitRevision} onPreview={onPreview}
+          linkedName={profileSource && t(profileSource.name)}
+          update={design => {
+            const before = live.current;
+            change({...before, parts: before.parts.map(part => part.id === id
+              ? {...part, design, orderedDesign: true, marks: undefined}
+              : part)});
+          }} />;
+      }}
+      onPickDesignPanel={id => selectTreePart(model.byId.get(id)!.part)}
       focusDistance={() => focusSidebarField(distanceField.current)}
       focusWallHeight={() => focusSidebarField(wallHeightField.current)}
       wallHeight={wallHeight}
@@ -606,8 +683,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       previewSide={faceCue?.id === selectedPiece?.part.id ? faceCue?.side : undefined}
       showInlays={showInlays}
       onShowInlays={toggleInlays}
-      translucent={!isolated && translucent}
-      isolating={!!isolated}
+      translucent={translucent}
       onTranslucent={setTranslucent}
     />
   );
@@ -732,7 +808,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
         active={base ? step : 'Construction'}
         label={t('PanelCraft workflow')}
         onSelect={switchStep}
-        tabs={(['Construction', 'Design', 'Verification', 'Cut layout'] as const).map((id) => ({
+        tabs={(['Construction', 'Verification', 'Cut layout'] as const).map((id) => ({
           id,
           label: t(id),
           disabled: !base && id !== 'Construction',
@@ -841,7 +917,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     setSplitting(false);
     setPreviewFace(1);
     setPage(0);
-    setDesignId('');
     setScope(null);
     setSelected(initialSelection(next));
     setPlacing(false);
@@ -849,27 +924,26 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     setRevision((n) => n + 1);
     setMessage('');
   }
-  function switchStep(s: Step, panel?: string) {
+  function switchStep(s: Step) {
     setJoinTarget(undefined);
     if (!base) return;
     if (s === 'Cut layout' && step !== s) {
-      const current = step === 'Design' ? selectedPanel : scenePart;
-      const target = isPlaceholder(current) ? model.supportFor(current)?.part : current;
+      const target = isPlaceholder(scenePart) ? model.supportFor(scenePart)?.part : scenePart;
       const sheets = cutSheets(model).sheets;
-      const index = sheets.findIndex((sheet) => sheet.items.some((item) => item.id === target?.id));
+      const index = sheets.findIndex(sheet => sheet.items.some(item => item.id === target?.id));
       setPage(Math.max(0, index));
-      if (step === 'Design') select(current.id);
-    }
-    if (s === 'Design' && (step !== 'Design' || panel)) {
-      const owned = panels.find((q) => q.owner === scenePart.id);
-      const support = model.supportFor(scenePart)?.part;
-      setDesignId(
-        panel ?? (panels.includes(scenePart) ? scenePart.id : (owned?.id ?? support?.id ?? root.id))
-      );
     }
     setEditingPlaceholder(null);
     setStep(s);
     setPlacing(false);
+  }
+  function editPanelDesign(id: string) {
+    const part = model.byId.get(id)?.part;
+    if (!part || (part.kind !== 'panel' && part.kind !== 'shelf')) return;
+    switchStep('Construction');
+    if (part.owner === scope) select(id);
+    else openScope(part.owner, id);
+    viewports.showDesign();
   }
   function selectJoinTarget(id: string) {
     if (step === 'Construction' && selectedPiece && !isPlaceholder(selectedPiece.part) &&
@@ -1101,30 +1175,12 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     );
   }
   const insidePlaceholder = editingPlaceholder === p.id && placeholder && step !== 'Cut layout';
-  function renderDrawing(
-    overlay?: (zoom: number) => ReactNode,
-    extent?: Paths,
-    preview?: {material: Paths; scores: ScoreLines[]}
-  ) {
-    return (
-      <Drawing
-        key={step === 'Design' ? p.id : step}
-        overlay={overlay}
-        extent={extent}
-        model={model}
-        id={p.id}
-        cutLayout={layout}
-        pageIndex={pageIndex}
-        setPage={setPage}
-        select={(id, section) => {
-          select(id);
-          setCutSelection({id, section: section ?? ''});
-        }}
-        face={previewFace}
-        setFace={setPreviewFace}
-        preview={preview}
-      />
-    );
+  function renderCutLayout() {
+    return <Drawing model={model} id={p.id} cutLayout={layout} pageIndex={pageIndex}
+      setPage={setPage} select={(id, section) => {
+        select(id);
+        setCutSelection({id, section: section ?? ''});
+      }} face={previewFace} setFace={setPreviewFace} />;
   }
   return (
     <div className="scene-workbench">
@@ -1189,38 +1245,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
           <Suspense fallback={<p role="status">{t('Checking assembly…')}</p>}>
             <AssemblyVerification project={project} scene={model} />
           </Suspense>
-        ) : step === 'Design' ? (
-          <PanelDesigner
-            key={p.id}
-            shapes={designShapes}
-            panelPicker={
-              <>
-                <label>
-                  {t('Panel')}
-                  <select
-                    aria-label={t('Panel')}
-                    value={selectedPanel.id}
-                    onChange={(e) => setDesignId(e.target.value)}
-                  >
-                    {panels.map((panel) => (
-                      <option key={panel.id} value={panel.id}>
-                        {panel.owner ? t(model.byId.get(panel.owner)!.part.name) + ' / ' : ''}
-                        {t(panel.name)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {profileSource && (
-                  <p>{t('Editing the original design of {name}.', {name: t(profileSource.name)})}</p>
-                )}
-              </>
-            }
-            face={previewFace}
-            setFace={setPreviewFace}
-            base={designBase}
-            update={(design) => edit({design, orderedDesign: true, marks: undefined})}
-            draw={renderDrawing}
-          />
         ) : insidePlaceholder ? (
           <PlaceholderEditor
             key={p.id}
@@ -1405,7 +1429,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   key={layerStack.id}
                   project={project}
                   model={model}
-                  editPanel={(id) => switchStep('Design', id)}
+                  editPanel={editPanelDesign}
                   stack={layerStack}
                   selected={p}
                   change={change}
@@ -1446,7 +1470,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                       <div>
                         <p>{t('Design linked to {name}', {name: t(profileSource.name)})}</p>
                         <div className="scene-fields">
-                          <button onClick={() => switchStep('Design', p.id)}>{t('Edit shared design')}</button>
+                          <button onClick={() => editPanelDesign(p.id)}>{t('Edit shared design')}</button>
                           <button onClick={() => edit(detachProfile(project, selectedPanel))}>
                             {t('Make independent')}
                           </button>
@@ -1981,7 +2005,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
               )}
               {message && <p role="status">{t(message)}</p>}
             </aside>
-            {step === 'Construction' ? sceneViews : renderDrawing()}
+            {step === 'Construction' ? sceneViews : renderCutLayout()}
           </>
         )}
       </div>

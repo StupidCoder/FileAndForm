@@ -28,3 +28,12 @@ export async function setViewToggle(page, name, pressed) {
   if (await button.getAttribute('aria-pressed') !== String(pressed)) await button.click();
   await expect(button).toHaveAttribute('aria-pressed', String(pressed));
 }
+
+export async function selectSceneView(page, name) {
+  const layout = page.getByLabel('Viewport layout', {exact: true});
+  if (name === 'Four views') await layout.selectOption(name);
+  else {
+    await layout.selectOption('One view');
+    await page.getByLabel('Viewport 1', {exact: true}).selectOption(name);
+  }
+}

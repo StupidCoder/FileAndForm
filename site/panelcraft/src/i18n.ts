@@ -1,6 +1,17 @@
 import {t as shared} from '../../inlayfit/src/i18n';
 import {createTranslator, language} from '../../shared/locale';
 const de: Record<string, string> = {
+  'One view': 'Eine Ansicht',
+  'Two views': 'Zwei Ansichten',
+  'Viewport {n}': 'Ansicht {n}',
+  'Resize viewport columns': 'Ansichtsspalten anpassen',
+  'Resize viewport rows': 'Ansichtszeilen anpassen',
+  'Restore views': 'Ansichten wiederherstellen',
+  'Design for {name}': 'Entwurf für {name}',
+  'Select a panel to edit its design.': 'Wähle eine Platte, um ihren Entwurf zu bearbeiten.',
+  'Joint guides': 'Verbindungsumrisse',
+  'Unlock panel outline': 'Plattenumriss entsperren',
+  'Lock panel outline': 'Plattenumriss sperren',
   Verification: 'Montageprüfung',
   'Verified for straight slides': 'Montage mit geraden Bewegungen geprüft',
   'No straight-slide sequence found': 'Keine Montagefolge mit geraden Bewegungen gefunden',
@@ -499,9 +510,10 @@ const de: Record<string, string> = {
   Move: 'Verschieben',
   Rotate: 'Drehen',
   Resize: 'Größe ändern',
-  'Show rotation rings': 'Drehringe anzeigen',
-  'Switch to move arrows': 'Zu Verschiebepfeilen wechseln',
-  'Transform part': 'Teil transformieren',
+  Locked: 'Gesperrt',
+  'Cycle viewport mode: Move, Rotate, Locked': 'Ansichtsmodus wechseln: Verschieben, Drehen, Gesperrt',
+  'Drag anywhere in a 3D viewport to control the camera.':
+    'Ziehe an einer beliebigen Stelle in einer 3D-Ansicht, um die Kamera zu steuern.',
   'Drag an axis arrow to move or a ring to rotate. Use Orbit to see all three axes. Alt bypasses snapping.':
     'Ziehe an einem Achsenpfeil zum Verschieben oder an einem Ring zum Drehen. In der 3D-Ansicht siehst du alle drei Achsen. Alt umgeht das Einrasten.',
   'Overlap panels to join them.': 'Lass Platten überlappen, um sie zu verbinden.',
@@ -617,7 +629,6 @@ const de: Record<string, string> = {
   Front: 'Vorderansicht',
   Side: 'Seitenansicht',
   'Four views': 'Vier Ansichten',
-  'Show four views': 'Vier Ansichten anzeigen',
   'Expand view': 'Ansicht maximieren',
   'Viewport layout': 'Ansichten',
   Snap: 'Einrasten',

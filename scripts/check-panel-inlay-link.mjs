@@ -1,4 +1,4 @@
-import {expandSection, openExample, setViewToggle} from './panelcraft-example.mjs';
+import {expandSection, openExample, selectSceneView, setViewToggle} from './panelcraft-example.mjs';
 import {decode} from 'fast-png';
 import {expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
@@ -34,34 +34,28 @@ async function checkCabinetWall(panel, design) {
   await expect(panel.getByRole('treeitem').filter({hasText: 'Right wall'})).toBeVisible();
   const [file] = await Promise.all([panel.waitForEvent('download'), button('Save project').click()]);
   const cabinet = JSON.parse(await readFile(await file.path(), 'utf8'));
-  const wall = cabinet.parts.find((part) => part.name === 'Right wall');
-  const {width, height} = wall;
-  const finish = {
-    ...design,
-    regions: [],
-    panelOutline: [
-      [
-        {X: 0, Y: 0},
-        {X: width, Y: 0},
-        {X: width, Y: height},
-        {X: 0, Y: height},
-      ],
-    ],
-    base: {...design.base, width, height, color: '#ff00ff', finish: 'solid'},
-  };
-  wall.inlays = {front: finish, back: finish};
-  await panel.locator('input[type=file]').setInputFiles({
-    name: 'veneered-cabinet.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(cabinet)),
-  });
-  await panel.getByRole('treeitem').filter({hasText: 'Right wall'}).click();
-  await expect(panel.getByText('Inlay · ' + finish.name, {exact: false}).first()).toBeVisible();
-  await setViewToggle(panel, 'Show inlay designs', true);
-  // Select another part to keep the wall's editing handles out of the veneer sample.
-  await panel.getByRole('treeitem').filter({hasText: 'Base'}).locator('.tree-name').click();
-  for (const layout of ['Side', 'Orbit']) {
-    await panel.getByLabel('Viewport layout').selectOption(layout);
+  for (const [layout, wallName] of [['Left', 'Left wall'], ['Orbit', 'Right wall']]) {
+    const wall = cabinet.parts.find(part => part.name === wallName);
+    const {width, height} = wall;
+    const finish = {
+      ...design,
+      regions: [],
+      panelOutline: [[{X: 0, Y: 0}, {X: width, Y: 0}, {X: width, Y: height}, {X: 0, Y: height}]],
+      base: {...design.base, width, height, color: '#ff00ff', finish: 'solid'},
+    };
+    const veneered = {...cabinet, parts: cabinet.parts.map(part => part.id === wall.id
+      ? {...part, inlays: {front: finish, back: finish}} : part)};
+    await panel.locator('input[type=file]').setInputFiles({
+      name: 'veneered-cabinet.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(veneered)),
+    });
+    await panel.getByRole('treeitem').filter({hasText: wallName}).click();
+    await expect(panel.getByText('Inlay · ' + finish.name, {exact: false}).first()).toBeVisible();
+    await setViewToggle(panel, 'Show inlay designs', true);
+    // Keep the wall's editing handles out of the veneer sample.
+    await panel.getByRole('treeitem').filter({hasText: 'Base'}).locator('.tree-name').click();
+    await selectSceneView(panel, layout);
     const canvas = panel.getByRole('region', {name: layout, exact: true}).locator('canvas');
     const check = async () => {
       const missing = wallCoverage(await canvas.screenshot());

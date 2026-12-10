@@ -41,6 +41,10 @@ function replacePoint(shape: PanelShape, node: NodeIndex, ...points: Anchor[]) {
   };
 }
 type Grip = 'rotate' | {x: -1 | 0 | 1; y: -1 | 0 | 1};
+function isPanelOutline(shape: PanelShape) {
+  // The generated ID is retained when the editable outline leaves the stock dimensions.
+  return shape.stockContour === true || shape.id.endsWith('-outline');
+}
 function rowName(s: PanelShape) {
   return s.annotation?.kind === 'label' && s.name === 'Label' ? s.annotation.text || t('Label') : t(s.name);
 }
@@ -51,6 +55,7 @@ function turn(p: Point, angle: number) {
 function ShapeHandles({
   shape,
   chosen,
+  locked = false,
   editNodes,
   snapShapes,
   node,
@@ -61,6 +66,7 @@ function ShapeHandles({
 }: {
   shape: PanelShape;
   chosen: boolean;
+  locked?: boolean;
   editNodes: boolean;
   snapShapes?: PanelShape[];
   node: NodeIndex;
@@ -86,6 +92,8 @@ function ShapeHandles({
   function start(e: PointerEvent<SVGElement>, at?: NodeIndex, handle?: number, grip?: Grip) {
     if (e.button !== 0 || !e.isPrimary || e.shiftKey || drag.current) return;
     e.stopPropagation();
+    pick(at);
+    if (locked) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const snap = at && !handle && snapShapes ? vertexSnapTargets(snapShapes, shape, at) : undefined;
     drag.current = {
@@ -97,7 +105,6 @@ function ShapeHandles({
       pointer: e.pointerId,
       snap,
     };
-    pick(at);
   }
   function moved(e: PointerEvent<SVGElement>) {
     const d = drag.current!;
@@ -164,7 +171,7 @@ function ShapeHandles({
     }
     return {...d.shape, stockContour: undefined, x: d.shape.x + dx, y: d.shape.y + dy};
   }
-  const editingContour = chosen && editNodes;
+  const editingContour = chosen && editNodes && !locked;
   const outline = pathData(editingContour ? rawLocalContours(shown) : localContours(shown), !shown.open);
   const selectedAnchor = shown.contours[node.ring]?.[node.index];
   return (
@@ -194,6 +201,7 @@ function ShapeHandles({
           d={outline}
           className={chosen ? 'panel-selected-outline' : 'panel-shape-handle'}
           data-shape={shape.id}
+          data-locked={locked || undefined}
           fill="transparent"
           fillRule="evenodd"
           stroke={chosen ? 'var(--accent)' : 'transparent'}
@@ -228,7 +236,7 @@ function ShapeHandles({
             }}
           />
         )}
-        {chosen && !editNodes && (
+        {chosen && !editNodes && !locked && (
           <g className="shape-transforms">
             <rect
               x={box.x}
@@ -292,8 +300,7 @@ function ShapeHandles({
               ))}
           </g>
         )}
-        {chosen &&
-          editNodes &&
+        {editingContour &&
           selectedAnchor?.smooth &&
           [-1, 1].map((sign) => {
             const v = tangentAt(shown.contours[node.ring], node.index, shown.open, sign);
@@ -323,8 +330,7 @@ function ShapeHandles({
               </g>
             );
           })}
-        {chosen &&
-          editNodes &&
+        {editingContour &&
           shown.contours.map((r, ri) =>
             r.map((a, i) => (
               <circle
@@ -363,6 +369,13 @@ function ShapeHandles({
   );
 }
 
+export type PanelDesignPreview = {
+  material: Paths;
+  scores: ScoreLines[];
+  draft: PanelShape | null;
+  highlight: Paths;
+};
+
 export function PanelDesigner({
   shapes,
   base,
@@ -377,14 +390,15 @@ export function PanelDesigner({
   face: 1 | -1;
   setFace: (f: 1 | -1) => void;
   update: (s: PanelShape[]) => void;
-  panelPicker: ReactNode;
+  panelPicker?: ReactNode;
   draw: (
     overlay: (zoom: number) => ReactNode,
     extent: Paths,
-    preview: {material: Paths; scores: ScoreLines[]}
+    preview: PanelDesignPreview
   ) => ReactNode;
 }) {
   const [selection, setSelection] = useState<string | null>(null);
+  const [unlockedOutline, setUnlockedOutline] = useState<string | null>(null);
   const [node, setNode] = useState<NodeIndex>({ring: 0, index: 0});
   const [nodes, setNodes] = useState(false);
   const [sketchOp, setSketchOp] = useState<Operation>('add');
@@ -395,11 +409,14 @@ export function PanelDesigner({
   const [sketch, setSketch] = useState<Point[] | null>(null);
   const [error, setError] = useState('');
   const sketchGroup = useRef<SVGGElement>(null);
-  const current = draft ? shapes.map((s) => (s.id === draft.id ? draft : s)) : shapes;
+  const current = useMemo(
+    () => draft ? shapes.map(shape => shape.id === draft.id ? draft : shape) : shapes,
+    [shapes, draft]
+  );
   const shape = current.find((s) => s.id === selection) ?? current[0];
   const active = shape ? current.indexOf(shape) : -1;
   const material = useMemo(() => composePanel(base, current, true), [base, current]);
-  const scores = current
+  const scores = useMemo(() => current
     .filter((s) => s.operation === 'score')
     .map((s) => ({
       source: s.id,
@@ -408,7 +425,14 @@ export function PanelDesigner({
         designPaths(s).map((r) => (s.open ? r : [...r, r[0]])),
         material
       ),
-    }));
+    })), [current, material]);
+  const highlight = useMemo(() => {
+    if (!shape) return [];
+    if (shape.operation === 'score') {
+      return shape.face === face ? scores.find(score => score.source === shape.id)?.paths ?? [] : [];
+    }
+    return designPaths(shape).filter(ring => ring.length > 1).map(ring => [...ring, ring[0]]);
+  }, [shape, face, scores]);
   const extent = useMemo(() => [...base, ...shapes.flatMap(designPaths)], [shapes, base]);
   const framing = bounds(extent);
   const unit = Math.max(framing.w, framing.h, 10) / 240;
@@ -423,8 +447,16 @@ export function PanelDesigner({
     setSketch(null);
     if (s?.operation === 'score') setFace(s.face);
   }
+  function isLocked(s: PanelShape) {
+    return isPanelOutline(s) && s.id !== unlockedOutline;
+  }
+  function toggleOutlineLock(s: PanelShape) {
+    setUnlockedOutline(isLocked(s) ? s.id : null);
+    choose(s);
+    setDraft(null);
+  }
   function commit(s: PanelShape) {
-    if (!validDesign([s])) return;
+    if (isLocked(s) || !validDesign([s])) return;
     update(shapes.map((other) => (other.id === s.id ? s : other)));
   }
   function insert(s: PanelShape) {
@@ -460,8 +492,12 @@ export function PanelDesigner({
     insert(s);
     setNodes(true);
   }
+  function canMoveShape(from: number, to: number) {
+    return from >= 0 && to >= 0 && to < shapes.length && from !== to &&
+      !shapes.slice(Math.min(from, to), Math.max(from, to) + 1).some(isLocked);
+  }
   function moveShape(from: number, to: number) {
-    if (from < 0 || to < 0 || to >= shapes.length || from === to) return;
+    if (!canMoveShape(from, to)) return;
     const next = [...shapes];
     const [item] = next.splice(from, 1);
     next.splice(to, 0, item);
@@ -513,7 +549,7 @@ export function PanelDesigner({
   const controls = (
     <>
       {panelPicker}
-      <SidebarSection title="Shapes">
+      <SidebarSection title="Shapes" initiallyOpen>
         <ol className="design-shapes" aria-label={t('Shapes')}>
           {shapes.map((s, i) => (
             <li
@@ -521,7 +557,8 @@ export function PanelDesigner({
               data-row={s.id}
               data-selected={shape?.id === s.id}
               data-over={over === s.id}
-              draggable={!sketch}
+              data-locked={isLocked(s) || undefined}
+              draggable={!sketch && !isLocked(s)}
               onDragStart={(e) => {
                 reorder.current = s.id;
                 e.dataTransfer.setData('text/plain', s.id);
@@ -553,6 +590,7 @@ export function PanelDesigner({
                 className={'shape-mode ' + s.operation}
                 aria-label={t(operations[s.operation as Operation]) + ' · ' + rowName(s)}
                 title={t(operations[s.operation as Operation]) + ' · ' + t('Cycle operation')}
+                disabled={isLocked(s)}
                 onClick={() => cycle(s)}
               >
                 {s.operation === 'score' ? (
@@ -585,18 +623,32 @@ export function PanelDesigner({
               >
                 {rowName(s)}
               </button>
-              <TrashButton
-                label={t('Delete {name}', {name: rowName(s)})}
-                onClick={() => {
-                  update(shapes.filter((item) => item.id !== s.id));
-                  if (shape?.id === s.id) choose(shapes[i - 1] ?? shapes[i + 1]);
-                }}
-              />
+              {isPanelOutline(s) && (
+                <button type="button" className="outline-lock"
+                  aria-label={t(isLocked(s) ? 'Unlock panel outline' : 'Lock panel outline')}
+                  title={t(isLocked(s) ? 'Unlock panel outline' : 'Lock panel outline')}
+                  onClick={() => toggleOutlineLock(s)}>
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+                    fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="5" y="10" width="14" height="11" rx="2" />
+                    <path d={isLocked(s) ? 'M8 10V7a4 4 0 0 1 8 0v3' : 'M8 10V7a4 4 0 0 1 8 0M12 14v3'} />
+                  </svg>
+                </button>
+              )}
+              {!isLocked(s) && (
+                <TrashButton
+                  label={t('Delete {name}', {name: rowName(s)})}
+                  onClick={() => {
+                    update(shapes.filter((item) => item.id !== s.id));
+                    if (shape?.id === s.id) choose(shapes[i - 1] ?? shapes[i + 1]);
+                  }}
+                />
+              )}
               <span
                 className="shape-grip"
                 aria-hidden="true"
                 onPointerDown={(e) => {
-                  if (e.button !== 0 || sketch) return;
+                  if (e.button !== 0 || sketch || isLocked(s)) return;
                   e.preventDefault();
                   e.currentTarget.setPointerCapture(e.pointerId);
                   reorder.current = s.id;
@@ -691,7 +743,7 @@ export function PanelDesigner({
       {!sketch && shapes.length > 0 && (
         <SidebarSection title="Shape properties">
           {shape && (
-            <div key={shape.id}>
+            <fieldset key={shape.id} className="design-shape-properties" disabled={isLocked(shape)}>
               <label>
                 {t('Shape name')}
                 <input
@@ -751,11 +803,11 @@ export function PanelDesigner({
                 )}
               </div>
               <div className="scene-fields">
-                <button disabled={active < 1} onClick={() => moveShape(active, active - 1)}>
+                <button disabled={!canMoveShape(active, active - 1)} onClick={() => moveShape(active, active - 1)}>
                   {t('Apply earlier')}
                 </button>
                 <button
-                  disabled={active === shapes.length - 1}
+                  disabled={!canMoveShape(active, active + 1)}
                   onClick={() => moveShape(active, active + 1)}
                 >
                   {t('Apply later')}
@@ -823,7 +875,7 @@ export function PanelDesigner({
                   </div>
                 </>
               )}
-            </div>
+            </fieldset>
           )}
         </SidebarSection>
       )}
@@ -876,6 +928,7 @@ export function PanelDesigner({
               key={s.id}
               shape={s}
               chosen={false}
+              locked={isLocked(s)}
               editNodes={false}
               node={node}
               pick={() => {
@@ -891,6 +944,7 @@ export function PanelDesigner({
             key={'selected-' + shape.id}
             shape={shape}
             chosen
+            locked={isLocked(shape)}
             editNodes={nodes}
             snapShapes={shapes.filter((s) => s.operation !== 'score' || s.face === face)}
             node={node}
@@ -906,8 +960,10 @@ export function PanelDesigner({
     );
   return (
     <>
-      <aside className="scene-sidebar design-sidebar">{controls}</aside>
-      {draw(overlay, extent, {material, scores})}
+      <div className="viewport-design-editor">
+        <aside className="scene-sidebar design-sidebar viewport-design-tools">{controls}</aside>
+        {draw(overlay, extent, {material, scores, draft, highlight})}
+      </div>
       {picking && (
         <Suspense>
           <ShapePicker
