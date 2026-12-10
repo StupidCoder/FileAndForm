@@ -832,3 +832,73 @@
   .construction-viewports.two > .viewport-divider.horizontal { display: block; }
   .construction-viewports.two > .viewport-divider.vertical { display: none; }
 }
+
+.joint-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.joint-entry {
+  border: 1px solid var(--frame);
+  border-radius: 5px;
+  background: var(--surface);
+}
+.joint-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 30px;
+  align-items: center;
+  gap: 4px;
+  min-height: 31px;
+  padding-inline: 3px;
+}
+.joint-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.joint-entry[data-disabled] {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface) 88%, var(--muted));
+  filter: grayscale(1);
+  opacity: 0.72;
+}
+.scene-sidebar .joint-entry[data-disabled] .field input {
+  color: inherit;
+  background: transparent;
+}
+.scene-sidebar .joint-entry .field {
+  grid-template-columns: minmax(0, 1fr) minmax(55px, 72px);
+  align-items: center;
+  margin: 0 6px 5px 37px;
+}
+.scene-sidebar .joint-entry .field input { padding: 3px 5px; }
+.scene-workbench .scene-sidebar .joint-row :is(.joint-icon, .shape-trash) {
+  display: grid;
+  width: 30px;
+  min-height: 28px;
+  place-items: center;
+  padding: 2px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+}
+.scene-workbench .scene-sidebar .joint-row button:is(:hover, :focus-visible) {
+  color: var(--accent);
+  border-color: var(--control);
+}
+.scene-workbench .scene-sidebar .joint-row .joint-icon[aria-pressed='true'] { color: var(--accent); }
+.scene-sidebar .joint-row .joint-icon:not(:focus-visible) { outline: none; }
+.scene-workbench .scene-sidebar .joint-row .joint-reverse[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+}
+.joint-row svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

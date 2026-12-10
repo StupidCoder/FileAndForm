@@ -9,12 +9,37 @@ import {exportSvg} from './cutPages';
 import {panelFacePaths} from './panelInlays';
 import {createPanelShape} from './panelDesign';
 import {relativePose} from './position';
+import {deletePart} from './sceneParts';
+import type {Face} from './scoring';
 
 const rectangle = [rect(0, 0, 1, 1)];
 const pose = (z = 0, tiltX = 0, tiltY = 0) => ({z, tiltX, tiltY});
 const scene = (parts: Part[]): Project => ({version: 1, stockFits: [], joinery: 'overlap', parts});
 
 describe('overlap construction', () => {
+  it.each([1, -1] as const)('scores a face glue joint on receiving face %s only while touching', (targetFace: Face) => {
+    const target = {...makePart('Backer', rectangle, 60, 40, null), pose: pose()};
+    const sourceFace = targetFace === 1 ? -1 : 1;
+    const source = {...makePart('Emblem', rectangle, 12, 8, null), pose: pose(targetFace === 1 ? -3 : 3)};
+    const project = readProject(JSON.stringify({...scene([target, source]),
+      faceGlues: [{source: source.id, target: target.id, sourceFace, targetFace}]}));
+    const first = compile(project);
+    expect(first.overlaps).toHaveLength(0);
+    expect(first.issues).toEqual([]);
+    const score = first.byId.get(target.id)!.scores[0];
+    expect(score).toMatchObject({source: source.id, face: targetFace});
+    expect(bounds(score.paths)).toEqual({x: -6, y: -4, w: 12, h: 8});
+    const pass = targetFace === 1 ? 'front' : 'back';
+    expect(exportSvg(first, pass)).toContain('inkscape:label="Score ' + pass + '"');
+    expect(exportSvg(first, pass === 'front' ? 'back' : 'front')).not.toContain('inkscape:label="Score ');
+    const slid = compile({...project, parts: [target, {...source, u: 10}]});
+    expect(bounds(slid.byId.get(target.id)!.scores[0].paths).x).toBe(4);
+    const separated = compile({...project, parts: [target, {...source, pose: pose(targetFace === 1 ? -4 : 4)}]});
+    expect(separated.byId.get(target.id)!.scores).toEqual([]);
+    expect(separated.issues).toMatchObject([{id: source.id, clearance: true}]);
+    expect(deletePart(project, source).faceGlues).toEqual([]);
+  });
+
   it('creates a joint only for overlap and exposes the interior and exterior differently', () => {
     const floor = {...makePart('Floor', rectangle, 60, 40, null), pose: pose()};
     const wall = {...makePart('Wall', rectangle, 60, 30, null), v: -20, pose: pose(-15, 90)};
@@ -111,6 +136,7 @@ describe('overlap construction', () => {
     expect(flipped.issues).toEqual([]);
     const disabled = compile({...project, overlapOverrides: {[key]: {disabled: true}}});
     expect(disabled.overlaps).toEqual([]);
+    expect(disabled.overlapCandidates).toMatchObject([{key, type: 'cross-lap', pitch: original.overlaps[0].pitch}]);
     expect(disabled.issues).toHaveLength(1);
   });
 

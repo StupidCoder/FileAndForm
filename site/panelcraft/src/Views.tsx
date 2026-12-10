@@ -51,6 +51,7 @@ type Actions = {
   bendTools: BendTools;
   scope: string | null;
   placing: boolean;
+  pickingGlue?: boolean;
   snap: boolean;
   hidden: Set<string>;
   onSelect: (id: string) => void;
@@ -859,17 +860,38 @@ function ViewPane({
       }
       if (current.current.actions.bendTools.placing) current.current.actions.bendTools.hover(undefined);
     }
+    function placeOnFace(a: Actions, hit: T.Intersection, piece: Scene['pieces'][number]) {
+      const tri = hit.face;
+      if (!tri) return;
+      const flat = hit.object instanceof T.Mesh && hit.object.geometry.getAttribute('blankPosition');
+      if (flat && hit.barycoord) {
+        const vertices = [tri.a, tri.b, tri.c].map((k) => new T.Vector3().fromBufferAttribute(flat, k));
+        if (Math.max(...vertices.map((v) => v.z)) - Math.min(...vertices.map((v) => v.z)) > 0.001) return;
+        const pt = new T.Vector3();
+        vertices.forEach((v, i) => pt.addScaledVector(v, hit.barycoord!.getComponent(i)));
+        a.onPlace({
+          parent: piece.part.id,
+          u: pt.x,
+          v: pt.y,
+          face: pt.z < -piece.part.thickness / 2 ? 1 : -1,
+        });
+      } else {
+        if (Math.abs(tri.normal.z) < 0.99) return;
+        const pt = hit.point.clone().applyMatrix4(piece.world.clone().invert());
+        a.onPlace({parent: piece.part.id, u: pt.x, v: pt.y, face: tri.normal.z < 0 ? 1 : -1});
+      }
+    }
     function down(e: PointerEvent) {
       const {actions: a, model: m, art: d} = current.current;
       if (a.inspectOnly || a.previewWalls) return;
       if (a.locked) {
         // Leave the entire gesture to OrbitControls, even over opaque geometry.
-        lockedPress = e.button === 0 && e.isPrimary && !a.placing &&
+        lockedPress = e.button === 0 && e.isPrimary && (!a.placing || a.pickingGlue) &&
           !a.bendTools.placing && !a.bendTools.draft && !a.bendTools.editing
           ? {pointer: e.pointerId, x: e.clientX, y: e.clientY} : undefined;
         return;
       }
-      if (startGizmo(e)) return;
+      if (!a.pickingGlue && startGizmo(e)) return;
       previousAssembly = pressedAssembly;
       pressedAssembly = undefined;
       pressX = e.clientX;
@@ -924,25 +946,7 @@ function ViewPane({
       }
       if (a.placing) {
         e.stopImmediatePropagation();
-        const tri = hit.face;
-        if (!tri) return;
-        const flat = hit.object instanceof T.Mesh && hit.object.geometry.getAttribute('blankPosition');
-        if (flat && hit.barycoord) {
-          const vertices = [tri.a, tri.b, tri.c].map((k) => new T.Vector3().fromBufferAttribute(flat, k));
-          if (Math.max(...vertices.map((v) => v.z)) - Math.min(...vertices.map((v) => v.z)) > 0.001) return;
-          const pt = new T.Vector3();
-          vertices.forEach((v, i) => pt.addScaledVector(v, hit.barycoord!.getComponent(i)));
-          a.onPlace({
-            parent: piece.part.id,
-            u: pt.x,
-            v: pt.y,
-            face: pt.z < -piece.part.thickness / 2 ? 1 : -1,
-          });
-        } else {
-          if (Math.abs(tri.normal.z) < 0.99) return;
-          const pt = hit.point.clone().applyMatrix4(piece.world.clone().invert());
-          a.onPlace({parent: piece.part.id, u: pt.x, v: pt.y, face: tri.normal.z < 0 ? 1 : -1});
-        }
+        placeOnFace(a, hit, piece);
         return;
       }
       const picked = m.byId.get(hit.object.userData.pickId)!;
@@ -1010,7 +1014,12 @@ function ViewPane({
         if (a.locked && e.type === 'pointerup' && Math.hypot(e.clientX - x, e.clientY - y) <= 3) {
           const hit = pointerRay(e).intersectObjects(art.wood.children, true).find(h => h.object.userData.pickId);
           if (hit) {
-            const panel = m.byId.get(hit.object.userData.id)?.part;
+            const piece = m.byId.get(hit.object.userData.id);
+            if (a.pickingGlue && piece) {
+              placeOnFace(a, hit, piece);
+              return;
+            }
+            const panel = piece?.part;
             if (a.onSelectPanel && (panel?.kind === 'panel' || panel?.kind === 'shelf')) a.onSelectPanel(panel.id);
             else a.onSelect(hit.object.userData.pickId);
           }
@@ -1795,7 +1804,9 @@ export function Views({
       </div>
       <p className="scene-hint">
         {t(
-          transformMode === 'locked'
+          actions.pickingGlue
+            ? 'Click a touching face in a Construction view.'
+            : transformMode === 'locked'
             ? 'Drag anywhere in a 3D viewport to control the camera.'
             : draft
             ? 'Drag the rim handle to set the inside height. Apply to add the walls and floor joints.'

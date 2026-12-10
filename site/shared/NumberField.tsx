@@ -6,6 +6,7 @@ export function NumberField({
   min,
   max,
   step = 1,
+  disabled,
   onChange,
 }: {
   label: string;
@@ -13,6 +14,7 @@ export function NumberField({
   min?: number;
   max?: number;
   step?: number;
+  disabled?: boolean;
   onChange: (v: number) => void;
 }) {
   const labelId = useId();
@@ -43,6 +45,7 @@ export function NumberField({
         min={min}
         max={max}
         step={step}
+        disabled={disabled}
         onFocus={() => {
           focused.current = true;
         }}

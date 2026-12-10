@@ -37,6 +37,7 @@ export function deletePart(project: Project, part: Part): Project {
   const next = {
     ...project,
     parts,
+    faceGlues: project.faceGlues?.filter(glue => !branch.has(glue.source) && !branch.has(glue.target)),
     edgeJoints: project.edgeJoints?.filter(j => !branch.has(j.wall) && !branch.has(j.receiver)),
     joints: project.joints?.filter((j) => !branch.has(j.a) && !branch.has(j.b)),
   };

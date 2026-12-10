@@ -1,4 +1,5 @@
-import {OverlapControls} from './OverlapControls';
+import {canGlue, glueContact, type FaceGlue} from './faceGlue';
+import {JointControls} from './JointControls';
 import {canTransformFreely, freePosition, relativePose} from './position';
 import {panelFacePaths} from './panelInlays';
 import {JoinParts} from './JoinParts';
@@ -304,7 +305,9 @@ function Drawing({
                 vectorEffect="non-scaling-stroke"
               />
             ))}
-            <ScoreOverlay lines={(preview?.scores ?? part.scores).filter((s) => s.face === face)} />
+            <ScoreOverlay lines={(preview
+              ? [...preview.scores, ...part.scores.filter(score => !preview.scores.some(mark => mark.source === score.source))]
+              : part.scores).filter(score => score.face === face)} />
             {jointGuides.length > 0 && (
               <path className="design-joint-guides" d={pathData(jointGuides)} vectorEffect="non-scaling-stroke"
                 aria-label={t('Joint guides')} />
@@ -455,6 +458,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const [activeCurve, setActiveCurve] = useState({id: '', index: 0});
   const [constructionActions, setConstructionActions] = useState<HTMLDivElement | null>(null);
   const [bending, setBending] = useState(false);
+  const [glueSource, setGlueSource] = useState<string>();
   const [joining, setJoining] = useState(false);
   const [joinTarget, setJoinTarget] = useState<string>();
   const [jointEditor, setJointEditor] = useState(false);
@@ -557,15 +561,49 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     if (next !== project) change(next);
   }
   const inlayEditor = useInlayEditor(live, change, setMessage);
+  const pickingGlue = step === 'Construction' && glueSource !== undefined && glueSource === selectedPiece?.part.id;
+  const glue = project.faceGlues?.find(joint => joint.source === selectedPiece?.part.id);
+  const glueTarget = glue && model.byId.get(glue.target);
+  function glueCandidates(source: Piece): FaceGlue[] {
+    return model.pieces.flatMap(target => {
+      if (hiddenMembers.has(target.part.id)) return [];
+      return ([1, -1] as const).flatMap(targetFace => {
+        const contact = glueContact(source, target, targetFace);
+        return contact ? [{source: source.part.id, sourceFace: contact.sourceFace, target: target.part.id, targetFace}] : [];
+      });
+    });
+  }
+  function saveFaceGlue(joint: FaceGlue) {
+    setGlueSource(undefined);
+    change({...project, faceGlues: [...(project.faceGlues ?? []).filter(old => old.source !== joint.source), joint]});
+  }
+  function startFaceGlue(source: Piece) {
+    const contacts = glueCandidates(source);
+    if (contacts.length === 1) saveFaceGlue(contacts[0]);
+    else if (contacts.length) {
+      setPlacing(false);
+      setMessage('');
+      setGlueSource(source.part.id);
+    } else setMessage('Bring two flat panel faces into contact before gluing.');
+  }
+
   const actions = {
     selected: selectedPiece?.part.id ?? '',
     scope,
-    placing,
+    placing: placing || pickingGlue,
+    pickingGlue,
     onSelect: automatic ? selectViewportPart : select,
     joinTarget,
     onSelectJoinTarget: automatic ? undefined : selectJoinTarget,
     onOpenAssembly: enterAssembly,
     onPlace: (placement: {parent: string; u: number; v: number; face: 1 | -1}) => {
+      if (pickingGlue) {
+        const joint = glueCandidates(selectedPiece!).find(candidate =>
+          candidate.target === placement.parent && candidate.targetFace === placement.face);
+        if (joint) saveFaceGlue(joint);
+        else setMessage('Choose a face touching the selected panel.');
+        return;
+      }
       if (isPlaceholder(model.byId.get(placement.parent)!.part)) {
         setMessage('Choose a fabricated panel.');
         return;
@@ -910,6 +948,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     }
   }
   function load(next: Project) {
+    setGlueSource(undefined);
     setJoinTarget(undefined);
     setJoining(false);
     setFaceCue(null);
@@ -935,6 +974,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     setMessage('');
   }
   function switchStep(s: Step) {
+    setGlueSource(undefined);
     setJoinTarget(undefined);
     if (!base) return;
     if (s === 'Cut layout' && step !== s) {
@@ -1029,6 +1069,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     selectTreePart(model.byId.get(id)!.part);
   }
   function selectTreePart(part: Part) {
+    setGlueSource(undefined);
     if (step === 'Cut layout') {
       locatePiece(part.id);
       setCutSelection({id: part.id, section: ''});
@@ -1528,6 +1569,29 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   </>}
                 </SidebarSection>
               )}
+              {step === 'Construction' && automatic && !assembly && !placeholder && (
+                <JointControls project={project} model={model} part={p} update={change}
+                  glue={glueTarget && glue ? {
+                    name: t(glueTarget.part.name),
+                    face: t(glue.targetFace === 1 ? 'Front face' : 'Back face'),
+                    remove: () => change({...project,
+                      faceGlues: project.faceGlues?.filter(joint => joint.source !== glue.source),
+                    }),
+                  } : undefined}>
+                  {!p.glue && canGlue(piece) && !glue && !pickingGlue && (
+                    <button onClick={() => startFaceGlue(piece)}>{t('Glue to face')}</button>
+                  )}
+                  {pickingGlue && <>
+                    <p role="status">{t('Click a touching face in a Construction view.')}</p>
+                    {glueCandidates(piece).map(joint => (
+                      <button key={joint.target + joint.targetFace} onClick={() => saveFaceGlue(joint)}>
+                        {t(model.byId.get(joint.target)!.part.name)} · {t(joint.targetFace === 1 ? 'Front face' : 'Back face')}
+                      </button>
+                    ))}
+                    <button onClick={() => {setGlueSource(undefined); setMessage('');}}>{t('Cancel glue')}</button>
+                  </>}
+                </JointControls>
+              )}
               {step === 'Construction' && !assembly && (
                 <SidebarSection title="Actions">
                   <div className="scene-fields">
@@ -1616,9 +1680,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                     })}
                   </div>
                 </SidebarSection>
-              )}
-              {step === 'Construction' && automatic && !assembly && !placeholder && (
-                <OverlapControls project={project} model={model} part={p} update={change} />
               )}
               {step === 'Construction' && !assembly && !p.layer && (placeholder ? !!p.parent : !automatic || !!p.glue) && (
                 <SidebarSection title={placeholder ? 'Placement' : 'Attachment'}>

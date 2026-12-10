@@ -79,7 +79,6 @@ function flatJoint(a: Piece, b: Piece, project: Project) {
   const B = section(b, origin, na, along, a.part.thickness);
   const key = pairKey(a.part.id, b.part.id);
   const override = project.overlapOverrides?.[key];
-  if (override?.disabled) return;
   const settings = {pitch: override?.pitch ?? Math.max(6, a.part.thickness * 2, b.part.thickness * 2), flip: override?.flip ?? false};
   const joins = [];
   for (const [a0, a1] of A.full) for (const [b0, b1] of B.full) {
@@ -127,7 +126,6 @@ function foldedJoint(wall: Piece, plate: Piece, project: Project): OverlapJoin[]
   if (Math.abs(direction) < 1 - 1e-8) return [];
   const key = pairKey(wall.part.id, plate.part.id);
   const override = project.overlapOverrides?.[key];
-  if (override?.disabled) return [];
 
   const depth = plate.part.thickness, thickness = wall.part.thickness;
   const wallBox = bounds(wall.designPaths);
@@ -195,7 +193,6 @@ function bentCorner(a: Piece, b: Piece, project: Project, endA: number, endB: nu
   if (!a.part.bend || !b.part.bend || a.part.bend.axis !== 'X' || b.part.bend.axis !== 'X') return;
   const key = pairKey(a.part.id, b.part.id);
   const override = project.overlapOverrides?.[key];
-  if (override?.disabled) return;
 
   const boxA = bounds(a.designPaths), boxB = bounds(b.designPaths);
   const xA = boxA.x + endA * boxA.w, xB = boxB.x + endB * boxB.w;

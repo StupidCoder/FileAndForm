@@ -1,3 +1,4 @@
+import {glueScore, validFaceGlues, type FaceGlue} from './faceGlue';
 import {groundFrame, poseRotation} from './position';
 import {exposedFaces, overlapJoints, removeCutSlivers} from './overlapJoints';
 import {edgePattern, validEdgeJoints, type EdgeJoint} from './edgeJoints';
@@ -193,6 +194,7 @@ export interface Project {
   overlapOverrides?: Record<string, {disabled?: boolean; pitch?: number; flip?: boolean}>;
   joints?: PanelJoint[];
   edgeJoints?: EdgeJoint[];
+  faceGlues?: FaceGlue[];
   workArea?: WorkArea;
   version: 1;
   parts: Part[];
@@ -661,7 +663,7 @@ export function readProject(text: string): Project {
     (p.bendTrials !== undefined && !validTrials(p.bendTrials)) ||
     (p.stockFits !== undefined && !validStockFits(p.stockFits)) ||
     !Array.isArray(p.parts) ||
-    p.parts.length > 60 || !validJoints(p) || !validEdgeJoints(p)
+    p.parts.length > 60 || !validJoints(p) || !validEdgeJoints(p) || !validFaceGlues(p)
   )
     throw Error('Invalid scene file.');
   if (!p.parts.length) return migrateStockFits(p);
@@ -1000,7 +1002,8 @@ export function compile(project: Project) {
     child.designPaths = child.veneerPaths = child.paths;
   }
   const automatic = project.joinery === 'overlap';
-  const overlaps = automatic ? overlapJoints(project, pieces) : [];
+  const overlapCandidates = automatic ? overlapJoints(project, pieces) : [];
+  const overlaps = overlapCandidates.filter(joint => !project.overlapOverrides?.[joint.key]?.disabled);
   const reservations = new Map<string, [number, number][]>();
   const oppositeReservations = new Map<string, [number, number][]>();
   const resolvedJoints = (automatic ? [] : project.joints ?? []).map((joint) => {
@@ -1385,6 +1388,17 @@ export function compile(project: Project) {
       support.scores.push({source: p.id, face, paths: clipLines(guides, offset(support.paths, -0.01))});
     }
   }
+  for (const glue of project.faceGlues ?? []) {
+    const source = byId.get(glue.source);
+    const target = byId.get(glue.target);
+    if (!source || !target) continue;
+    const paths = glueScore(source, target, glue);
+    if (paths === undefined) {
+      issues.push({id: glue.source, message: 'Bring the glued faces back into contact to score the glue outline.', clearance: true});
+    } else if (paths.length) {
+      target.scores.push({source: glue.source, face: glue.targetFace, paths});
+    }
+  }
   for (const hit of interferences(
     solids.flatMap((piece) => {
       // A rejected opening leaves the host uncut. Its fit warning accounts for the
@@ -1458,6 +1472,7 @@ export function compile(project: Project) {
     resolvedJoints,
     edgePatterns,
     overlaps,
+    overlapCandidates,
     reservations,
     oppositeReservations,
     workArea: project.workArea ?? defaultWorkArea,
