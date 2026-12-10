@@ -338,7 +338,8 @@ export function exposedFaces(pieces: Piece[]) {
         ...other, world: inverse.clone().multiply(other.world),
       }));
       for (const side of ['front', 'back'] as const) {
-        const station = side === 'front' ? tolerance : -panel.part.thickness - tolerance;
+        // Front is the negative-Z face in the panel's local coordinates.
+        const station = side === 'front' ? -panel.part.thickness - tolerance : tolerance;
         const covered = others.flatMap(other => solidSection(other.paths, other.world, other.part.thickness, station));
         faces[side].push(...boolean(strip.paths, covered, 'difference'));
       }

@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {verificationPieces, type AssemblyPlan, type AssemblyStep} from './assemblyVerification';
+import {verificationGroupColors, verificationPieces, type AssemblyPlan, type AssemblyStep} from './assemblyVerification';
 import {VerificationOrbit} from './Views';
 import type {Project, Scene} from './model';
 import {t} from './i18n';
@@ -14,6 +14,7 @@ const statusText = {
 };
 const idle: AssemblyStep = {scope: '', scopeParts: [], label: '', placed: [], moving: [], offset: [0, 0, 0]};
 const duration = 1100;
+const colorPreference = 'panelcraft.verificationJointColors';
 
 export function AssemblyVerification({project, scene}: {project: Project; scene: Scene}) {
   const [plan, setPlan] = useState<AssemblyPlan>();
@@ -21,14 +22,24 @@ export function AssemblyVerification({project, scene}: {project: Project; scene:
   const [index, setIndex] = useState(0);
   const [progress, setProgress] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [showFinished, setShowFinished] = useState(true);
+  const [colorGroups, setColorGroups] = useState(() => {
+    try {
+      return localStorage.getItem(colorPreference) !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [fitRevision, setFitRevision] = useState(0);
   const progressRef = useRef(0);
   progressRef.current = progress;
   const pieces = useMemo(() => verificationPieces(scene), [scene]);
+  const colors = useMemo(() => verificationGroupColors(scene), [scene]);
   const pieceNames = useMemo(() => new Map(pieces.map(piece => [piece.part.id, piece.part.name])), [pieces]);
 
   useEffect(() => {
     setPlan(undefined);
+    setShowFinished(true);
     setError(false);
     setPlaying(false);
     setIndex(0);
@@ -67,6 +78,7 @@ export function AssemblyVerification({project, scene}: {project: Project; scene:
   }, [count, index, playing, stop]);
 
   function seek(next: number) {
+    setShowFinished(false);
     setPlaying(false);
     setIndex(next);
     setProgress(plan?.steps[next]?.stop ?? 1);
@@ -76,13 +88,26 @@ export function AssemblyVerification({project, scene}: {project: Project; scene:
       setPlaying(false);
       return;
     }
-    if (progress >= stop) {
+    if (showFinished) {
+      setShowFinished(false);
+      setIndex(0);
+      setProgress(0);
+    } else if (progress >= stop) {
       setIndex(index === count - 1 ? 0 : index + 1);
       setProgress(0);
     }
     setPlaying(true);
   }
 
+  function toggleColors() {
+    const next = !colorGroups;
+    setColorGroups(next);
+    try {
+      localStorage.setItem(colorPreference, String(next));
+    } catch { /* The toggle still works without storage. */ }
+  }
+
+  const preview = showFinished || !count;
   return (
     <div className="scene-views verification-workspace">
       <div className="scene-tools verification-controls">
@@ -93,19 +118,27 @@ export function AssemblyVerification({project, scene}: {project: Project; scene:
           <input type="range" min={1} max={count} value={index + 1} disabled={count < 2}
             aria-label={t('Assembly step')} onChange={event => seek(Number(event.target.value) - 1)} />
         )}
-        {count > 0 && <span>{t('Step {step} of {total}', {step: index + 1, total: count})}</span>}
+        {!preview && <span>{t('Step {step} of {total}', {step: index + 1, total: count})}</span>}
+        {count > 0 && <button type="button" aria-pressed={showFinished} onClick={() => {
+          setPlaying(false);
+          setShowFinished(!showFinished);
+        }}>{t('Finished assembly')}</button>}
+        <button type="button" aria-pressed={colorGroups} onClick={toggleColors}>
+          {t('Joint colors')}
+        </button>
         <ProjectButton icon="fitViews" label={t('Fit views')}
           tooltip={t('Center and zoom each view to fit the assembly.')}
           onClick={() => setFitRevision(value => value + 1)} />
       </div>
-      <VerificationOrbit model={scene} pieces={pieces} placed={count ? step.placed : previewPlaced}
-        moving={step.moving} blockers={step.blockers ?? idle.moving} offset={step.offset}
-        progress={Math.min(progress, stop)} frameParts={count ? step.scopeParts : previewPlaced} fitRevision={fitRevision} />
+      <VerificationOrbit model={scene} pieces={pieces} colors={colorGroups ? colors : undefined} placed={preview ? previewPlaced : step.placed}
+        moving={preview ? idle.moving : step.moving} blockers={preview ? idle.moving : step.blockers ?? idle.moving}
+        offset={step.offset} progress={Math.min(progress, stop)}
+        frameParts={preview ? previewPlaced : step.scopeParts} fitRevision={fitRevision} />
       <div className="scene-hint verification-summary">
         <p role="status">{t(error ? 'Could not check the assembly.' : plan ? statusText[plan.status] : 'Checking assembly…')}</p>
-        {step.label && <p>{t(step.scope)} · {step.stop === undefined ? t('Place {name}', {name: t(step.label)})
+        {!preview && step.label && <p>{t(step.scope)} · {step.stop === undefined ? t('Place {name}', {name: t(step.label)})
           : t('Trying to place {name}', {name: t(step.label)})}</p>}
-        {!!step.blockers?.length && <p>{t('Blocked by {parts}', {
+        {!preview && !!step.blockers?.length && <p>{t('Blocked by {parts}', {
           parts: step.blockers.map(id => t(pieceNames.get(id) ?? id)).join(', '),
         })}</p>}
       </div>

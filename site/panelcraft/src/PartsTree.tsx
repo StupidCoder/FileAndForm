@@ -153,7 +153,7 @@ export function PartsTree({
       className="parts-list"
       role="tree"
       aria-multiselectable={onSecondary ? true : undefined}
-      aria-label={t('Scene parts')}
+      aria-label={t('Parts')}
       onDragLeave={(e) => {
         if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))
           setIndicator('');

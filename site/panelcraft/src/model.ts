@@ -243,7 +243,7 @@ export function makePlaceholder(kind: 'box' | 'cylinder', parent: string | null)
   return {...part, kind, thickness: 20};
 }
 
-export function makeShelf(parent: string, opposite: string, face: Part['face']) {
+function makeShelf(parent: string, opposite: string, face: Part['face']) {
   const part = makePart('Shelf', [rect(0, 0, 1, 1)], 60, 80, parent);
   return {...part, kind: 'shelf' as const, face, opposite};
 }
@@ -921,16 +921,6 @@ function wallSpan(first: Piece, second: Piece, face: Part['face']) {
   return distance >= 1 ? distance : null;
 }
 
-export function oppositeWalls(scene: {pieces: Piece[]}, first: Piece, excluded: Set<string>) {
-  return scene.pieces.flatMap((other) => {
-    if (other === first || isPlaceholder(other.part) || excluded.has(other.part.id)) return [];
-    for (const face of [1, -1] as const) {
-      if (wallSpan(first, other, face) !== null) return [{part: other.part, face}];
-    }
-    return [];
-  });
-}
-
 export function compile(project: Project) {
   project = migrateStockFits(project);
   const nodes: Piece[] = project.parts
@@ -1004,6 +994,7 @@ export function compile(project: Project) {
   const automatic = project.joinery === 'overlap';
   const overlapCandidates = automatic ? overlapJoints(project, pieces) : [];
   const overlaps = overlapCandidates.filter(joint => !project.overlapOverrides?.[joint.key]?.disabled);
+  const connections: [string, string][] = overlaps.map(({a, b}) => [a.part.id, b.part.id]);
   const reservations = new Map<string, [number, number][]>();
   const oppositeReservations = new Map<string, [number, number][]>();
   const resolvedJoints = (automatic ? [] : project.joints ?? []).map((joint) => {
@@ -1119,9 +1110,12 @@ export function compile(project: Project) {
       b = byId.get(joint.b)!;
     const allowances: [number, number] = [stockAllowance(project, a.part), stockAllowance(project, b.part)];
     const cuts: [Paths, Paths] | undefined = allowances.some((value) => value < 0) ? [[], []] : undefined;
-    if (!applyPanelJoint(a, b, contact, joint, allowances, cuts))
+    if (!applyPanelJoint(a, b, contact, joint, allowances, cuts)) {
       issues.push({id: joint.a, message: 'The joint span is too short.'});
-    else if (cuts) {
+      continue;
+    }
+    connections.push([joint.a, joint.b]);
+    if (cuts) {
       const key = pairKey(joint.a, joint.b);
       const existing = pressFits.get(key);
       if (existing) {
@@ -1187,6 +1181,7 @@ export function compile(project: Project) {
     if (wall.slots.some((other) => boolean(offset(slot, 0.01), other, 'intersection').length))
       issues.push({id: child.part.id, message: 'Two slots overlap on this support.'});
     wall.slots.push(slot);
+    if (boolean(slot, wall.designPaths, 'intersection').length) connections.push([child.part.id, wall.part.id]);
   }
   for (const piece of pieces) {
     if (isPlaceholder(piece.part)) continue;
@@ -1198,12 +1193,13 @@ export function compile(project: Project) {
     const pattern = group.part.stack!;
     const layers = orderedLayers(project, group.part.id);
     const anchor = byId.get(layers[0].id)!;
+    const jointAnchors = new Map<number, string>();
     for (const layer of layers) {
       const piece = byId.get(layer.id)!;
       const config = layer.layer!;
       if (config.fastener === 'none') continue;
       const toLayer = piece.world.clone().invert().multiply(anchor.world);
-      for (const center of pattern.centers) {
+      for (const [index, center] of pattern.centers.entries()) {
         const pt = new Vector3(center.x, center.y + pattern.originY, 0).applyMatrix4(toLayer);
         const hole = [fastenerOutline(config.fastener, pt.x, pt.y, pattern)];
         if (boolean(offset(hole, 0.01), piece.paths, 'difference').length) {
@@ -1213,6 +1209,9 @@ export function compile(project: Project) {
           });
           break;
         }
+        const joined = jointAnchors.get(index);
+        if (joined) connections.push([joined, layer.id]);
+        else jointAnchors.set(index, layer.id);
         piece.paths = boolean(piece.paths, hole, 'difference');
         piece.screwHoles.push({
           source: group.part.id,
@@ -1379,6 +1378,7 @@ export function compile(project: Project) {
       issues.push({id: p.id, message: 'Move the glued part into contact with its support.'});
       continue;
     }
+    connections.push([p.id, support.part.id]);
     if (p.glue === 'outline') {
       // The uncut profile supplies placement guides. Screw bores and generated slots do not.
       const guides = projectPaths(composePanel(outline(p), p.design, p.orderedDesign)).map((r) => [
@@ -1388,6 +1388,7 @@ export function compile(project: Project) {
       support.scores.push({source: p.id, face, paths: clipLines(guides, offset(support.paths, -0.01))});
     }
   }
+  const activeFaceGlues: FaceGlue[] = [];
   for (const glue of project.faceGlues ?? []) {
     const source = byId.get(glue.source);
     const target = byId.get(glue.target);
@@ -1395,9 +1396,11 @@ export function compile(project: Project) {
     const paths = glueScore(source, target, glue);
     if (paths === undefined) {
       issues.push({id: glue.source, message: 'Bring the glued faces back into contact to score the glue outline.', clearance: true});
-    } else if (paths.length) {
-      target.scores.push({source: glue.source, face: glue.targetFace, paths});
+      continue;
     }
+    activeFaceGlues.push(glue);
+    connections.push([glue.source, glue.target]);
+    if (paths.length) target.scores.push({source: glue.source, face: glue.targetFace, paths});
   }
   for (const hit of interferences(
     solids.flatMap((piece) => {
@@ -1473,6 +1476,8 @@ export function compile(project: Project) {
     edgePatterns,
     overlaps,
     overlapCandidates,
+    connections,
+    activeFaceGlues,
     reservations,
     oppositeReservations,
     workArea: project.workArea ?? defaultWorkArea,

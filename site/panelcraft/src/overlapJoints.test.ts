@@ -6,7 +6,7 @@ import {shapeLayer} from '../../cutcharm/src/model';
 import {compile, makeAssembly, makePart, readProject, type Part, type Project} from './model';
 import {createWalls} from './walls';
 import {exportSvg} from './cutPages';
-import {panelFacePaths} from './panelInlays';
+import {faceDesign, panelFacePaths} from './panelInlays';
 import {createPanelShape} from './panelDesign';
 import {relativePose} from './position';
 import {deletePart} from './sceneParts';
@@ -48,15 +48,28 @@ describe('overlap construction', () => {
     const wallPiece = joined.byId.get(wall.id)!;
     expect(joined.overlaps).toHaveLength(1);
     expect(joined.issues).toEqual([]);
-    expect(bounds(panelFacePaths(wallPiece, 'front')).h).toBe(30);
-    expect(bounds(panelFacePaths(wallPiece, 'back')).h).toBe(27);
-    expect(bounds(panelFacePaths(floorPiece, 'back')).h).toBe(37);
-    expect(bounds(panelFacePaths(floorPiece, 'front')).h).toBe(40);
+    expect(bounds(panelFacePaths(wallPiece, 'front')).h).toBe(27);
+    expect(bounds(panelFacePaths(wallPiece, 'back')).h).toBe(30);
+    expect(bounds(panelFacePaths(floorPiece, 'front')).h).toBe(37);
+    expect(bounds(panelFacePaths(floorPiece, 'back')).h).toBe(40);
     expect(boolean(wallPiece.paths, wallPiece.designPaths, 'difference')).toEqual([]);
     expect(boolean(floorPiece.paths, floorPiece.designPaths, 'difference')).toEqual([]);
     const contact = compile(scene([floor, {...wall, pose: pose(-18, 90)}]));
     expect(contact.overlaps).toHaveLength(0);
     expect(contact.issues).toEqual([]);
+  });
+
+  it('sends the uncovered front rim of a stacked panel to InlayFit', () => {
+    const backer = {...makePart('Backer', rectangle, 60, 40, null), pose: pose()};
+    const emblem = {...makePart('Emblem', rectangle, 24, 24, backer.id), pose: pose(-3)};
+    const cap = {...makePart('Cap', rectangle, 18, 18, emblem.id), pose: pose(-3)};
+    const piece = compile(scene([backer, emblem, cap])).byId.get(emblem.id)!;
+
+    expect(panelFacePaths(piece, 'back')).toEqual([]);
+    const [rim] = components(faceDesign(piece, 'front').panelOutline!);
+    expect(rim).toHaveLength(2);
+    expect(bounds([rim[0]])).toEqual({x: 0, y: 0, w: 24, h: 24});
+    expect(bounds([rim[1]])).toEqual({x: 3, y: 3, w: 18, h: 18});
   });
 
   it('keeps parenting independent of joints and retains a collision for an oblique overlap', () => {

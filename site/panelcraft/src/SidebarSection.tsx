@@ -14,7 +14,7 @@ export function SidebarSection({title, summary, children, initiallyOpen}: {
       const saved = sessionStorage.getItem(key);
       if (saved !== null) return saved === 'open';
     } catch { /* Storage is optional. */ }
-    return initiallyOpen ?? title === 'Scene parts';
+    return initiallyOpen ?? title === 'Parts';
   }, [key, title, initiallyOpen]);
   return (
     <DisclosurePanel

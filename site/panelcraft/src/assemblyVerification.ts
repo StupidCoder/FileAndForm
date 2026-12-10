@@ -35,6 +35,48 @@ export function verificationPieces(scene: Scene): Piece[] {
   });
 }
 
+const groupPalette = ['#497ca8', '#c9913e', '#449378', '#966fba', '#99964d', '#ad6888'];
+
+function connectedGroups(scene: Scene) {
+  const links = new Map(scene.pieces.filter(piece => fabricated(piece.part))
+    .map(piece => [piece.part.id, new Set<string>()]));
+  for (const [a, b] of scene.connections) {
+    if (!links.has(a) || !links.has(b)) continue;
+    links.get(a)!.add(b);
+    links.get(b)!.add(a);
+  }
+
+  const visited = new Set<string>();
+  const groups: Set<string>[] = [];
+  for (const id of links.keys()) {
+    if (visited.has(id)) continue;
+    const group = new Set([id]);
+    for (const member of group) {
+      visited.add(member);
+      for (const neighbor of links.get(member)!) group.add(neighbor);
+    }
+    groups.push(group);
+  }
+
+  return groups.sort((a, b) => b.size - a.size);
+}
+
+function cutPieceIds(scene: Scene, id: string) {
+  const split = scene.splits.get(id);
+  return split && !split.error ? split.leaves.map(leaf => id + '/' + leaf.id) : [id];
+}
+
+export function verificationGroupColors(scene: Scene) {
+  const colors = new Map<string, string>();
+  connectedGroups(scene).forEach((group, index) => {
+    const color = groupPalette[index] ?? `hsl(${index * 137.508 % 360}, 45%, 52%)`;
+    for (const id of group) {
+      for (const pieceId of cutPieceIds(scene, id)) colors.set(pieceId, color);
+    }
+  });
+  return colors;
+}
+
 function prismGeometry(piece: Piece): Prism[] {
   return triangles(piece.paths).map(triangle => {
     const vertices = [0, -piece.part.thickness].flatMap(z =>
@@ -139,6 +181,28 @@ export function verifyAssembly(scene: Scene): AssemblyPlan {
     {label: 'Assembly', mask: all, items: pieces.map((_, i) => i)};
   const prisms = pieces.map(prismGeometry);
   const bounds = prisms.map(group => group.reduce((box, prism) => box.union(prism.bounds), new Box3()));
+  const indexById = new Map(pieces.map((piece, index) => [piece.part.id, index]));
+  const jointGroups = connectedGroups(scene).map((group, index): Member => {
+    const items = [...group].flatMap(id => cutPieceIds(scene, id).map(pieceId => indexById.get(pieceId)!));
+    const mask = items.reduce((result, i) => result | bits[i], 0n);
+    const assembly = assemblies.find(candidate => candidate.mask === mask);
+    return {items, mask, label: assembly?.label ??
+      (items.length === 1 ? single[items[0]].label : `Joint group ${index + 1}`)};
+  });
+  const glueOrder = scene.activeFaceGlues.map(glue => {
+    const source = scene.byId.get(glue.source)!;
+    const target = scene.byId.get(glue.target)!;
+    const mask = (id: string) => cutPieceIds(scene, id).reduce((result, pieceId) =>
+      result | (bits[indexById.get(pieceId)!] ?? 0n), 0n);
+    const a = mask(glue.source);
+    const b = mask(glue.target);
+    // Build horizontal glue stacks from the bottom. For upright face joints,
+    // start with the receiving panel and add pieces onto it.
+    const horizontal = Math.abs(new Vector3(0, 0, 1).transformDirection(target.world).y) > 0.999;
+    const height = (piece: Piece) =>
+      new Vector3(0, 0, -piece.part.thickness / 2).applyMatrix4(piece.world).y;
+    return horizontal && height(source) < height(target) ? [a, b] : [b, a];
+  });
   const sceneBounds = bounds.reduce((box, b) => box.union(b), new Box3());
   const distance = sceneBounds.getSize(new Vector3()).length() + 15;
   const directions: Vector3[] = [];
@@ -191,8 +255,12 @@ export function verifyAssembly(scene: Scene): AssemblyPlan {
   }
   let stalled: bigint | undefined;
   const found = new Map<bigint, Removal[] | null>();
-  function search(mask: bigint, recordTrap: boolean): Removal[] | undefined {
-    const cached = found.get(mask);
+  const finalFound = new Map<bigint, Removal[] | null>();
+  const contains = (mask: bigint, member: Member) => (member.mask & mask) === member.mask;
+  function search(mask: bigint, recordTrap: boolean, finalGroups?: Member[]): Removal[] | undefined {
+    if (!mask) return [];
+    const memo = finalGroups ? finalFound : found;
+    const cached = memo.get(mask);
     if (cached !== undefined) return cached ?? undefined;
     if (++tests > budget || exhausted) {
       exhausted = true;
@@ -200,47 +268,53 @@ export function verifyAssembly(scene: Scene): AssemblyPlan {
     }
     const remaining = indices(mask);
     if (remaining.length === 1) return [{member: single[remaining[0]], distance: 0, direction: directions[0]}];
-    const choices = [
-      ...assemblies.filter(group => group.mask !== mask && (group.mask & mask) === group.mask),
+    const choices = finalGroups ? finalGroups.filter(group => contains(mask, group)) : [
+      ...assemblies.filter(group => group.mask !== mask && contains(mask, group)),
       ...remaining.map(i => single[i]),
     ];
     let canRemove = false;
     for (const member of choices) {
       const rest = mask ^ member.mask;
+      if (glueOrder.some(([first, second]) => (member.mask & first) && (rest & second))) continue;
       const obstacles = indices(rest);
       for (const [d, direction] of directions.entries()) {
         const blocked = member.items.some(a => obstacles.some(b => hit(a, b, d) > 0));
         if (exhausted) return;
         if (blocked) continue;
         canRemove = true;
-        const contents = member.items.length > 1 ? search(member.mask, false) : undefined;
-        if (member.items.length > 1 && !contents) break;
-        const tail = search(rest, recordTrap);
+        const needsAssembly = !finalGroups && member.items.length > 1;
+        const contents = needsAssembly ? search(member.mask, false) : undefined;
+        if (needsAssembly && !contents) break;
+        const tail = search(rest, recordTrap, finalGroups);
         if (!tail) break; // Any successful direction leaves the same remaining assembly.
-        const plan = [{member, direction, distance: travel(member.items, obstacles, direction), contents}, ...tail];
-        found.set(mask, plan);
+        const plan = [{member, direction, distance: obstacles.length ? travel(member.items, obstacles, direction) : 0,
+          contents}, ...tail];
+        memo.set(mask, plan);
         return plan;
       }
     }
     if (recordTrap && (!canRemove || stalled === undefined) &&
       (stalled === undefined || remaining.length < indices(stalled).length)) stalled = mask;
-    if (recordTrap) found.set(mask, null);
+    if (recordTrap) memo.set(mask, null);
   }
 
-  const result = search(all, true);
+  const steps: AssemblyStep[] = [];
   const ids = (items: number[]) => items.map(i => pieces[i].part.id);
-  if (!result) {
-    const steps: AssemblyStep[] = [];
-    const remaining = indices(stalled ?? all);
+  function failed(scope: Member, finalGroups?: Member[]): AssemblyPlan {
+    const mask = stalled ?? scope.mask;
+    const remaining = indices(mask);
+    const candidates = finalGroups ? finalGroups.filter(group => contains(mask, group)) : remaining.map(i => single[i]);
     let trap: Trap | undefined;
-    if (!exhausted) for (const i of remaining) for (const [d, direction] of directions.entries()) {
+    if (!exhausted) for (const member of candidates) for (const [d, direction] of directions.entries()) {
       if (exhausted) break;
-      const hits = remaining.filter(other => other !== i)
-        .map(other => ({other, stop: hit(i, other, d, true)}));
+      const rest = mask ^ member.mask;
+      if (glueOrder.some(([first, second]) => (member.mask & first) && (rest & second))) continue;
+      const hits = indices(rest).map(other => ({other,
+        stop: Math.max(...member.items.map(i => hit(i, other, d, true)))}));
       const stop = Math.max(0, ...hits.map(h => h.stop));
       if (stop && (!trap || stop < trap.stop)) trap = {
-        remaining: {mask: stalled ?? all, label: root.label, items: remaining},
-        moving: single[i], direction, stop,
+        remaining: {mask, label: scope.label, items: remaining},
+        moving: member, direction, stop,
         blockers: hits.filter(h => h.stop >= stop - clearance && h.stop > 0).map(h => h.other),
       };
     }
@@ -249,7 +323,7 @@ export function verifyAssembly(scene: Scene): AssemblyPlan {
       const obstacles = move.remaining.items.filter(i => !move.moving.items.includes(i));
       const distance = Math.max(move.stop + 8, travel(move.moving.items, obstacles, move.direction));
       steps.push({
-        scope: root.label, scopeParts: ids(move.remaining.items), label: move.moving.label,
+        scope: scope.label, scopeParts: ids(move.remaining.items), label: move.moving.label,
         moving: ids(move.moving.items),
         placed: ids(obstacles),
         offset: move.direction.clone().multiplyScalar(distance).toArray(),
@@ -258,7 +332,7 @@ export function verifyAssembly(scene: Scene): AssemblyPlan {
     }
     return {status: exhausted ? 'limit' : 'blocked', steps};
   }
-  const steps: AssemblyStep[] = [];
+
   function assemble(scope: Member, removals: Removal[]) {
     const assembly = removals.slice().reverse();
     for (const operation of assembly) if (operation.contents) assemble(operation.member, operation.contents);
@@ -271,6 +345,23 @@ export function verifyAssembly(scene: Scene): AssemblyPlan {
       placed.push(...moving);
     }
   }
+
+  // With no built units, use the regular planning sequence. Otherwise build
+  // each joint group in isolation and move only whole groups in the final pass.
+  const finalGroups = jointGroups.length > 1 && jointGroups.some(group => group.items.length > 1)
+    ? jointGroups.slice().reverse() : undefined;
+  if (finalGroups) {
+    for (const group of jointGroups) {
+      if (group.items.length === 1) continue;
+      stalled = undefined;
+      const plan = search(group.mask, true);
+      if (!plan) return failed(group);
+      assemble(group, plan);
+    }
+  }
+  stalled = undefined;
+  const result = search(all, true, finalGroups);
+  if (!result) return failed(root, finalGroups);
   assemble(root, result);
   return {status: 'verified', steps};
 }

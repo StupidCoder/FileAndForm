@@ -1177,9 +1177,10 @@ const inspectionActions: Actions = {
   onSelect: () => {}, onOpenAssembly: () => {}, onPlace: () => {}, onTransform: () => {}, onFinish: () => {},
 };
 
-export function VerificationOrbit({model, pieces, placed, moving, blockers, offset, progress, frameParts, fitRevision}: {
+export function VerificationOrbit({model, pieces, colors, placed, moving, blockers, offset, progress, frameParts, fitRevision}: {
   model: Scene;
   pieces: Scene['pieces'];
+  colors?: Map<string, string>;
   placed: string[];
   moving: string[];
   blockers: string[];
@@ -1211,12 +1212,19 @@ export function VerificationOrbit({model, pieces, placed, moving, blockers, offs
       entry.group.visible = installed.has(id) || active.has(id);
       entry.group.position.copy(entry.origin);
       if (active.has(id)) entry.group.position.add(translation);
-      const color = blocked.has(id) ? '#c54838' : active.has(id) ? '#53a8b7' : entry.stock;
+      const map = colors ? null : texture;
+      if (entry.face.map !== map) {
+        entry.face.map = map;
+        entry.face.needsUpdate = true;
+      }
+      const color = blocked.has(id) ? '#c54838' : colors?.get(id) ?? (active.has(id) ? '#53a8b7' : entry.stock);
       entry.face.color.set(color);
+      entry.face.emissive.copy(entry.face.color);
+      entry.face.emissiveIntensity = colors && active.has(id) ? 0.22 : 0;
       entry.edge.color.copy(entry.face.color).multiplyScalar(0.5);
     }
     for (const draw of art.repaints) draw();
-  }, [art, model, placed, moving, blockers, offset, progress]);
+  }, [art, colors, placed, moving, blockers, offset, progress, texture]);
   return <div className="assembly-viewports"><div className="pane-grid single">
     <ViewPane view="Orbit" model={model} art={art} actions={inspectionActions} focus={fitRevision} framing={framing} />
   </div></div>;
@@ -1598,7 +1606,7 @@ export function Views({
               setWallDraft({floor: actions.selected, source: project, height: 35, seam: 0, splits: [], inset: 0})
             }
           >
-            {t('Create walls')}
+            {t('Extrude walls')}
           </button>
         )}
         {eligible && !draft && (!mode || mode.stage === 'edit') && (

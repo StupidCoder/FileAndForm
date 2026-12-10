@@ -44,7 +44,6 @@ import {
   compile,
   outline,
   makeAssembly,
-  groupMounted,
   makeLayeredPanel,
   appendPanelLayer,
   memberAtScope,
@@ -57,9 +56,7 @@ import {
   makePart,
   positionParent,
   makePlaceholder,
-  makeShelf,
   isPlaceholder,
-  oppositeWalls,
   retainingRing,
   readProject,
   syncAssemblyOwners,
@@ -401,7 +398,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const automatic = project.joinery === 'overlap';
   const viewports = useViewportLayout();
   const [step, setStep] = useState<Step>('Construction'),
-    [picking, setPicking] = useState<'add' | 'glue' | 'placeholder' | null>(null);
+    [picking, setPicking] = useState<'add' | 'placeholder' | null>(null);
   const [visibility, setVisibility] = useState<{hidden: Set<string>; isolate: string | null}>(
     () => ({hidden: new Set(), isolate: null})
   );
@@ -831,7 +828,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
         </div>
       </dialog>
       {picking === 'placeholder' && <PlaceholderPicker close={() => setPicking(null)} add={addPlaceholder} />}
-      {(picking === 'add' || picking === 'glue') && (
+      {picking === 'add' && (
         <Suspense>
           <ShapePicker
             t={t}
@@ -861,15 +858,15 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     </>
   );
   const sceneNameField = (
-    <label>
-      {t('Scene name')}
+    <label className="inline-name-field">
+      <span>{t('Scene name')}</span>
       <input value={project.name ?? ''} maxLength={maxSceneNameLength} placeholder={t('Untitled scene')}
         onChange={event => change({...project, name: event.target.value || undefined})} />
     </label>
   );
   function sceneCreateActions(showJoin = false, joinDisabled = false) {
     return (
-      <div className="scene-create-actions" role="group" aria-label={t('Scene parts')}>
+      <div className="scene-create-actions" role="group" aria-label={t('Parts')}>
         <ProjectButton icon="addPart" label={t('Add Part')}
           disabled={project.parts.length >= 60} onClick={() => setPicking('add')} />
         <ProjectButton icon="addAssembly" label={t('Add Assembly')}
@@ -894,9 +891,9 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
         >
           <aside className="scene-sidebar">
             {sceneNameField}
-            <SidebarSection title="Scene parts">
+            <SidebarSection title="Parts">
               {sceneCreateActions()}
-              <div role="tree" aria-label={t('Scene parts')} />
+              <div role="tree" aria-label={t('Parts')} />
               {message && <p role="status">{t(message)}</p>}
             </SidebarSection>
           </aside>
@@ -1127,12 +1124,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const layerStack = p.stack ? p : p.layer ? model.byId.get(p.owner!)!.part : undefined;
 
   const mount = p.parent ? model.byId.get(p.parent)! : undefined;
-  const firstWall =
-    p.kind === 'shelf' && mount ? {...mount, part: model.supportFor(p)?.part ?? mount.part} : piece;
-  const walls =
-    step === 'Construction' && !placeholder
-      ? oppositeWalls(model, firstWall, p.kind === 'shelf' ? children : new Set())
-      : [];
   function canParent(target: Part) {
     return !isPlaceholder(target) && !children.has(target.id);
   }
@@ -1147,13 +1138,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     return support.part.kind !== 'assembly' && !support.part.flat && support.part.parent
       ? -(support.span ?? support.part.height) / 2
       : 0;
-  }
-  function addMounted(q: Part) {
-    q.owner = scope;
-    q.v = centerV(q.parent!);
-    if (!isPlaceholder(q)) q.stock = p.stock;
-    change({...project, parts: [...project.parts, q]});
-    select(q.id);
   }
   function addArtwork(art: TracedArtwork) {
     accept(
@@ -1180,23 +1164,15 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
           paths,
           Math.max(1, Math.min(600, b.w)),
           Math.max(1, Math.min(600, b.h)),
-          picking === 'glue' ? selectedPiece?.part.id ?? null : automatic ? creationScope
-            : base ? creationScope ?? base.id : null
+          automatic ? creationScope : base ? creationScope ?? base.id : null
         );
       q.owner = creationScope;
-      if (picking === 'glue' && selectedPiece) {
-        const p = selectedPiece.part;
-        q.flat = true;
-        q.glue = 'outline';
-        q.stock = p.stock;
-        q.thickness = p.thickness;
-        q.v = centerV(p.id);
-      } else if (automatic) {
+      if (automatic) {
         q.pose = {z: 0, tiltX: 0, tiltY: 0};
         q.stock = base?.stock ?? q.stock;
         q.thickness = base?.thickness ?? q.thickness;
       } else if (base && scope && emptyScope) q.flat = true;
-      q.u = automatic && base && !creationScope && picking !== 'glue'
+      q.u = automatic && base && !creationScope
         ? Math.min(600, base.u + (base.width + q.width) / 2 + 5 + i * 15)
         : Math.min(300, i * 15);
       return q;
@@ -1375,8 +1351,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                 </SidebarSection>
               )}
               {sceneNameField}
-              <SidebarSection title="Scene parts">
-                {automatic && step === 'Construction' && <p>{t('Overlap panels to join them.')}</p>}
+              <SidebarSection title="Parts">
                 {step === 'Construction' && sceneCreateActions(!automatic, placeholder || panels.length < 2)}
                 <PartsTree
                   key={root.id}
@@ -1496,8 +1471,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
               )}
               {step === 'Construction' && (
                 <SidebarSection title="Properties">
-                  <label>
-                    {t('Name')}
+                  <label className="inline-name-field">
+                    <span>{t('Name')}</span>
                     <input value={p.name} maxLength={100} onChange={(e) => edit({name: e.target.value})} />
                   </label>
                   {wallHeight && (
@@ -1632,17 +1607,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         {t('Build layers on this panel')}
                       </button>
                     )}
-                    {!p.layer && p.parent && project.parts.length < 60 && (
-                      <button
-                        onClick={() => {
-                          const result = groupMounted(project, p, t(p.name) + ' · ' + t('Assembly'));
-                          change(result.project);
-                          select(result.assembly.id);
-                        }}
-                      >
-                        {t('Group mounted branch')}
-                      </button>
-                    )}
                   </div>
                   <div className="scene-fields" ref={setConstructionActions} />
                 </SidebarSection>
@@ -1764,25 +1728,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         </label>
                       )}
                       {p.kind === 'shelf' ? (
-                        <label>
-                          {t('Opposite wall')}
-                          <select
-                            value={p.opposite!}
-                            onChange={(e) => {
-                              const wall = walls.find((w) => w.part.id === e.target.value)!;
-                              edit({opposite: wall.part.id, face: wall.face});
-                            }}
-                          >
-                            {!walls.some((w) => w.part.id === p.opposite) && (
-                              <option value={p.opposite!}>{t(model.byId.get(p.opposite!)!.part.name)}</option>
-                            )}
-                            {walls.map((w) => (
-                              <option key={w.part.id} value={w.part.id}>
-                                {t(w.part.name)}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                        <p>{t('Opposite wall')} · {t(model.byId.get(p.opposite!)!.part.name)}</p>
                       ) : (
                         <>
                           <label>
@@ -1862,44 +1808,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
               )}
               {step !== 'Cut layout' && placeholder && (
                 <ScrewMountEditor key={p.id} board={p} update={(screwMount) => edit({screwMount})} />
-              )}
-              {step === 'Construction' && !assembly && !placeholder && (
-                <SidebarSection title="Mount on panel">
-                  <button disabled={project.parts.length >= 60} onClick={() => setPicking('glue')}>
-                    {t('Add glued shape')}
-                  </button>
-                  {!automatic && <div className="scene-fields">
-                    {(['box', 'cylinder'] as const).map((kind) => (
-                      <button
-                        key={kind}
-                        disabled={project.parts.length >= 60}
-                        onClick={() => addMounted(makePlaceholder(kind, p.id))}
-                      >
-                        {t(kind === 'box' ? 'Add box placeholder' : 'Add cylinder placeholder')}
-                      </button>
-                    ))}
-                  </div>}
-                  {p.kind === 'panel' && (
-                    <label>
-                      {t('Shelf between walls')}
-                      <select
-                        value=""
-                        disabled={!walls.length || project.parts.length >= 60}
-                        onChange={(e) => {
-                          const wall = walls.find((w) => w.part.id === e.target.value)!;
-                          addMounted(makeShelf(p.id, wall.part.id, wall.face));
-                        }}
-                      >
-                        <option value="">{t('Choose opposite wall…')}</option>
-                        {walls.map((w) => (
-                          <option key={w.part.id} value={w.part.id}>
-                            {t(w.part.name)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </SidebarSection>
               )}
               {!!model.issues.length && (
                 <SidebarSection title="Check fit" summary={model.issues.length}>
@@ -2026,7 +1934,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                 </SidebarSection>
               )}
               {step === 'Construction' && !assembly && !placeholder && (
-                <SidebarSection title="Veneer" summary="InlayFit">
+                <SidebarSection title="Veneer">
                   <div className="veneer-face-actions">
                     {(['front', 'back'] as const).map((side) => {
                       const design = p.inlays?.[side];

@@ -304,10 +304,10 @@ async function checkPlaceholderPicker(browser, origin) {
     const actions = page.locator('.scene-sidebar details').filter({
       has: page.locator('summary').getByText('Actions', {exact: true}),
     });
-    for (const name of ['Duplicate part', 'Create linked clone', 'Bend panel…', 'Split panel…', 'Create walls', 'Add bend']) {
+    for (const name of ['Duplicate part', 'Create linked clone', 'Bend panel…', 'Split panel…', 'Extrude walls', 'Add bend']) {
       await expect(actions.getByRole('button', {name, exact: true})).toBeVisible();
     }
-    await actions.getByRole('button', {name: 'Create walls', exact: true}).click();
+    await actions.getByRole('button', {name: 'Extrude walls', exact: true}).click();
     await expect(field('Wall inset (mm)')).toBeVisible();
     await button('Cancel').click();
     await actions.getByRole('button', {name: 'Add bend', exact: true}).click();
@@ -499,10 +499,16 @@ async function checkEmptyScene(page) {
   await openExample(page, 'Empty base');
   await expect(button('Try overlap joinery')).toHaveCount(0);
   await expect(page.getByRole('tab')).toHaveText(['Construction', 'Verification', 'Cut layout']);
-  await expect(page.locator('.scene-sidebar > details[open] > summary')).toHaveText(['Scene parts']);
+  await expect(page.locator('.scene-sidebar > details[open] > summary')).toHaveText(['Parts']);
+  await expect(page.getByText('Overlap panels to join them.', {exact: true})).toHaveCount(0);
+  assert(await field('Scene name').evaluate(input => {
+    const text = input.labels[0].querySelector('span').getBoundingClientRect();
+    const box = input.getBoundingClientRect();
+    return text.right < box.left && Math.abs((text.top + text.bottom) - (box.top + box.bottom)) < 2;
+  }));
   await expect(page.getByRole('navigation', {name: 'Assembly path'})).toHaveCount(0);
   await expandSection(page, 'Properties');
-  const treeHeading = page.locator('summary').filter({hasText: 'Scene parts'});
+  const treeHeading = page.locator('summary').filter({hasText: 'Parts'});
   await treeHeading.focus();
   await treeHeading.press('Enter');
   await expect(rows).toHaveCount(0);
@@ -524,17 +530,17 @@ async function checkEmptyScene(page) {
   // Keep the mounted-placeholder regression test on its original placement model.
   delete gear.joinery;
   delete gear.parts[0].pose;
+  const base = gear.parts[0];
+  gear.parts.push(...[-16, 16].map(u => ({
+    ...base, id: 'mounted-box-' + u, name: 'Mounted box ' + u, kind: 'box', parent: base.id,
+    width: 30, height: 30, thickness: 20, u, v: 0,
+    paths: [[{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 1}]],
+  })));
   await page.locator('input[type=file]').setInputFiles({
     name: 'mounted-gear.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(gear)),
   });
-  await expandSection(page, 'Mount on panel');
-  await button('Add box placeholder').click();
+  await rows.filter({hasText: 'Mounted box 16'}).click();
   await expandSection(page, 'Placement');
-  await field('Across face (mm)').fill('-16');
-  await rows.filter({hasText: 'Gear'}).click();
-  await button('Add box placeholder').click();
-  await field('Across face (mm)').fill('16');
-  await field('Across face (mm)').blur();
   await expect(button('Delete Gear')).toBeDisabled();
   await setViewToggle(page, 'Snap', false);
   await selectSceneView(page, 'Top');
@@ -785,7 +791,7 @@ try {
   const member = (name) => page.getByRole('treeitem').filter({hasText: name});
   const moduleRow = member('Electronics module');
   const cageRow = member('HDD cage');
-  await expect(page.getByRole('tree', {name: 'Scene parts'})).toBeVisible();
+  await expect(page.getByRole('tree', {name: 'Parts'})).toBeVisible();
   await expect(moduleRow).toHaveAttribute('aria-expanded', 'false');
   await setViewToggle(page, 'Snap', false);
   const sideCanvas = page.getByRole('region', {name: 'Left', exact: true}).locator('canvas');
@@ -884,7 +890,7 @@ try {
   await expect(page.getByLabel('Placeholder height (mm)')).toBeVisible();
   await page.getByRole('tab', {name: 'Construction', exact: true}).click();
   await member('Base').click();
-  const createActions = page.getByRole('group', {name: 'Scene parts', exact: true});
+  const createActions = page.getByRole('group', {name: 'Parts', exact: true});
   await expect(createActions.getByRole('button', {name: 'Join', exact: true})).toBeVisible();
   for (const name of ['Add Part', 'Add Assembly', 'Add placeholder']) {
     await expect(createActions.getByRole('button', {name, exact: true})).toHaveAttribute('title', name);
@@ -977,12 +983,7 @@ try {
   await cutTab.click();
   assert.notEqual(await cutProfile.getAttribute('d'), shelfWithoutHoles);
   await assembleTab.click();
-  await page.getByRole('treeitem').filter({hasText: 'Left wall'}).click();
-  await page.getByLabel('Shelf between walls').selectOption({label: 'Right wall'});
-  await expect(page.getByRole('treeitem')).toHaveCount(9);
-  await page.getByLabel('Height from wall base (mm)').fill('10');
-  await page.getByRole('button', {name: 'Add box placeholder'}).click();
-  await expect(page.getByLabel('Distance from face (mm)')).toBeVisible();
+  await expect(page.getByText('Mount on panel', {exact: true})).toHaveCount(0);
 
   // Clone the left wall, attach it elsewhere, then edit its shared profile and detach it.
   const sceneRow = (name) => page.getByRole('treeitem').filter({has: page.getByText(name, {exact: true})});
@@ -1060,10 +1061,15 @@ try {
   await page.reload();
   await expect(page.getByRole('treeitem')).toHaveCount(6);
   await openExample(page, 'Empty base');
-  await button('Add glued shape').click();
-  const gluePicker = page.getByRole('dialog', {name: 'Add shape'});
-  await gluePicker.getByRole('button', {name: 'Star', exact: true}).click();
-  await gluePicker.getByRole('button', {name: 'Add region', exact: true}).click();
+  const glued = await page.evaluate(() => JSON.parse(localStorage.getItem('fileandform.panelcraft.v1')));
+  const support = glued.parts[0];
+  glued.parts.push({...support, id: 'legacy-glued-panel', name: 'Glued panel', parent: support.id,
+    flat: true, glue: 'outline', width: 24, height: 24, u: 0, v: 0});
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'legacy-glue.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(glued)),
+  });
+  await member('Glued panel').click();
+  await expandSection(page, 'Attachment');
   await expect(field('Panel mounting')).toHaveValue('glue');
   await field('Score glue outline on support').uncheck();
   await field('Score glue outline on support').check();
@@ -1161,7 +1167,7 @@ try {
     await picker.getByRole('button', {name, exact: true}).click();
     await picker.getByRole('button', {name: 'Add region', exact: true}).click();
   }
-  await expect(page.getByRole('tree', {name: 'Scene parts'})).toBeVisible();
+  await expect(page.getByRole('tree', {name: 'Parts'})).toBeVisible();
   await expect(tab('Design')).toHaveCount(0);
   await field('Preview face').selectOption('-1');
   await expect(field('Preview face')).toHaveValue('-1');
