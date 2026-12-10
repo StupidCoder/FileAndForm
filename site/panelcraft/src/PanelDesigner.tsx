@@ -52,11 +52,17 @@ function turn(p: Point, angle: number) {
   const rad = (angle * Math.PI) / 180;
   return {X: p.X * Math.cos(rad) - p.Y * Math.sin(rad), Y: p.X * Math.sin(rad) + p.Y * Math.cos(rad)};
 }
+function shapeCenter(shape: PanelShape): Point {
+  const box = bounds(rawLocalContours(shape));
+  const offset = turn({X: box.x + box.w / 2, Y: box.y + box.h / 2}, shape.rotation);
+  return {X: shape.x + offset.X, Y: shape.y + offset.Y};
+}
 function ShapeHandles({
   shape,
   chosen,
   locked = false,
   editNodes,
+  snapCenters,
   snapShapes,
   node,
   pick,
@@ -68,7 +74,8 @@ function ShapeHandles({
   chosen: boolean;
   locked?: boolean;
   editNodes: boolean;
-  snapShapes?: PanelShape[];
+  snapCenters: boolean;
+  snapShapes: PanelShape[];
   node: NodeIndex;
   pick: (node?: NodeIndex) => void;
   commit: (s: PanelShape) => void;
@@ -85,6 +92,7 @@ function ShapeHandles({
     pointer: number;
     grip?: Grip;
     snap?: ReturnType<typeof vertexSnapTargets>;
+    centers?: {origin: Point; targets: Point[]};
     reference?: Point;
   } | null>(null);
   const shown = shape;
@@ -95,7 +103,11 @@ function ShapeHandles({
     pick(at);
     if (locked) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    const snap = at && !handle && snapShapes ? vertexSnapTargets(snapShapes, shape, at) : undefined;
+    const snap = at && !handle ? vertexSnapTargets(snapShapes, shape, at) : undefined;
+    const centers = !at && !grip && snapCenters ? {
+      origin: shapeCenter(shape),
+      targets: snapShapes.filter(other => other.id !== shape.id).map(shapeCenter),
+    } : undefined;
     drag.current = {
       start: local(e, group.current!),
       shape,
@@ -104,6 +116,7 @@ function ShapeHandles({
       grip,
       pointer: e.pointerId,
       snap,
+      centers,
     };
   }
   function moved(e: PointerEvent<SVGElement>) {
@@ -169,6 +182,18 @@ function ShapeHandles({
       }
       return replacePoint(d.shape, d.node, {...a, X: a.X + offset.X, Y: a.Y + offset.Y});
     }
+    if (d.centers && !e.altKey) {
+      const {origin, targets} = d.centers;
+      const matrix = group.current!.getScreenCTM()!;
+      const {position, guide} = snapVertex(
+        {X: origin.X + dx, Y: origin.Y + dy}, targets, [], undefined,
+        1 / Math.hypot(matrix.a, matrix.b)
+      );
+      setGuide(guide);
+      return {...d.shape, stockContour: undefined,
+        x: d.shape.x + position.X - origin.X, y: d.shape.y + position.Y - origin.Y};
+    }
+    setGuide(null);
     return {...d.shape, stockContour: undefined, x: d.shape.x + dx, y: d.shape.y + dy};
   }
   const editingContour = chosen && editNodes && !locked;
@@ -380,6 +405,7 @@ export function PanelDesigner({
   shapes,
   base,
   face,
+  snap,
   setFace,
   update,
   panelPicker,
@@ -388,6 +414,7 @@ export function PanelDesigner({
   shapes: PanelShape[];
   base: Paths;
   face: 1 | -1;
+  snap: boolean;
   setFace: (f: 1 | -1) => void;
   update: (s: PanelShape[]) => void;
   panelPicker?: ReactNode;
@@ -882,6 +909,7 @@ export function PanelDesigner({
       {error && <p role="status">{t(error)}</p>}
     </>
   );
+  const snapShapes = shapes.filter(s => s.operation !== 'score' || s.face === face);
   const overlay = (zoom: number) =>
     sketch ? (
       <g ref={sketchGroup} className="panel-sketch">
@@ -930,6 +958,8 @@ export function PanelDesigner({
               chosen={false}
               locked={isLocked(s)}
               editNodes={false}
+              snapCenters={snap}
+              snapShapes={snapShapes}
               node={node}
               pick={() => {
                 if (s.id !== shape?.id) choose(s);
@@ -946,7 +976,8 @@ export function PanelDesigner({
             chosen
             locked={isLocked(shape)}
             editNodes={nodes}
-            snapShapes={shapes.filter((s) => s.operation !== 'score' || s.face === face)}
+            snapCenters={snap}
+            snapShapes={snapShapes}
             node={node}
             pick={(at) => {
               if (at) setNode(at);

@@ -604,6 +604,24 @@ export function example(
   return {version: 1, parts, stockFits: []};
 }
 
+// Overlap projects use the positioning hierarchy for assembly membership.
+export function syncAssemblyOwners(project: Project): Project {
+  if (project.joinery !== 'overlap') return project;
+  const byId = new Map(project.parts.map(part => [part.id, part]));
+  let changed = false;
+  const parts = project.parts.map(part => {
+    let parent = byId.get(positionParent(part) ?? '');
+    while (parent && parent.kind !== 'assembly') {
+      parent = byId.get(positionParent(parent) ?? '');
+    }
+    const owner = parent?.id ?? null;
+    if (owner === part.owner) return part;
+    changed = true;
+    return {...part, owner};
+  });
+  return changed ? {...project, parts} : project;
+}
+
 export function descendants(parts: Part[], id: string) {
   const found = new Set([id]);
   for (const parent of found) for (const p of parts) if (positionParent(p) === parent) found.add(p.id);
@@ -814,8 +832,8 @@ export function readProject(text: string): Project {
     if (q.freePlane !== undefined && (q.kind !== 'assembly' || q.parent !== null ||
         (q.freePlane !== null && ids.get(q.freePlane)?.kind !== 'assembly'))) throw Error('Invalid scene file.');
     if (q.owner !== null && ids.get(q.owner)?.kind !== 'assembly') throw Error('Invalid scene file.');
-    // Tree membership and physical mounting are independent. An organized part
-    // can still be fastened to a panel or workplane in another assembly.
+    // Legacy projects allow assembly membership and mounting to differ.
+    // Overlap projects synchronize ownership after validating the parent chain.
     if (q.parent !== null && (!parent || isPlaceholder(parent))) throw Error('Invalid scene file.');
     const seen = new Set<string>();
     for (let at: Part | undefined = q; at; at = ids.get(positionParent(at) ?? '')) {
@@ -839,7 +857,7 @@ export function readProject(text: string): Project {
         throw Error('Invalid scene file.');
     } else if (q.opposite !== null) throw Error('Invalid scene file.');
   }
-  return migrateStockFits(p);
+  return syncAssemblyOwners(migrateStockFits(p));
 }
 
 export function outline(p: Part, span?: number) {
@@ -1430,6 +1448,7 @@ export function compile(project: Project) {
     if (plan.error) issues.push({id: piece.part.id, message: plan.error});
   }
   return {
+    joinery: project.joinery,
     pieces,
     solids,
     byId,

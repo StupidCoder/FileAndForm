@@ -252,6 +252,7 @@ async function checkPlaceholderPicker(browser, origin) {
     const field = name => page.getByLabel(name, {exact: true});
     const picker = page.getByRole('dialog', {name: 'Add placeholder'});
     await button('Add placeholder').click();
+    await expect.poll(() => picker.evaluate(dialog => dialog.getBoundingClientRect().height)).toBeLessThan(220);
     await expect(picker.getByRole('button', {name: 'Box'})).toBeVisible();
     await expect(picker.getByRole('button', {name: 'Cylinder'})).toBeVisible();
     await page.keyboard.press('Escape');
@@ -329,14 +330,29 @@ async function checkConstructionViewports(browser, origin) {
     await page.locator('input[type=file]').setInputFiles({
       name: 'viewport-test.json', mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify({version: 1, joinery: 'overlap', stockFits: [],
-        parts: [part('a', 'Left panel', -32), part('b', 'Right panel', 32)]})),
+        parts: [
+          part('a', 'Left panel', -32),
+          {...part('b', 'Right panel', 32), owner: 'other-assembly'},
+          {...part('other-assembly', 'Other assembly', 0), kind: 'assembly', width: 1, height: 1},
+        ]})),
     });
     const layout = page.getByLabel('Viewport layout', {exact: true});
     const view = index => page.getByLabel('Viewport ' + index, {exact: true});
+    await selectSceneView(page, 'Top');
+    const top = page.getByRole('region', {name: 'Top', exact: true}).locator('canvas');
+    const fullView = await top.boundingBox();
+    await top.click({position: {x: fullView.width * 0.65, y: fullView.height / 2}});
+    await expect(page.getByRole('treeitem', {name: /Right panel/})).toHaveAttribute('aria-selected', 'true');
+    const eye = name => page.getByRole('button', {name, exact: true});
+    await eye('Hide Other assembly').click();
+    await expect(eye('Hide Right panel')).toBeVisible();
+    await eye('Isolate Other assembly').click();
+    await expect(eye('Isolate Right panel')).toBeVisible();
+    await eye('End isolation for Other assembly').click();
+    await top.click({position: {x: fullView.width * 0.65, y: fullView.height / 2}});
     await layout.selectOption('Two views');
     await expect(view(2)).toHaveValue('Design');
     await view(1).selectOption('Top');
-    const top = page.getByRole('region', {name: 'Top', exact: true}).locator('canvas');
     const design = page.locator('.viewport-design-editor');
     await expect(design.getByText('Shapes', {exact: true})).toBeVisible();
     await expect(design.locator('.scene-tools')).toHaveCount(0);
@@ -399,6 +415,23 @@ async function checkConstructionViewports(browser, origin) {
     await expect(view(1)).toHaveValue('Top');
     await expect(view(2)).toHaveValue('Design');
     await expect.poll(async () => (await top.boundingBox()).width).toBeLessThan(before.width - 50);
+    const item = name => page.getByRole('treeitem', {name});
+    const right = item(/Right panel/);
+    const left = item(/Left panel/);
+    const assembly = item(/Other assembly/);
+    const savedRight = () => page.evaluate(() =>
+      JSON.parse(localStorage.getItem('fileandform.panelcraft.v1')).parts.find(part => part.id === 'b'));
+    expect(await savedRight()).toMatchObject({parent: null, owner: null, u: 32});
+    await left.dragTo(assembly);
+    await expect(left).toHaveAttribute('aria-level', '2');
+    await right.dragTo(left);
+    await expect(right).toHaveAttribute('aria-level', '3');
+    await expect(right).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(savedRight).toMatchObject({parent: 'a', owner: 'other-assembly', u: 64});
+    await page.getByRole('button', {name: 'Undo', exact: true}).click();
+    await expect.poll(savedRight).toMatchObject({parent: null, owner: null, u: 32});
+    await page.getByRole('button', {name: 'Redo', exact: true}).click();
+    await expect.poll(savedRight).toMatchObject({parent: 'a', owner: 'other-assembly', u: 64});
   } finally {
     await page.close();
   }

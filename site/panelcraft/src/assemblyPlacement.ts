@@ -22,6 +22,7 @@ function snapBounds(model: Scene, part: Part, hidden: Set<string>, toAxes: Matri
     const id = solid.part.id;
     if (hidden.has(id)) continue;
     if (
+      !model.joinery &&
       !branch.has(id) &&
       !memberAtScope(model.byId, id, part.owner) &&
       id !== model.supportFor(part)?.part.id

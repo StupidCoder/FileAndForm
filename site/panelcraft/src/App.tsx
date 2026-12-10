@@ -61,6 +61,7 @@ import {
   oppositeWalls,
   retainingRing,
   readProject,
+  syncAssemblyOwners,
   maxProjectSize,
   maxSceneNameLength,
   type Part,
@@ -362,12 +363,13 @@ function ViewportDesignDrawing({project, scene, id, preview, side, onPreview, dr
   return draw(model, jointGuides);
 }
 
-function ViewportPanelDesigner({project, scene, piece, linkedName, fitRevision, onPreview, update}: {
+function ViewportPanelDesigner({project, scene, piece, linkedName, fitRevision, snap, onPreview, update}: {
   project: Project;
   scene: Scene;
   piece: Piece;
   linkedName?: string;
   fitRevision: number;
+  snap: boolean;
   onPreview: (value: ViewportDesignPreview | null) => void;
   update: (design: PanelShape[]) => void;
 }) {
@@ -375,7 +377,7 @@ function ViewportPanelDesigner({project, scene, piece, linkedName, fitRevision, 
   const base = useMemo(() => outline(piece.part, piece.span), [piece]);
   const shapes = useMemo(() => editableShapes(piece.part, base), [piece.part, base]);
   const id = piece.part.id;
-  return <PanelDesigner base={base} shapes={shapes} face={face} setFace={setFace} update={update}
+  return <PanelDesigner base={base} shapes={shapes} face={face} snap={snap} setFace={setFace} update={update}
     panelPicker={<>
       <label>{t('Preview face')}<PreviewFacePicker face={face} setFace={setFace} /></label>
       {linkedName && <p>{t('Editing the original design of {name}.', {name: linkedName})}</p>}
@@ -404,9 +406,11 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     ? visibility.isolate : null;
   const hiddenMembers = useMemo(() => {
     const branch = (ids: Iterable<string>) => {
-      const members = includeMembers(project.parts, ids);
-      if (automatic) for (const id of members)
+      if (!automatic) return includeMembers(project.parts, ids);
+      const members = new Set<string>();
+      for (const id of ids) {
         for (const child of descendants(project.parts, id)) members.add(child);
+      }
       return members;
     };
     if (!isolated) return branch(visibility.hidden);
@@ -542,9 +546,11 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     redo.current = [];
   }
   function change(next: Project) {
+    const updated = syncAssemblyOwners(next);
     remember(live.current);
-    apply(next);
+    apply(updated);
     setMessage('');
+    return updated;
   }
   function applyStockFit(stock: Stock, value: number) {
     const next = withStockFit(project, stock, value);
@@ -555,7 +561,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     selected: selectedPiece?.part.id ?? '',
     scope,
     placing,
-    onSelect: select,
+    onSelect: automatic ? selectViewportPart : select,
     joinTarget,
     onSelectJoinTarget: automatic ? undefined : selectJoinTarget,
     onOpenAssembly: enterAssembly,
@@ -649,13 +655,13 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     <Views
       viewports={viewports}
       constructionActions={constructionActions}
-      renderDesign={(onPreview, fitRevision) => {
+      renderDesign={(onPreview, fitRevision, snap) => {
         if (!panel || (panel.kind !== 'panel' && panel.kind !== 'shelf'))
           return <p className="scene-hint viewport-empty">{t('Select a panel to edit its design.')}</p>;
         const designPiece = model.byId.get(profileSource?.id ?? panel.id)!;
         const id = designPiece.part.id;
         return <ViewportPanelDesigner key={panel.id} project={project} scene={model} piece={designPiece}
-          fitRevision={fitRevision} onPreview={onPreview}
+          fitRevision={fitRevision} snap={snap} onPreview={onPreview}
           linkedName={profileSource && t(profileSource.name)}
           update={design => {
             const before = live.current;
@@ -664,7 +670,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
               : part)});
           }} />;
       }}
-      onPickDesignPanel={id => selectTreePart(model.byId.get(id)!.part)}
+      onPickDesignPanel={selectViewportPart}
       focusDistance={() => focusSidebarField(distanceField.current)}
       focusWallHeight={() => focusSidebarField(wallHeightField.current)}
       wallHeight={wallHeight}
@@ -881,7 +887,11 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     ) {
       changes = {...changes, bend: combineBends(panelBends(p.bend).map((b) => ({...b, testedRadius: undefined})))};
     }
-    change({...project, parts: project.parts.map((q) => (q.id === p.id ? {...q, ...changes} : q))});
+    const next = change({...project, parts: project.parts.map((q) => (q.id === p.id ? {...q, ...changes} : q))});
+    if (automatic && step === 'Construction') {
+      const updated = next.parts.find(part => part.id === p.id)!;
+      if (updated.owner !== p.owner) setScope(updated.owner);
+    }
   }
   function travel(back: boolean) {
     const from = back ? undo : redo,
@@ -1007,7 +1017,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       next = {...project, parts};
     } else next = moveScenePart(project, id, destination);
     if (next === project) return;
-    change(next);
+    next = change(next);
     if (step === 'Cut layout') {
       const index = cutSheets(compile(next)).sheets.findIndex((sheet) => sheet.items.some((item) => item.id === id));
       if (index >= 0) setPage(index);
@@ -1015,13 +1025,20 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     } else setScope(next.parts.find(part => part.id === id)?.owner ?? null);
     select(id);
   }
+  function selectViewportPart(id: string) {
+    selectTreePart(model.byId.get(id)!.part);
+  }
   function selectTreePart(part: Part) {
     if (step === 'Cut layout') {
       locatePiece(part.id);
       setCutSelection({id: part.id, section: ''});
     }
     if (step === 'Cut layout' || part.owner === scope) select(part.id);
-    else openScope(part.owner, part.id);
+    else if (automatic) {
+      // Changing the active part leaves the visible scene and camera in place.
+      setScope(part.owner);
+      select(part.id);
+    } else openScope(part.owner, part.id);
   }
   function newStack() {
     const height = piece.span ?? p.height;

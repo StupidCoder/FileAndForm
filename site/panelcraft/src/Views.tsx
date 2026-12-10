@@ -23,7 +23,7 @@ import {faceNormal} from './veneerFaces';
 import {installResizeHandles} from './resizeHandles';
 import {resizeGrips, type AssemblyEdit} from './assemblyResize';
 import {arrowDelta, limitPosition, mountingFrame, placementSnaps, rotationStops, translationSnaps} from './assemblyPlacement';
-import {finishes, isPlaceholder, memberAtScope, positionParent, type Scene} from './model';
+import {descendants, finishes, isPlaceholder, memberAtScope, positionParent, type Scene} from './model';
 import {t} from './i18n';
 import {stockTexture} from '../../shared/stock-texture';
 
@@ -113,7 +113,8 @@ function drawing(
       color: new T.Color(color).multiplyScalar(0.5),
       roughness: 1,
     });
-    const pickId = concealed ? undefined : showAllPieces ? part.id : memberAtScope(model.byId, part.id, scope);
+    const pickId = concealed ? undefined : showAllPieces || model.joinery
+      ? part.id : memberAtScope(model.byId, part.id, scope);
     if (pickId === part.id && !placeholder && veneerPaths.length) {
       const b = pathBounds(veneerPaths);
       const center = new T.Vector3(b.x + b.w / 2, b.y + b.h / 2, -part.thickness / 2);
@@ -946,6 +947,7 @@ function ViewPane({
       }
       const picked = m.byId.get(hit.object.userData.pickId)!;
       if (picked.part.kind === 'assembly' || isPlaceholder(picked.part)) pressedAssembly = picked.part.id;
+      else if (m.joinery) pressedAssembly = picked.part.owner ?? undefined;
       if (a.onSelectPanel && (piece.part.kind === 'panel' || piece.part.kind === 'shelf')) {
         a.onSelectPanel(piece.part.id);
         if (picked.part.id !== piece.part.id) return;
@@ -1236,7 +1238,7 @@ export function Views({
 }: {
   viewports: ReturnType<typeof useViewportLayout>;
   constructionActions: HTMLElement | null;
-  renderDesign: (preview: (value: ViewportDesignPreview | null) => void, fitRevision: number) => ReactNode;
+  renderDesign: (preview: (value: ViewportDesignPreview | null) => void, fitRevision: number, snap: boolean) => ReactNode;
   onPickDesignPanel: (id: string) => void;
   focusDistance: () => void;
   focusWallHeight: () => void;
@@ -1442,9 +1444,12 @@ export function Views({
         }
       : undefined;
   const activeArt = useMemo(() => {
+    const selected = model.byId.get(actions.selected)?.part;
+    const assemblyMembers = model.joinery && selected?.kind === 'assembly'
+      ? descendants(model.pieces.map(piece => piece.part), selected.id) : undefined;
     art.wood.traverse((node) => {
       if (node instanceof T.Mesh && !node.userData.veneer) {
-        const highlighted = node.userData.pickId === actions.selected ||
+        const highlighted = node.userData.pickId === actions.selected || assemblyMembers?.has(node.userData.pickId) ||
           (!!actions.joinTarget && node.userData.pickId === actions.joinTarget);
         for (const mat of node.material as T.MeshStandardMaterial[])
           mat.emissive.setHex(highlighted ? 0x302813 : 0);
@@ -1460,7 +1465,7 @@ export function Views({
       }
     });
     return art;
-  }, [art, actions.selected, actions.joinTarget]);
+  }, [art, model, actions.selected, actions.joinTarget]);
   useLayoutEffect(() => {
     if (!designPreview || designPreview.source !== sourceModel || !selectedPiece) return;
     const {side, highlight} = designPreview;
@@ -1762,7 +1767,7 @@ export function Views({
                   {expanded === null ? '⛶' : '⊞'}
                 </button>}
               </div>
-              {view === 'Design' ? renderDesign(setDesignPreview, focus) : (
+              {view === 'Design' ? renderDesign(setDesignPreview, focus, snap) : (
                 <ViewPane view={view} model={model} art={activeArt} actions={{
                     ...actions, snap, hidden, previewSide, bendTools,
                     locked: transformMode === 'locked',

@@ -54,7 +54,7 @@ export function resizeTargets(model: Scene, piece: Scene['pieces'][number], hidd
       moving.has(id) ||
       solid.part.profileSource === p.id ||
       hidden.has(id) ||
-      (id !== support && !memberAtScope(model.byId, id, p.owner))
+      (!model.joinery && id !== support && !memberAtScope(model.byId, id, p.owner))
     )
       continue;
     const relative = new Matrix4().multiplyMatrices(inverse, solid.world);

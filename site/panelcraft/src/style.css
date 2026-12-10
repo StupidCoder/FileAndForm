@@ -722,9 +722,11 @@
 .join-parts ul { margin:0; padding-inline-start:1.2rem; }
 
 .bitmap-dialog.model-picker-dialog.placeholder-picker[open] {
+  display: block;
   width: min(21rem, calc(100vw - 24px));
-  height: auto;
-  grid-template-rows: auto auto;
+  height: fit-content;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
 }
 .placeholder-picker .bitmap-header .hint:empty { display: none; }
 .placeholder-picker .model-sample-list { justify-content: safe center; }

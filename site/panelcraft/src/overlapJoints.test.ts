@@ -3,7 +3,7 @@ import {Vector2, Vector3} from 'three';
 import {translationSnaps} from './assemblyPlacement';
 import {bounds, boolean, components, localOutline, offset, rect} from '../../cutcharm/src/geometry';
 import {shapeLayer} from '../../cutcharm/src/model';
-import {compile, makePart, readProject, type Part, type Project} from './model';
+import {compile, makeAssembly, makePart, readProject, type Part, type Project} from './model';
 import {createWalls} from './walls';
 import {exportSvg} from './cutPages';
 import {panelFacePaths} from './panelInlays';
@@ -80,6 +80,22 @@ describe('overlap construction', () => {
     const aligned = compile(scene([floor, {...wall, u: result!.position.x - floor.u}]));
     expect(aligned.overlaps).toHaveLength(1);
     expect(aligned.issues).toEqual([]);
+  });
+
+  it('snaps panels with the same parent and different assembly membership', () => {
+    const group = makeAssembly('Corpus', null);
+    const floor = {...makePart('Floor', rectangle, 60, 40, group.id), pose: pose()};
+    const front = {...makePart('Front', rectangle, 60, 30, group.id),
+      owner: group.id, v: -22, pose: pose(-15, 90)};
+    const model = compile(scene([group, floor, front]));
+    const origin = new Vector3().setFromMatrixPosition(model.byId.get(front.id)!.world);
+    const projectPoint = (p: Vector3) => new Vector2(p.z * 4, p.y * 4);
+    const aim = origin.clone().setZ(-23.7);
+    const snap = translationSnaps(model, front, new Set(), origin, 'Z', projectPoint);
+    expect(snap(aim)?.name).toBe('Floor');
+    expect(snap(aim)!.position.z).toBeCloseTo(-23);
+    const hidden = translationSnaps(model, front, new Set([floor.id]), origin, 'Z', projectPoint);
+    expect(hidden(aim)).toBeUndefined();
   });
 
   it('generates a reversible cross-lap and exposes disabled overlaps as collisions', () => {
