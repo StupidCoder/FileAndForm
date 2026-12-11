@@ -1,4 +1,5 @@
 import {Matrix4, Vector3} from 'three';
+import {solidSlabFootprint} from './interference';
 import {poseRotation} from './position';
 import {descendants, isPlaceholder, memberAtScope, type Part, type Scene} from './model';
 
@@ -73,7 +74,8 @@ export function resizeTargets(model: Scene, piece: Scene['pieces'][number], hidd
         });
       } else segments.push({a, b, name: solid.part.name});
     }
-    for (const contour of isPlaceholder(solid.part) ? solid.paths : solid.veneerPaths) {
+    const paths = isPlaceholder(solid.part) ? solid.paths : solid.veneerPaths;
+    for (const contour of paths) {
       const front = contour.map((v) => new Vector3(v.X, v.Y, 0).applyMatrix4(relative));
       const back = contour.map((v) => new Vector3(v.X, v.Y, -solid.part.thickness).applyMatrix4(relative));
       for (let i = 0; i < front.length; i++) {
@@ -81,6 +83,25 @@ export function resizeTargets(model: Scene, piece: Scene['pieces'][number], hidd
         edge(front[i], front[j]);
         edge(back[i], back[j]);
         edge(front[i], back[i]);
+      }
+    }
+    // A wall's faces can cross the resize edge far from the wall's perimeter.
+    // Use the material inside the moving sheet's slab to capture those faces.
+    if (model.joinery && !p.bend && !solid.part.bend && solid.part.kind === 'panel' &&
+      Math.abs(relative.elements[10]) < 1 - 1e-8) {
+      const footprint = solidSlabFootprint(paths, relative, solid.part.thickness, -p.thickness, 0);
+      const {elements} = relative;
+      const atFace = (value: number, normal: number, front: number) => {
+        if (Math.abs(normal) < 1 - 1e-10) return value;
+        // The polygon union rounds to microns. Keep a square face's exact
+        // station so rounding cannot turn full overlap into partial overlap.
+        const back = front - normal * solid.part.thickness;
+        return [front, back].find(depth => Math.abs(depth - value) < 0.001) ?? value;
+      };
+      for (const ring of footprint) {
+        const points = ring.map(({X, Y}) =>
+          new Vector3(atFace(X, elements[8], elements[12]), atFace(Y, elements[9], elements[13]), 0));
+        points.forEach((a, i) => segments.push({a, b: points[(i + 1) % points.length], name: solid.part.name}));
       }
     }
   }

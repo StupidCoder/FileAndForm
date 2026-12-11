@@ -120,8 +120,14 @@ export function solidFootprint(solid: Solid, panel: Solid, inverse: Matrix4): Pa
   const overlap = worldBox(solid).intersect(slab).getSize(new Vector3());
   if (Math.min(overlap.x, overlap.y, overlap.z) <= 1e-8) return [];
   const transform = inverse.clone().multiply(solid.world);
-  return boolean(solidTriangles(solid.paths).flatMap(triangle => {
-    const hull = prismFootprint(triangle, transform, solid.part.thickness, -panel.part.thickness, 0);
+  return solidSlabFootprint(solid.paths, transform, solid.part.thickness, -panel.part.thickness, 0);
+}
+
+export function solidSlabFootprint(paths: Paths, transform: Matrix4, thickness: number, low: number, high: number): Paths {
+  const {min, max} = worldBox({paths, world: transform, part: {thickness}});
+  if (max.z <= low || min.z >= high) return [];
+  return boolean(solidTriangles(paths).flatMap(triangle => {
+    const hull = prismFootprint(triangle, transform, thickness, low, high);
     return hull.length >= 3 ? [hull] : [];
   }));
 }

@@ -53,6 +53,8 @@ export function flushEdgeSnaps(
 
   const inverse = moving.world.clone().invert();
   const movingParts = descendants([...model.byId.values()].map(({part}) => part), part.id);
+  const joined = new Set(model.overlaps.flatMap(({a, b}) =>
+    a.part.id === part.id ? [b.part.id] : b.part.id === part.id ? [a.part.id] : []));
   const edges: Edge[] = [];
   const neighbors: Neighbor[] = [];
   for (const target of model.pieces) {
@@ -116,12 +118,12 @@ export function flushEdgeSnaps(
     if (!best) return;
     const {position: flushPosition, matches, face} = best;
     const localDelta = flushPosition.clone().applyMatrix4(inverse).sub(localOrigin);
-    let bestEnd: {position: Vector3; mated: boolean} | undefined;
-    const consider = (candidate: Vector3, mated: boolean) => {
+    let bestEnd: {position: Vector3; rank: number; guide?: Edge} | undefined;
+    const consider = (candidate: Vector3, rank: number, guide?: Edge) => {
       if (!nearby(candidate)) return;
-      if (!bestEnd || (mated && !bestEnd.mated) ||
-        (mated === bestEnd.mated && candidate.distanceToSquared(position) < bestEnd.position.distanceToSquared(position)))
-        bestEnd = {position: candidate, mated};
+      if (!bestEnd || rank > bestEnd.rank ||
+        (rank === bestEnd.rank && candidate.distanceToSquared(position) < bestEnd.position.distanceToSquared(position)))
+        bestEnd = {position: candidate, rank, guide};
     };
     for (const {a, b} of matches) {
       const tangent = new Vector3(b.x - a.x, b.y - a.y, 0).normalize();
@@ -147,7 +149,7 @@ export function flushEdgeSnaps(
         const corrections = [-ends[0], length - ends[1]];
         const cornerCorrections = Math.abs(corrections[0] - corrections[1]) <= 0.005
           ? [(corrections[0] + corrections[1]) / 2] : corrections;
-        for (const correction of cornerCorrections) consider(moveAlong(correction), false);
+        for (const correction of cornerCorrections) consider(moveAlong(correction), 0);
         for (const [index, corner] of [a, b].entries()) {
           if (Math.abs(corrections[index]) > snapDistance + cornerTolerance) continue;
           const outward = index === 0 ? -1 : 1;
@@ -159,10 +161,23 @@ export function flushEdgeSnaps(
             const mate = new Vector3(0, 0, depth).applyMatrix4(neighbor.relative);
             const gap = mate.sub(corner).dot(neighbor.normal) / alignment;
             if (Math.abs(gap) > cornerTolerance) continue;
-            const candidate = moveAlong(corrections[index] + gap);
-            if (!nearby(candidate)) continue;
-            const shift = candidate.clone().applyMatrix4(inverse).sub(localOrigin);
-            if (crossesEnd(neighbor, moving, end, tangent, shift, reach)) consider(candidate, true);
+            const correction = corrections[index] + gap;
+            const candidate = moveAlong(correction);
+            const mates = (point: Vector3) => nearby(point) && crossesEnd(neighbor, moving, end, tangent,
+              point.clone().applyMatrix4(inverse).sub(localOrigin), reach);
+            const rank = joined.has(neighbor.piece.part.id) ? 3 : 1;
+            if (mates(candidate)) consider(candidate, rank);
+            // The neighboring panel can end slightly short of the side profile.
+            // Align with its actual edge while retaining the end-to-face snap.
+            for (const guide of edges) {
+              const difference = guide.gap - localDelta.z;
+              if (guide.id !== neighbor.piece.part.id || guide.face !== face ||
+                Math.abs(difference) <= 0.005 || Math.abs(difference) > cornerTolerance)
+                continue;
+              const normalShift = direction.clone().multiplyScalar(difference / component);
+              const seated = moveAlong(correction - normalShift.dot(worldTangent)).add(normalShift);
+              if (mates(seated)) consider(seated, rank + 1, guide);
+            }
           }
         }
       }
@@ -171,10 +186,11 @@ export function flushEdgeSnaps(
     const shift = snapped.clone().sub(origin);
     return {
       position: snapped,
-      name: matches[0].name,
+      name: bestEnd?.guide?.name ?? matches[0].name,
       flush: {
         endAligned: !!bestEnd,
-        edges: matches.flatMap(({a, b}) => [a, b].map(p => p.clone().applyMatrix4(moving.world))),
+        edges: (bestEnd?.guide ? [bestEnd.guide] : matches)
+          .flatMap(({a, b}) => [a, b].map(p => p.clone().applyMatrix4(moving.world))),
         outline: moving.designPaths.flatMap(ring => ring.flatMap((p, i) => [p, ring[(i + 1) % ring.length]]
           .map(({X, Y}) => new Vector3(X, Y, face).applyMatrix4(moving.world).add(shift)))),
       },

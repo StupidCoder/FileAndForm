@@ -20,6 +20,25 @@ describe('Assembly resize', () => {
     expect(resizedPanel(wall, frame, right, 29.4, -10, hidden, 1, 1)?.fields.width).toBe(89.4);
   });
 
+  it('snaps a shelf end to the face of a side panel even when the perimeter is far away', () => {
+    const shelf = {...makePart('Shelf', paths, 124, 30, null), pose: {z: 0, tiltX: 0, tiltY: 0}};
+    const side = {...makePart('Side', paths, 140, 180, null), u: 60.00031,
+      pose: {z: 0, tiltX: 0, tiltY: 90}};
+    const project = {version: 1 as const, joinery: 'overlap' as const, stockFits: [], parts: [shelf, side]};
+    const scene = compile(project);
+    const piece = scene.byId.get(shelf.id)!;
+    const frame = resizeFrame(piece)!;
+    const targets = resizeTargets(scene, piece, new Set());
+    const right = resizeGrips[4];
+    const snapped = resizedPanel(shelf, frame, right, -2.4, 0, targets, 1, 1)!;
+    expect(snapped).toMatchObject({fields: {width: 122.00031}, snapName: 'Side'});
+    const resized = compile({...project, parts: [{...shelf, ...snapped.fields}, side]});
+    expect(resized.overlaps).toHaveLength(1);
+    expect(resized.issues).toEqual([]);
+    const hidden = resizeTargets(scene, piece, new Set([side.id]));
+    expect(resizedPanel(shelf, frame, right, -2.4, 0, hidden, 1, 1)?.snapName).toBe('');
+  });
+
   it('keeps the opposite world corner fixed for all eight handles on a rotated reverse face', () => {
     const panel = {...wall, u: 8, v: -13, angle: -31, face: -1 as const, flat: true};
     const scene = (p: typeof panel) => compile({version: 1, parts: [base, p], allowance: 0}).byId.get(p.id)!;

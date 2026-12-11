@@ -77,6 +77,21 @@ describe('Assembly placement', () => {
       expect(snapped.flush?.endAligned).toBe(true);
       expect(snapped.position.clone().sub(origin).dot(tangent)).toBeCloseTo(0, 3);
     }
+
+    // The mate's edge stops 0.018 mm before the side profile. Match its
+    // actual edge so the shorter panel and mate have full-thickness overlap.
+    const shortMateWorld = mateWorld.clone().setPosition(new Vector3(0, 39.99, 11.998).applyMatrix4(top.world));
+    const shortMate = {...mate, ...relativePose({...top, world: shortMateWorld}, initial.byId.get(body.id))};
+    const shortMateProject = {...project, parts: [body, shorter, ...walls, shortMate]};
+    const shortMateScene = compile(shortMateProject);
+    const toMate = translationSnaps(shortMateScene, shorter, new Set(), origin, 'YZ', projectPoint)(offset(1.25))!;
+    expect(toMate.name).toBe(shortMate.name);
+    expect(toMate.position.clone().sub(origin).dot(normal)).toBeCloseTo(-0.002, 3);
+    expect(toMate.position.clone().sub(origin).dot(tangent)).toBeCloseTo(0, 3);
+    const placed = {...shorter, ...relativePose({...top, world: top.world.clone().setPosition(toMate.position)}, initial.byId.get(body.id))};
+    const joined = compile({...shortMateProject, parts: [body, placed, ...walls, shortMate]});
+    expect(joined.overlaps.some(({a, b}) =>
+      [a.part.id, b.part.id].includes(shortMate.id) && [a.part.id, b.part.id].includes(placed.id))).toBe(true);
   });
 
   it('snaps an L corner in the coordinates of a rotated assembly mounted on a wall', () => {
