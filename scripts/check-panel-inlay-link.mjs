@@ -81,8 +81,9 @@ async function checkBezelGear(panel) {
   const field = (name) => editor.getByRole('spinbutton', {name, exact: true});
   await expect(editor.getByLabel('Project name')).toHaveValue('Front bezel');
   await button('Add shape').click();
-  await button('Gear').click();
-  await button('Add shape').click();
+  const picker = editor.getByRole('dialog', {name: 'Add shape', exact: true});
+  await picker.getByRole('button', {name: 'Gear', exact: true}).click();
+  await picker.getByRole('button', {name: 'Add shape', exact: true}).click();
   const outline = editor.locator('.inlay-selection-outline');
   const material = editor.locator('.inlay-stage--design .inlay-part');
   await expect(outline).toBeVisible();
