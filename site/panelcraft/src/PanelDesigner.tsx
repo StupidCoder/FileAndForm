@@ -1,6 +1,6 @@
 import {SidebarSection} from './SidebarSection';
 import {TrashButton} from '../../shared/TrashButton';
-import {lazy, Suspense, useState, useRef, useMemo, type ReactNode, type PointerEvent} from 'react';
+import {lazy, Suspense, useState, useRef, useMemo, useLayoutEffect, type ReactNode, type PointerEvent} from 'react';
 import type {ScoreLines} from './scoring';
 import {artworkShape} from '../../shared/artwork-shape';
 import type {TracedArtwork} from '../../shared/TraceDialog';
@@ -24,10 +24,37 @@ import {
   type Anchor,
 } from './panelDesign';
 import {t} from './i18n';
-import {insertVertex} from './insertVertex';
+import {insertVertex, nearestContourSegment} from './insertVertex';
+import {edgeEndpoint, editContourEdge, measureEdge, moveContourPoint, straightEdge, type EdgeInput, type TurnSide} from './contourDimensions';
 import {snapVertex, vertexSnapTargets, type NodeIndex, type VertexGuide} from './vertexSnap';
 
 const ShapePicker = lazy(() => import('../../shared/ShapePicker'));
+const vertexRadius = 4.5;
+
+function PointOverlay({children}: {children: (unitsPerPixel: number) => ReactNode}) {
+  const group = useRef<SVGGElement>(null);
+  const [unitsPerPixel, setUnitsPerPixel] = useState(1);
+  useLayoutEffect(() => {
+    const node = group.current!;
+    const svg = node.ownerSVGElement!;
+    function measure() {
+      const matrix = node.getScreenCTM();
+      const scale = matrix && Math.hypot(matrix.a, matrix.b);
+      if (scale) setUnitsPerPixel(1 / scale);
+    }
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(svg);
+    const camera = new MutationObserver(measure);
+    camera.observe(svg, {attributes: true, attributeFilter: ['viewBox']});
+    return () => {
+      resize.disconnect();
+      camera.disconnect();
+    };
+  }, []);
+  return <g ref={group}>{children(unitsPerPixel)}</g>;
+}
+
 function local(e: PointerEvent<SVGElement>, g: SVGGElement) {
   const pos = new DOMPoint(e.clientX, e.clientY).matrixTransform(g.getScreenCTM()!.inverse());
   return {X: pos.x, Y: pos.y};
@@ -40,6 +67,20 @@ function replacePoint(shape: PanelShape, node: NodeIndex, ...points: Anchor[]) {
       i === node.ring ? [...r.slice(0, node.index), ...points, ...r.slice(node.index + 1)] : r
     ),
   };
+}
+function replaceRing(shape: PanelShape, index: number, ring: Anchor[]): PanelShape {
+  return {...shape, stockContour: undefined, contours: shape.contours.map((other, i) => i === index ? ring : other)};
+}
+
+function AngleArc({before, at, next, unitsPerPixel}: {before: Point; at: Point; next: Point; unitsPerPixel: number}) {
+  const ax = before.X - at.X, ay = before.Y - at.Y, bx = next.X - at.X, by = next.Y - at.Y;
+  const a = Math.hypot(ax, ay), b = Math.hypot(bx, by);
+  if (!a || !b) return null;
+  const radius = Math.min(20 * unitsPerPixel, 0.4 * a, 0.4 * b);
+  const sweep = Number(ax * by - ay * bx >= 0);
+  return <path className="contour-angle-arc" pointerEvents="none" fill="none" stroke="var(--accent)"
+    strokeWidth={1.5} vectorEffect="non-scaling-stroke"
+    d={`M${at.X + radius * ax / a} ${at.Y + radius * ay / a} A${radius} ${radius} 0 0 ${sweep} ${at.X + radius * bx / b} ${at.Y + radius * by / b}`} />;
 }
 type Grip = 'rotate' | {x: -1 | 0 | 1; y: -1 | 0 | 1};
 function isPanelOutline(shape: PanelShape) {
@@ -70,6 +111,7 @@ function ShapeHandles({
   commit,
   preview,
   unit,
+  unitsPerPixel,
 }: {
   shape: PanelShape;
   chosen: boolean;
@@ -82,6 +124,7 @@ function ShapeHandles({
   commit: (s: PanelShape) => void;
   preview: (s: PanelShape | null) => void;
   unit: number;
+  unitsPerPixel: number;
 }) {
   const group = useRef<SVGGElement>(null);
   const [guide, setGuide] = useState<VertexGuide | null>(null);
@@ -181,7 +224,8 @@ function ShapeHandles({
           incomingTangent: d.handle < 0 ? tangent : linked,
         });
       }
-      return replacePoint(d.shape, d.node, {...a, X: a.X + offset.X, Y: a.Y + offset.Y});
+      return replaceRing(d.shape, d.node.ring, moveContourPoint(d.shape.contours[d.node.ring], d.node.index,
+        {X: a.X + offset.X, Y: a.Y + offset.Y}));
     }
     if (d.centers && !e.altKey) {
       const {origin, targets} = d.centers;
@@ -200,7 +244,10 @@ function ShapeHandles({
   const editingContour = chosen && editNodes;
   const outline = pathData(editingContour ? rawLocalContours(shown) : localContours(shown), !shown.open);
   const fillets = editingContour && shown.contours.some(ring => ring.some(point => point.filletRadius));
-  const selectedAnchor = shown.contours[node.ring]?.[node.index];
+  const selectedRing = shown.contours[node.ring];
+  const selectedAnchor = selectedRing?.[node.index];
+  const nextAnchor = selectedRing?.[node.index + 1] ?? (shown.open ? undefined : selectedRing?.[0]);
+  const previousAnchor = selectedRing?.[node.index - 1];
   return (
     <g
       ref={group}
@@ -259,7 +306,12 @@ function ShapeHandles({
             pointerEvents="stroke"
             vectorEffect="non-scaling-stroke"
             onPointerDown={(e) => {
-              if (e.button === 0 && !e.shiftKey) e.stopPropagation();
+              if (e.button !== 0 || e.shiftKey) return;
+              e.stopPropagation();
+              const matrix = e.currentTarget.getScreenCTM()!;
+              const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+              const hit = nearestContourSegment(shape, {X: p.x, Y: p.y}, 7 * unitsPerPixel);
+              if (hit) pick({ring: hit.ring, index: hit.index});
             }}
             onDoubleClick={(e) => {
               e.stopPropagation();
@@ -272,6 +324,14 @@ function ShapeHandles({
               }
             }}
           />
+        )}
+        {editingContour && selectedAnchor && nextAnchor && straightEdge(selectedAnchor, nextAnchor) && (
+          <g pointerEvents="none">
+            <path d={pathData([[selectedAnchor, nextAnchor]], false)} fill="none" stroke="var(--accent)"
+              strokeWidth={2} vectorEffect="non-scaling-stroke" />
+            {previousAnchor && straightEdge(previousAnchor, selectedAnchor) &&
+              <AngleArc before={previousAnchor} at={selectedAnchor} next={nextAnchor} unitsPerPixel={unitsPerPixel} />}
+          </g>
         )}
         {chosen && !editNodes && !locked && (
           <g className="shape-transforms">
@@ -358,7 +418,7 @@ function ShapeHandles({
                   className="panel-tangent"
                   cx={x}
                   cy={y}
-                  r={1.4}
+                  r={4 * unitsPerPixel}
                   fill="var(--canvas)"
                   stroke="var(--accent)"
                   vectorEffect="non-scaling-stroke"
@@ -375,7 +435,7 @@ function ShapeHandles({
                 className="panel-anchor"
                 cx={a.X}
                 cy={a.Y}
-                r={1.6}
+                r={vertexRadius * unitsPerPixel}
                 strokeWidth={1.3}
                 vectorEffect="non-scaling-stroke"
                 fill={node.ring === ri && node.index === i ? 'var(--accent)' : 'var(--canvas)'}
@@ -448,6 +508,10 @@ export function PanelDesigner({
   const reorder = useRef<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [sketch, setSketch] = useState<Point[] | null>(singleOutline ? [] : null);
+  const [sketchCursor, setSketchCursor] = useState<Point>();
+  const [sketchLength, setSketchLength] = useState('');
+  const [sketchAngle, setSketchAngle] = useState('');
+  const [sketchSide, setSketchSide] = useState<TurnSide | 'auto'>('auto');
   const [error, setError] = useState('');
   const sketchGroup = useRef<SVGGElement>(null);
   const current = useMemo(
@@ -474,7 +538,8 @@ export function PanelDesigner({
     }
     return designPaths(shape).filter(ring => ring.length > 1).map(ring => [...ring, ring[0]]);
   }, [shape, face, scores]);
-  const extent = useMemo(() => [...base, ...shapes.flatMap(designPaths)], [shapes, base]);
+  const extent = useMemo(() => [...base, ...shapes.flatMap(designPaths), ...(sketch?.length ? [sketch] : [])],
+    [shapes, base, sketch]);
   const framing = bounds(extent);
   const unit = Math.max(framing.w, framing.h, 10) / 240;
 
@@ -484,6 +549,22 @@ export function PanelDesigner({
     : shape;
   const ring = pointShape?.contours[node.ring],
     anchor = ring?.[node.index];
+  const previous = ring?.[node.index - 1], nextPoint = ring?.[node.index + 1];
+  const following = nextPoint ?? (pointShape?.open ? undefined : ring?.[0]);
+  const corner = straightEdge(previous, anchor) ? previous : undefined;
+  const selectedEdge = anchor && following && straightEdge(anchor, following)
+    ? measureEdge(anchor, following, corner) : undefined;
+  const sketchStart = sketch?.at(-1), sketchBefore = sketch?.at(-2);
+  const length = sketchLength === '' ? undefined : Number(sketchLength);
+  const angle = sketchAngle === '' ? undefined : Number(sketchAngle);
+  const hasDimensions = length !== undefined || angle !== undefined;
+  const validDimensions = (length === undefined || (length >= 0.1 && length <= 10000)) &&
+    (angle === undefined || (sketchBefore ? angle >= 0.1 && angle <= 180 : Math.abs(angle) <= 360));
+  const sketchInput: EdgeInput = {
+    length, ...(sketchBefore ? {angle, side: sketchSide === 'auto' ? undefined : sketchSide} : {heading: angle}),
+  };
+  const sketchNext = sketchStart && validDimensions
+    ? edgeEndpoint(sketchStart, sketchCursor ?? sketchStart, sketchBefore, sketchInput) : undefined;
   const filletAvailable = !!ring && canFillet(ring, node.index, shape?.open);
   const filletHint = t('A fillet needs two straight segments meeting at a corner.');
   let appliedFillet: number | undefined;
@@ -493,11 +574,28 @@ export function PanelDesigner({
     });
   }
   const baseBox = bounds(base);
+  function clearSketchMeasurements() {
+    setSketchLength('');
+    setSketchAngle('');
+    setSketchSide('auto');
+    setSketchCursor(undefined);
+  }
+  function appendSketchPoint(point: Point, measured: boolean) {
+    if (!sketch || sketch.length >= 20000 ||
+      (sketchStart && Math.hypot(point.X - sketchStart.X, point.Y - sketchStart.Y) < 1e-8)) return;
+    const vertex: Anchor = measured ? {...point, measured: true} : point;
+    setSketch([...sketch, vertex]);
+    clearSketchMeasurements();
+  }
+  function addMeasuredSegment() {
+    if (hasDimensions && sketchNext) appendSketchPoint(sketchNext, true);
+  }
   function choose(s?: PanelShape) {
     setSelection(s?.id ?? '');
     setNodes(false);
     setNode({ring: 0, index: 0});
     setSketch(null);
+    clearSketchMeasurements();
     if (s?.operation === 'score') setFace(s.face);
   }
   function isLocked(s: PanelShape) {
@@ -514,6 +612,10 @@ export function PanelDesigner({
   function commitPoints(s: PanelShape) {
     if (!validDesign([s])) return;
     update(shapes.map((other) => (other.id === s.id ? s : other)));
+  }
+  function changeEdge(input: EdgeInput) {
+    if (pointShape && ring && selectedEdge && nextPoint)
+      commitPoints(replaceRing(pointShape, node.ring, editContourEdge(ring, node.index, input)));
   }
   function insert(s: PanelShape) {
     update([...shapes, s]);
@@ -545,6 +647,10 @@ export function PanelDesigner({
     }
     const s = createPanelShape(t(singleOutline ? 'Custom shape' : 'Custom contour'), [sketch], sketchOp, face);
     if (open) s.open = true;
+    if (!validDesign([s])) {
+      setError('Choose a simpler closed outline.');
+      return;
+    }
     insert(s);
     setNodes(true);
   }
@@ -588,6 +694,39 @@ export function PanelDesigner({
       commit(resizeShape(shape, axis === 'X' ? value / size : 1, axis === 'Y' ? value / size : 1));
   }
   const full = shapes.length >= 201;
+  const canAddSegment = hasDimensions && sketchNext && sketchStart &&
+    Math.hypot(sketchNext.X - sketchStart.X, sketchNext.Y - sketchStart.Y) >= 1e-8;
+  const dimensionControls = sketchStart && (
+    <div className="design-shape-properties" onKeyDown={event => {
+      if (event.key === 'Enter' && event.target instanceof HTMLInputElement && canAddSegment) {
+        event.preventDefault();
+        addMeasuredSegment();
+      }
+    }}>
+      <div className="scene-fields">
+        <label>{t('Length (mm)')}
+          <input type="number" step="any" min={0.1} max={10000} placeholder={t('Pointer')}
+            value={sketchLength} onChange={event => setSketchLength(event.target.value)} />
+        </label>
+        <label>{t(sketchBefore ? 'Inside angle (°)' : 'Heading (°)')}
+          <input type="number" step="any" min={sketchBefore ? 0.1 : -360} max={sketchBefore ? 180 : 360}
+            placeholder={t('Pointer')} value={sketchAngle} onChange={event => setSketchAngle(event.target.value)} />
+        </label>
+      </div>
+      {!sketchBefore && <p>{t('Heading is 0° to the right and 90° up.')}</p>}
+      {sketchBefore && angle !== undefined && (
+        <label>{t('Turn direction')}
+          <select aria-label={t('Turn direction')} value={sketchSide}
+            onChange={event => setSketchSide(event.target.value as TurnSide | 'auto')}>
+            <option value="auto">{t('Follow pointer')}</option>
+            <option value="left">{t('Left')}</option>
+            <option value="right">{t('Right')}</option>
+          </select>
+        </label>
+      )}
+      <button type="button" disabled={!canAddSegment} onClick={addMeasuredSegment}>{t('Add segment')}</button>
+    </div>
+  );
   function addMark(kind: 'label' | 'arrow') {
     insert(
       annotationShape({
@@ -609,8 +748,12 @@ export function PanelDesigner({
         <div className="design-shape-properties">
           {sketch ? <>
             <p>{t('Click to place contour points.')}</p>
+            {dimensionControls}
             <div className="scene-fields">
-              <button disabled={!sketch.length} onClick={() => setSketch(sketch.slice(0, -1))}>
+              <button disabled={!sketch.length} onClick={() => {
+                setSketch(sketch.slice(0, -1));
+                clearSketchMeasurements();
+              }}>
                 {t('Remove last point')}
               </button>
               <button disabled={sketch.length < 3} onClick={() => finish()}>
@@ -621,6 +764,7 @@ export function PanelDesigner({
             update([]);
             setNodes(false);
             setSketch([]);
+            clearSketchMeasurements();
             setError('');
           }}>{t('Redraw outline')}</button>}
         </div>
@@ -765,6 +909,7 @@ export function PanelDesigner({
             disabled={full || !!sketch}
             onClick={() => {
               setSketch([]);
+              clearSketchMeasurements();
               setError('');
             }}
           >
@@ -794,6 +939,7 @@ export function PanelDesigner({
               </select>
             </label>
             <p>{t('Click to place contour points.')}</p>
+            {dimensionControls}
             <div className="scene-fields">
               <button disabled={sketch.length < 3} onClick={() => finish()}>
                 {t('Close contour')}
@@ -902,6 +1048,30 @@ export function PanelDesigner({
                       'Drag to straighten either adjoining edge. Touch another point to align with it horizontally or vertically.'
                     )}
                   </p>
+                  {selectedEdge && !nextPoint && (
+                    <p>{t('Closing segment: {length} mm. It follows the first and last points.', {
+                      length: Number(selectedEdge.length.toFixed(3)),
+                    })}</p>
+                  )}
+                  {selectedEdge && nextPoint && (
+                    <fieldset className="design-shape-properties">
+                      <legend>{t('Outgoing segment')}</legend>
+                      <div className="scene-fields">
+                        {number('Length (mm)', selectedEdge.length, 0.1, 10000, length => changeEdge({length}))}
+                        {corner
+                          ? number('Inside angle (°)', selectedEdge.angle, 0.1, 180,
+                              angle => changeEdge({angle, side: selectedEdge.side}))
+                          : number('Heading (°)', selectedEdge.heading, -360, 360, heading => changeEdge({heading}))}
+                      </div>
+                      {corner && <label>{t('Turn direction')}
+                        <select aria-label={t('Turn direction')} value={selectedEdge.side} onChange={event =>
+                          changeEdge({angle: Math.max(0.1, selectedEdge.angle), side: event.target.value as TurnSide})}>
+                          <option value="left">{t('Left')}</option>
+                          <option value="right">{t('Right')}</option>
+                        </select>
+                      </label>}
+                    </fieldset>
+                  )}
                   <label className="mount-toggle">
                     <input
                       type="checkbox"
@@ -940,10 +1110,10 @@ export function PanelDesigner({
                   )}
                   <div className="scene-fields">
                     {number('Point X (mm)', anchor.X, -5000, 5000, (X) =>
-                      commitPoints(replacePoint(pointShape, node, {...anchor, X}))
+                      commitPoints(replaceRing(pointShape, node.ring, moveContourPoint(ring, node.index, {X, Y: anchor.Y})))
                     )}
                     {number('Point Y (mm)', anchor.Y, -5000, 5000, (Y) =>
-                      commitPoints(replacePoint(pointShape, node, {...anchor, Y}))
+                      commitPoints(replaceRing(pointShape, node.ring, moveContourPoint(ring, node.index, {X: anchor.X, Y})))
                     )}
                     <button
                       disabled={pointShape.contours.flat().length >= 20000}
@@ -956,12 +1126,14 @@ export function PanelDesigner({
                                 Y: 2 * anchor.Y - ring[node.index - 1].Y,
                               }
                             : ring[0]);
-                        commitPoints(
-                          replacePoint(pointShape, node, anchor, {
+                        const points = [...ring];
+                        if (points[node.index + 1]?.measured)
+                          points[node.index + 1] = {...points[node.index + 1], measured: undefined};
+                        points.splice(node.index + 1, 0, {
                             X: (anchor.X + next.X) / 2,
                             Y: (anchor.Y + next.Y) / 2,
-                          })
-                        );
+                        });
+                        commitPoints(replaceRing(pointShape, node.ring, points));
                         setNode({...node, index: node.index + 1});
                       }}
                     >
@@ -970,7 +1142,10 @@ export function PanelDesigner({
                     <button
                       disabled={ring.length <= (shape.open ? 2 : 3)}
                       onClick={() => {
-                        commitPoints(replacePoint(pointShape, node));
+                        const points = [...ring];
+                        points.splice(node.index, 1);
+                        if (points[node.index]?.measured) points[node.index] = {...points[node.index], measured: undefined};
+                        commitPoints(replaceRing(pointShape, node.ring, points));
                         setNode({...node, index: Math.max(0, node.index - 1)});
                       }}
                     >
@@ -987,7 +1162,11 @@ export function PanelDesigner({
     </>
   );
   const snapShapes = shapes.filter(s => s.operation !== 'score' || s.face === face);
-  const overlay = (zoom: number) =>
+  function sketchPointer(e: PointerEvent<SVGElement>) {
+    const point = local(e, sketchGroup.current!);
+    return singleOutline && snap && !e.altKey ? {X: Math.round(point.X), Y: Math.round(point.Y)} : point;
+  }
+  const drawOverlay = (zoom: number, unitsPerPixel: number) =>
     sketch ? (
       <g ref={sketchGroup} className="panel-sketch">
         <rect
@@ -996,18 +1175,25 @@ export function PanelDesigner({
           width={40000}
           height={40000}
           fill="transparent"
+          onPointerMove={e => {
+            if (e.isPrimary && !e.shiftKey && sketchStart) setSketchCursor(sketchPointer(e));
+          }}
           onPointerDown={(e) => {
             if (e.button !== 0 || sketch.length >= 20000 || (singleOutline && (!e.isPrimary || e.shiftKey))) return;
             e.stopPropagation();
-            const point = local(e, sketchGroup.current!);
-            const next = singleOutline && snap && !e.altKey
-              ? {X: Math.round(point.X), Y: Math.round(point.Y)}
-              : point;
-            const previous = sketch.at(-1);
-            if (!singleOutline || !previous || next.X !== previous.X || next.Y !== previous.Y)
-              setSketch([...sketch, next]);
+            if (!validDimensions) return;
+            const point = sketchPointer(e);
+            const measured = !!sketchStart && hasDimensions;
+            appendSketchPoint(measured ? edgeEndpoint(sketchStart!, point, sketchBefore, sketchInput) : point, measured);
           }}
         />
+        {sketchStart && sketchNext && (
+          <g className="contour-segment-preview" pointerEvents="none">
+            <path d={pathData([[sketchStart, sketchNext]], false)} fill="none" stroke="var(--accent)"
+              strokeWidth={2} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />
+            {sketchBefore && <AngleArc before={sketchBefore} at={sketchStart} next={sketchNext} unitsPerPixel={unitsPerPixel} />}
+          </g>
+        )}
         <path
           d={pathData([sketch], false)}
           fill="none"
@@ -1020,7 +1206,7 @@ export function PanelDesigner({
             key={i}
             cx={p.X}
             cy={p.Y}
-            r={1.4}
+            r={vertexRadius * unitsPerPixel}
             fill="var(--accent)"
             pointerEvents={i === 0 ? 'auto' : 'none'}
             onPointerDown={(e) => {
@@ -1050,6 +1236,7 @@ export function PanelDesigner({
               commit={commit}
               preview={setDraft}
               unit={unit / zoom}
+              unitsPerPixel={unitsPerPixel}
             />
           ))}
         {shape && (shape.operation !== 'score' || shape.face === face) && (
@@ -1068,6 +1255,7 @@ export function PanelDesigner({
             commit={nodes ? commitPoints : commit}
             preview={setDraft}
             unit={unit / zoom}
+            unitsPerPixel={unitsPerPixel}
           />
         )}
       </>
@@ -1076,7 +1264,8 @@ export function PanelDesigner({
     <>
       <div className="viewport-design-editor">
         <aside className="scene-sidebar design-sidebar viewport-design-tools">{controls}</aside>
-        {draw(overlay, extent, {material, scores, draft, highlight})}
+        {draw(zoom => <PointOverlay>{unitsPerPixel => drawOverlay(zoom, unitsPerPixel)}</PointOverlay>,
+          extent, {material, scores, draft, highlight})}
       </div>
       {picking && (
         <Suspense>

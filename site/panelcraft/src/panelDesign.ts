@@ -10,7 +10,10 @@ export const operations = {
   score: 'Score outline',
 } as const;
 export type Operation = keyof typeof operations;
-export type Anchor = Point & {smooth?: boolean; tangent?: Point; incomingTangent?: Point; filletRadius?: number};
+export type Anchor = Point & {
+  smooth?: boolean; tangent?: Point; incomingTangent?: Point; filletRadius?: number;
+  measured?: true; // An incoming edge in the forward run of measured segments.
+};
 export interface PanelShape {
   id: string;
   name: string;
@@ -250,6 +253,7 @@ export function validDesign(shapes: PanelShape[]) {
                   (p.incomingTangent && coord(p.incomingTangent.X) && coord(p.incomingTangent.Y))) &&
                 (p.tangent === undefined || (p.tangent && coord(p.tangent.X) && coord(p.tangent.Y))) &&
                 (p.smooth === undefined || typeof p.smooth === 'boolean') &&
+                (p.measured === undefined || p.measured === true) &&
                 (p.filletRadius === undefined ||
                   (Number.isFinite(p.filletRadius) && p.filletRadius > 0 && p.filletRadius <= 1200))
             )

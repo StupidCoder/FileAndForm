@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {insertVertex} from './insertVertex';
+import {edgeEndpoint, editContourEdge, measureEdge, moveContourPoint} from './contourDimensions';
 import {canFillet, composePanel, createPanelShape, localContours, segmentControls, validDesign} from './panelDesign';
 import {snapVertex, vertexSnapTargets} from './vertexSnap';
 
@@ -7,6 +8,38 @@ const p = (X: number, Y: number) => ({X, Y});
 const panel = () => createPanelShape('Contour', [[p(-10, -10), p(10, -10), p(10, 10), p(-10, 10)]], 'add');
 
 describe('editing contour vertices', () => {
+  it('builds the arcade side profile from lengths and turns and updates only its measured run', () => {
+    const origin = p(0, 0);
+    const rear = {...edgeEndpoint(origin, origin, undefined, {length: 350, heading: 90}), measured: true as const};
+    const top = {...edgeEndpoint(rear, rear, origin, {length: 190, angle: 100, side: 'right'}), measured: true as const};
+    const tip = {...edgeEndpoint(top, top, rear, {length: 50, angle: 90, side: 'right'}),
+      measured: true as const, filletRadius: 4};
+    const free = p(230, 0);
+    const points = [origin, rear, top, tip, free];
+    expect(rear.Y).toBeCloseTo(-350);
+    expect(top.X).toBeCloseTo(187.113);
+    expect(top.Y).toBeCloseTo(-382.993);
+    expect(tip.X).toBeCloseTo(195.795);
+    expect(tip.Y).toBeCloseTo(-333.753);
+    const raised = editContourEdge(points, 0, {length: 360});
+    expect(raised[0]).toBe(origin);
+    expect(raised[1].Y).toBeCloseTo(-360);
+    expect(raised[2].Y).toBeCloseTo(top.Y - 10);
+    expect(raised[3].Y).toBeCloseTo(tip.Y - 10);
+    expect(raised[4]).toBe(free);
+    const adjusted = editContourEdge(raised, 1, {angle: 105, side: 'right'});
+    expect(measureEdge(adjusted[1], adjusted[2], adjusted[0]).angle).toBeCloseTo(105);
+    expect(measureEdge(adjusted[2], adjusted[3], adjusted[1]).angle).toBeCloseTo(90);
+    expect(measureEdge(adjusted[2], adjusted[3]).length).toBeCloseTo(50);
+    expect(adjusted[3].filletRadius).toBe(4);
+    expect(adjusted[4]).toBe(free);
+    const moved = moveContourPoint(adjusted, 2, p(180, -400));
+    expect(moved.map(point => point.measured ?? false)).toEqual([false, true, false, false, false]);
+    const saved = JSON.parse(JSON.stringify([createPanelShape('Side', [adjusted], 'add')]));
+    expect(validDesign(saved)).toBe(true);
+    expect(saved[0].contours[0][3].measured).toBe(true);
+  });
+
   it('rounds a selected corner tangentially while preserving the sharp skeleton and other corners', () => {
     const shape = panel();
     const ring = shape.contours[0];

@@ -25,8 +25,7 @@ function split([a, b, c, d]: Cubic, t: number): [Cubic, Cubic] {
   ];
 }
 
-export function insertVertex(shape: PanelShape, click: Point, tolerance: number) {
-  if (shape.contours.reduce((n, r) => n + r.length, 0) >= 20000) return;
+export function nearestContourSegment(shape: PanelShape, click: Point, tolerance: number) {
   let best = tolerance;
   let hit: {ring: number; index: number; t: number; position: Point} | undefined;
   function candidate(ring: number, index: number, t: number, position: Point) {
@@ -67,6 +66,12 @@ export function insertVertex(shape: PanelShape, click: Point, tolerance: number)
       }
     }
   });
+  return hit;
+}
+
+export function insertVertex(shape: PanelShape, click: Point, tolerance: number) {
+  if (shape.contours.reduce((n, r) => n + r.length, 0) >= 20000) return;
+  const hit = nearestContourSegment(shape, click, tolerance);
   if (!hit || hit.t <= 0 || hit.t >= 1) return;
   const {ring: ri, index, t, position} = hit;
   const original = shape.contours[ri],
@@ -96,6 +101,7 @@ export function insertVertex(shape: PanelShape, click: Point, tolerance: number)
       incomingTangent: difference(left[3], left[2]),
     };
   }
+  if (ring[next].measured) ring[next] = {...ring[next], measured: undefined};
   ring.splice(index + 1, 0, vertex);
   return {
     shape: {

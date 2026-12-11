@@ -490,6 +490,13 @@ async function checkConstructionViewports(browser, origin) {
   }
 }
 
+function vertexScreenRadius(vertex) {
+  return vertex.evaluate(el => {
+    const matrix = el.getScreenCTM();
+    return el.r.baseVal.value * Math.hypot(matrix.a, matrix.b);
+  });
+}
+
 async function checkEmptyScene(page) {
   const button = (name) => page.getByRole('button', {name, exact: true});
   const rows = page.getByRole('treeitem');
@@ -541,6 +548,10 @@ async function checkEmptyScene(page) {
   await customTab.click();
   await expect(sketch.locator('circle')).toHaveCount(4);
   await custom.getByRole('button', {name: 'Close contour', exact: true}).click();
+  const customVertex = custom.locator('.panel-anchor').first();
+  await expect.poll(() => vertexScreenRadius(customVertex)).toBeCloseTo(4.5);
+  await custom.getByRole('button', {name: 'Zoom in', exact: true}).click();
+  await expect.poll(() => vertexScreenRadius(customVertex)).toBeCloseTo(4.5);
   await custom.getByLabel('Fillet corner', {exact: true}).check();
   await createPanel.click();
   await expect(rows).toHaveCount(1);
@@ -1265,7 +1276,8 @@ try {
   await expect(field('Shape X (mm)')).toBeDisabled();
   await expect(page.locator('.shape-transforms')).toHaveCount(0);
   await button('Edit points').click();
-  await expect(page.locator('.panel-anchor').first()).toBeVisible();
+  const designVertex = page.locator('.panel-anchor').first();
+  await expect.poll(() => vertexScreenRadius(designVertex)).toBeCloseTo(4.5);
   await expect(field('Fillet corner')).toBeEnabled();
   await expect(field('Shape X (mm)')).toBeDisabled();
   await button('Edit points').click();
