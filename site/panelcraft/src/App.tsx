@@ -20,7 +20,8 @@ import type {PanelSide} from './panelInlays';
 import {faceDirections, outwardFace} from './veneerFaces';
 import {SplitEditor} from './SplitEditor';
 import {copyPart, detachProfile} from './profiles';
-import {includeMembers, deletionBlock, deletePart, moveScenePart, type TreeDestination} from './sceneParts';
+import {copyAssembly, includeMembers, deletionBlock, deletePart, linkedAssemblyMembers, moveScenePart, syncLinkedAssemblies, type TreeDestination} from './sceneParts';
+import {assemblyCopyPosition} from './assemblyPlacement';
 import {editableShapes, validDesign, type PanelShape} from './panelDesign';
 import {lazy, Suspense, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -343,9 +344,10 @@ function ViewportDesignDrawing({project, scene, id, preview, side, onPreview, dr
     const piece = scene.byId.get(id)!;
     const design = editableShapes(piece.part, outline(piece.part, piece.span))
       .map(shape => shape.id === draft.id ? draft : shape);
-    return compile({...project, parts: project.parts.map(part => part.id === id
+    const preview = syncLinkedAssemblies({...project, parts: project.parts.map(part => part.id === id
       ? {...part, design, orderedDesign: true, marks: undefined}
       : part)});
+    return preview ? compile(preview) : scene;
   }, [project, scene, id, draft]);
   const jointGuides = useMemo(() => {
     const part = model.byId.get(id)!;
@@ -504,6 +506,10 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     visible.find((q) => q.id === selected) ?? visible[0] ?? model.byId.get(scope ?? '')?.part;
   const panels = project.parts.filter((q) => q.kind === 'panel' || q.kind === 'shelf');
   const panel = visiblePart;
+  const linkedMembers = useMemo(() => linkedAssemblyMembers(project), [project.parts]);
+  const linkedSource = linkedMembers.get(panel?.id ?? '');
+  const blockedDestination = (id: string | null | undefined) =>
+    !!id && (linkedMembers.has(id) || !!project.parts.find(part => part.id === id)?.assemblyLink);
   // The overlap tree can place a panel under an assembly even when its
   // organizational owner is elsewhere. Create next to the selected part in
   // that tree. An assembly opened for editing remains its own workspace.
@@ -522,7 +528,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   const profileSource = model.byId.get(panel?.profileSource ?? '')?.part;
   const selectedPiece = model.byId.get(panel?.id ?? '');
   const selectedId = selectedPiece?.part.id;
-  const wallHeight = useMemo(() => selectedId ? assemblyHeight(model, selectedId) : undefined, [model, selectedId]);
+  const wallHeight = useMemo(() => selectedId && !linkedSource && !panel?.assemblyLink
+    ? assemblyHeight(model, selectedId) : undefined, [model, selectedId, linkedSource, panel?.assemblyLink]);
   const panelCurves = panelBends(selectedPiece?.part.bend);
   const curveIndex = activeCurve.id === selectedPiece?.part.id ? Math.min(activeCurve.index, Math.max(0, panelCurves.length - 1)) : 0;
   const outward = useMemo(() => selectedPiece && outwardFace(selectedPiece, model), [model,selectedPiece]);
@@ -546,7 +553,11 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     redo.current = [];
   }
   function change(next: Project) {
-    const updated = syncAssemblyOwners(next);
+    const updated = syncLinkedAssemblies(syncAssemblyOwners(next));
+    if (!updated) {
+      setMessage('This edit cannot be applied to all linked assemblies.');
+      return live.current;
+    }
     remember(live.current);
     apply(updated);
     setMessage('');
@@ -585,6 +596,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
 
   const actions = {
     selected: selectedPiece?.part.id ?? '',
+    editLocked: !!linkedSource,
     scope,
     placing: placing || pickingGlue,
     pickingGlue,
@@ -627,7 +639,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     onTransform: (id: string, fields: AssemblyEdit, gesture: boolean) => {
       const before = live.current;
       const part = before.parts.find((q) => q.id === id);
-      if (!part) return;
+      if (!part || linkedMembers.has(id)) return;
       const source = automatic && fields.pose && !part.pose ? freePosition(part, model) : part;
       const updated = {...source, ...fields};
       if (
@@ -654,7 +666,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       const next = {...before, parts};
       if (gesture) {
         dragStart.current ??= before;
-        apply(next);
+        const updated = syncLinkedAssemblies(next);
+        if (updated) apply(updated);
       } else change(next);
     },
     onFinish: (commit: boolean) => {
@@ -677,12 +690,14 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     input?.select();
   }
   function resizeWalls(ids: Set<string>, value: number, gesture = false) {
+    if ([...ids].some(id => linkedMembers.has(id))) return;
     const before = live.current;
     const next = resizeAssemblyHeight(gesture ? dragStart.current ?? before : before, ids, value);
     if (next === before) return;
     if (gesture) {
       dragStart.current ??= before;
-      apply(next);
+      const updated = syncLinkedAssemblies(next);
+      if (updated) apply(updated);
     } else change(next);
   }
   const sceneViews = (
@@ -690,6 +705,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       viewports={viewports}
       constructionActions={constructionActions}
       renderDesign={(onPreview, fitRevision, snap) => {
+        if (linkedSource) return <p className="scene-hint viewport-empty">{t('Edit the source part to update this linked assembly.')}</p>;
         if (!panel || (panel.kind !== 'panel' && panel.kind !== 'shelf'))
           return <p className="scene-hint viewport-empty">{t('Select a panel to edit its design.')}</p>;
         const designPiece = model.byId.get(profileSource?.id ?? panel.id)!;
@@ -710,8 +726,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       wallHeight={wallHeight}
       project={project}
       onWalls={(next, id) => {
-        change(next);
-        select(id);
+        if (change(next).parts.some(part => part.id === id)) select(id);
       }}
       onHeight={resizeWalls}
       curveIndex={curveIndex}
@@ -865,14 +880,15 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     </label>
   );
   function sceneCreateActions(showJoin = false, joinDisabled = false) {
+    const disabled = project.parts.length >= 60 || blockedDestination(creationScope);
     return (
       <div className="scene-create-actions" role="group" aria-label={t('Parts')}>
         <ProjectButton icon="addPart" label={t('Add Part')}
-          disabled={project.parts.length >= 60} onClick={() => setPicking('add')} />
+          disabled={disabled} onClick={() => setPicking('add')} />
         <ProjectButton icon="addAssembly" label={t('Add Assembly')}
-          disabled={project.parts.length >= 60} onClick={newAssembly} />
+          disabled={disabled} onClick={newAssembly} />
         <ProjectButton icon="addPlaceholder" label={t('Add placeholder')}
-          disabled={project.parts.length >= 60} onClick={() => setPicking('placeholder')} />
+          disabled={disabled} onClick={() => setPicking('placeholder')} />
         {showJoin && <button type="button" disabled={joinDisabled}
           title={t('Join two parts or assemblies. Ctrl-click or Cmd-click to select a second part.')}
           onClick={() => setJoining(true)}>{t('Join')}</button>}
@@ -909,8 +925,11 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     p = piece.part;
   const assembly = p.kind === 'assembly',
     emptyScope = visible.length === 0;
+  const assemblyMembers = assembly ? includeMembers(project.parts, [p.id]) : undefined;
+  const copyExceedsLimit = project.parts.length + (assemblyMembers?.size ?? 1) > 60;
   const children = descendants(project.parts, p.id);
   function edit(changes: Partial<Part>) {
+    if (linkedSource) return;
     if (changes.pose && (Math.abs(changes.pose.z) > 600 ||
       Math.abs(changes.u ?? p.u) > 600 || Math.abs(changes.v ?? p.v) > 600)) return;
     if (changes.thickness !== undefined && p.protrusion !== undefined && changes.thickness < p.protrusion)
@@ -1013,6 +1032,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   function enterAssembly(id: string) {
     if (step === 'Cut layout') switchStep('Construction');
     const part = model.byId.get(id)!.part;
+    if (linkedMembers.has(id) && isPlaceholder(part)) return;
     if (isPlaceholder(part)) {
       if (part.fastener) return;
       openScope(part.owner, id);
@@ -1020,6 +1040,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     } else openScope(id);
   }
   function removeScenePart(part: Part) {
+    if (linkedMembers.has(part.id)) return;
     const next = deletePart(project, part);
     if (next === project) return;
     change(next);
@@ -1028,6 +1049,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     }
   }
   function withParent(current: Scene['pieces'][number], parent: string | null) {
+    if (blockedDestination(parent)) return;
     if (parent && descendants(project.parts, current.part.id).has(parent)) return;
     if (positionParent(current.part) === parent) return current.part;
     const frame = model.byId.get(parent ?? '');
@@ -1043,6 +1065,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     };
   }
   function moveTreePart(id: string, destination: TreeDestination) {
+    if (linkedMembers.has(id) || blockedDestination(destination.parent ?? destination.owner)) return;
     let next: Project;
     if (automatic && destination.parent !== undefined) {
       const moving = model.byId.get(id);
@@ -1084,7 +1107,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     if (project.parts.length >= 60) return;
     const part = {...configured, parent: creationScope, owner: creationScope, pose: {z: 0, tiltX: 0, tiltY: 0}};
     if (!creationScope && base) part.u = Math.min(600, base.u + (base.width + part.width) / 2 + 5);
-    change({...project, parts: [...project.parts, part]});
+    if (change({...project, parts: [...project.parts, part]}) === project) return;
     if (scope !== creationScope) openScope(creationScope, part.id);
     else select(part.id);
   }
@@ -1095,7 +1118,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     let name = generic;
     for (let suffix = 2; names.has(name); suffix++) name = generic + ' ' + suffix;
     const group = makeAssembly(name, creationScope);
-    change({...project, parts: [...project.parts, group]});
+    if (change({...project, parts: [...project.parts, group]}) === project) return;
     openScope(group.id, group.id);
   }
   const placeholder = isPlaceholder(p);
@@ -1117,10 +1140,10 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
 
   const mount = p.parent ? model.byId.get(p.parent)! : undefined;
   function canParent(target: Part) {
-    return !isPlaceholder(target) && !children.has(target.id);
+    return !blockedDestination(target.id) && !isPlaceholder(target) && !children.has(target.id);
   }
   function canMount(target: Part) {
-    if (isPlaceholder(target) || children.has(target.id)) return false;
+    if (blockedDestination(target.id) || isPlaceholder(target) || children.has(target.id)) return false;
     if (target.kind === 'assembly' ? assembly || target.id !== scope : target.owner !== scope) return false;
     const branch = project.parts.filter((q) => q.kind === 'shelf' && q.opposite && children.has(q.opposite));
     return branch.every((q) => !descendants(project.parts, q.id).has(target.id));
@@ -1169,15 +1192,23 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
         : Math.min(300, i * 15);
       return q;
     });
-    change({...project, parts: [...project.parts, ...added]});
+    if (change({...project, parts: [...project.parts, ...added]}) === project) return;
     if (!base) setStep('Construction');
     if (!base || scope !== creationScope) openScope(creationScope, added[0].id);
     else select(added[0].id);
   }
   function duplicate(linked = false) {
+    if (copyExceedsLimit) return;
     const name = linked ? t('{name} clone', {name: t(p.name)}) : t(p.name) + ' ' + t('copy');
+    if (assemblyMembers) {
+      const copy = copyAssembly(project, p, assemblyMembers, name, linked, assemblyCopyPosition(model, p));
+      if (change(copy.project) === project) return;
+      if (p.owner === scope) select(copy.root);
+      else openScope(p.owner, copy.root);
+      return;
+    }
     const copy = copyPart(project, selectedPanel, name, linked);
-    change({...project, parts: [...project.parts, copy]});
+    if (change({...project, parts: [...project.parts, copy]}) === project) return;
     select(copy.id);
   }
   function number(
@@ -1330,7 +1361,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                           onClick={() => {
                             select(item.id);
                             setCutSelection({id: item.id, section: item.section});
-                            setSplitting(true);
+                            if (!linkedMembers.has(item.id)) setSplitting(true);
                           }}
                         >
                           {t(model.byId.get(item.id)!.part.name)}
@@ -1357,12 +1388,25 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   hidden={hiddenMembers}
                   isolated={isolated}
                   onToggleVisibility={toggleVisibility}
-                  deletionBlock={(part) => deletionBlock(project, part)}
+                  linkedMembers={linkedMembers}
+                  deletionBlock={(part) => linkedMembers.has(part.id)
+                    ? 'Edit the source part to update this linked assembly.' : deletionBlock(project, part)}
                   onDelete={removeScenePart}
                   onMove={moveTreePart}
                 />
                 {emptyScope && <p>{t('Add a shape or create a nested assembly here.')}</p>}
               </SidebarSection>
+              {linkedSource && (
+                <SidebarSection title="Properties" initiallyOpen>
+                  <p>{t('Edit the source part to update this linked assembly.')}</p>
+                  <button onClick={() => {
+                    switchStep('Construction');
+                    const source = project.parts.find(part => part.id === linkedSource);
+                    if (source) openScope(source.owner, source.id);
+                  }}>{t('Select source part')}</button>
+                </SidebarSection>
+              )}
+              {!linkedSource && <>
               {assembly && !automatic && step === 'Construction' && (
                 <SidebarSection title="Attachment">
                   <label>
@@ -1467,6 +1511,10 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                     <span>{t('Name')}</span>
                     <input value={p.name} maxLength={100} onChange={(e) => edit({name: e.target.value})} />
                   </label>
+                  {p.assemblyLink && <button onClick={() => {
+                    const source = project.parts.find(part => part.id === p.assemblyLink!.source);
+                    if (source) openScope(source.owner, source.id);
+                  }}>{t('Select source assembly')}</button>}
                   {wallHeight && (
                     <div ref={wallHeightField}>
                       <NumberField label={t('Wall height (mm)')} value={wallHeight.height}
@@ -1562,7 +1610,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   </>}
                 </JointControls>
               )}
-              {step === 'Construction' && !assembly && (
+              {step === 'Construction' && (
                 <SidebarSection title="Actions">
                   <div className="scene-fields">
                     {p.kind === 'cylinder' && !p.fastener && buttonSupport && (
@@ -1580,25 +1628,25 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                     {placeholder && !p.fastener && (
                       <button onClick={() => enterAssembly(p.id)}>{t('Edit placeholder')}</button>
                     )}
-                    {!automatic && !placeholder && <button onClick={() => setJointEditor(true)}>{t('Edit joints')}</button>}
-                    {!placeholder && (
+                    {!assembly && !automatic && !placeholder && <button onClick={() => setJointEditor(true)}>{t('Edit joints')}</button>}
+                    {!assembly && !placeholder && (
                       <button onClick={() => setBending(true)}>
                         {t(p.bend ? 'Edit bend…' : 'Bend panel…')}
                       </button>
                     )}
-                    {!placeholder && <button onClick={() => setSplitting(true)}>{t('Split panel…')}</button>}
-                    {(automatic || p.parent || placeholder) && !p.layer && (
-                      <button disabled={project.parts.length >= 60} onClick={() => duplicate()}>
-                        {t('Duplicate part')}
+                    {!assembly && !placeholder && <button onClick={() => setSplitting(true)}>{t('Split panel…')}</button>}
+                    {(assembly || automatic || p.parent || placeholder) && !p.layer && (
+                      <button disabled={copyExceedsLimit} onClick={() => duplicate()}>
+                        {t(assembly ? 'Duplicate assembly' : 'Duplicate part')}
                       </button>
                     )}
                     {!placeholder && (
-                      <button disabled={project.parts.length >= 60} onClick={() => duplicate(true)}>
+                      <button disabled={copyExceedsLimit} onClick={() => duplicate(true)}>
                         {t('Create linked clone')}
                       </button>
                     )}
                   </div>
-                  <div className="scene-fields" ref={setConstructionActions} />
+                  {!assembly && <div className="scene-fields" ref={setConstructionActions} />}
                 </SidebarSection>
               )}
               {step === 'Construction' && freeTransform && (
@@ -1799,6 +1847,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
               {step !== 'Cut layout' && placeholder && !p.fastener && (
                 <ScrewMountEditor key={p.id} board={p} update={(screwMount) => edit({screwMount})} />
               )}
+              </>}
               {!!model.issues.length && (
                 <SidebarSection title="Check fit" summary={model.issues.length}>
                   {model.issues.map((q, i) => (
@@ -1819,7 +1868,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
               {step === 'Cut layout' && (
                 <SidebarSection title="Cut sheets">
                   <button onClick={() => setShowTests(true)}>{t('Joint fit test…')}</button>
-                  {!assembly && !placeholder && (
+                  {!linkedSource && !assembly && !placeholder && (
                     <button onClick={() => setSplitting(true)}>{t('Split panel…')}</button>
                   )}
                   {cutPiece && split && !split.error && (
@@ -1923,7 +1972,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   )}
                 </SidebarSection>
               )}
-              {step === 'Construction' && !assembly && !placeholder && (
+              {step === 'Construction' && !linkedSource && !assembly && !placeholder && (
                 <SidebarSection title="Veneer">
                   <div className="veneer-face-actions">
                     {(['front', 'back'] as const).map((side) => {

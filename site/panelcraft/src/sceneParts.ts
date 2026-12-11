@@ -1,6 +1,7 @@
 import {detachProfile} from './profiles';
 import {arrangeLayers, orderedLayers} from './layers';
 import {cabinetBase, descendants, positionParent, type Part, type Project} from './model';
+import {pairKey} from './joinery';
 
 // Ownership defines tree membership. A panel mounted on a wall can belong to a different assembly.
 export function includeMembers(parts: Part[], ids: Iterable<string>): Set<string> {
@@ -9,6 +10,155 @@ export function includeMembers(parts: Part[], ids: Iterable<string>): Set<string
     for (const part of parts) if (part.owner === id) members.add(part.id);
   }
   return members;
+}
+
+function assemblyIds(parts: Part[], retained = new Map<string, string>()) {
+  // Overlap joints use ID order to select the first side of a joint.
+  const missing = parts.map(part => part.id).filter(id => !retained.has(id)).sort((a, b) => a.localeCompare(b));
+  const ids = missing.map(() => crypto.randomUUID()).sort((a, b) => a.localeCompare(b));
+  return new Map([...retained, ...missing.map((id, i) => [id, ids[i]] as const)]);
+}
+
+function remapMember(part: Part, ids: Map<string, string>): Part {
+  const remap = (id: string | null) => id === null ? null : ids.get(id) ?? id;
+  return {
+    ...part,
+    id: ids.get(part.id)!,
+    owner: remap(part.owner),
+    parent: remap(part.parent),
+    freePlane: part.freePlane === undefined ? undefined : remap(part.freePlane),
+    opposite: remap(part.opposite),
+    profileSource: part.profileSource ? ids.get(part.profileSource) ?? part.profileSource : undefined,
+    assemblyLink: undefined,
+  };
+}
+
+function copyAssemblyConnections(project: Project, ids: Map<string, string>, oldMembers = new Set<string>()): Project {
+  const isInternal = (a: string, b: string) => oldMembers.has(a) && oldMembers.has(b);
+  const existing = new Set(project.parts.map(part => part.id));
+  const keep = (a: string, b: string) => existing.has(a) && existing.has(b) && !isInternal(a, b);
+  const copyPairs = <K extends string, T extends Record<K, string>>(records: T[] | undefined, first: K, second: K) =>
+    records?.filter(record => keep(record[first], record[second])).concat(records.flatMap(record => {
+      const a = ids.get(record[first]);
+      const b = ids.get(record[second]);
+      return a && b ? [{...record, [first]: a, [second]: b}] : [];
+    }));
+  const overlapOverrides: Project['overlapOverrides'] = project.overlapOverrides && {};
+  if (overlapOverrides && project.overlapOverrides) {
+    for (const [key, settings] of Object.entries(project.overlapOverrides)) {
+      const [a, b]: string[] = JSON.parse(key);
+      if (keep(a, b)) overlapOverrides[key] = settings;
+      const first = ids.get(a), second = ids.get(b);
+      if (first && second) overlapOverrides[pairKey(first, second)] = settings;
+    }
+  }
+  return {
+    ...project,
+    overlapOverrides,
+    faceGlues: copyPairs(project.faceGlues, 'source', 'target'),
+    edgeJoints: copyPairs(project.edgeJoints, 'wall', 'receiver'),
+    joints: copyPairs(project.joints, 'a', 'b'),
+    veneerCovers: copyPairs(project.veneerCovers, 'source', 'panel'),
+  };
+}
+
+export function copyAssembly(
+  project: Project, assembly: Part, members: Set<string>, name: string, linked: boolean,
+  position: Pick<Part, 'u' | 'v' | 'pose'>
+) {
+  const branch = project.parts.filter(part => members.has(part.id));
+  const ids = assemblyIds(branch);
+  const root = ids.get(assembly.id)!;
+  const source = assembly.assemblyLink?.source ?? assembly.id;
+  const sourceMembers = assembly.assemblyLink
+    ? Object.entries(assembly.assemblyLink.members).map(([original, instance]) => [original, ids.get(instance)!] as const)
+    : [...ids].filter(([id]) => id !== assembly.id);
+  const copies = branch.map(part => {
+    const snapshot = !linked && part.profileSource && !ids.has(part.profileSource) ? detachProfile(project, part) : part;
+    const copy = remapMember(snapshot, ids);
+    if (part.id !== assembly.id) return copy;
+    return {
+      ...copy,
+      ...position,
+      name: name.slice(0, 100),
+      assemblyLink: linked ? {source, members: Object.fromEntries(sourceMembers)} : undefined,
+    };
+  });
+  return {project: copyAssemblyConnections({...project, parts: [...project.parts, ...copies]}, ids), root};
+}
+
+export function linkedAssemblyMembers(project: Project) {
+  const sources = new Map<string, string>();
+  for (const part of project.parts) {
+    if (!part.assemblyLink) continue;
+    for (const [source, id] of Object.entries(part.assemblyLink.members)) sources.set(id, source);
+  }
+  return sources;
+}
+
+export function validAssemblyLinks(project: Project) {
+  const byId = new Map(project.parts.map(part => [part.id, part]));
+  const instances = new Set<string>();
+  for (const part of project.parts) {
+    const link = part.assemblyLink;
+    if (link === undefined) continue;
+    if (part.kind !== 'assembly' || !link || typeof link.source !== 'string' ||
+      byId.get(link.source)?.kind !== 'assembly' || part.id === link.source ||
+      !link.members || typeof link.members !== 'object' || Array.isArray(link.members)) return false;
+    const sourceBranch = includeMembers(project.parts, [link.source]);
+    const instanceBranch = includeMembers(project.parts, [part.id]);
+    if (sourceBranch.has(part.id) || instanceBranch.has(link.source)) return false;
+    for (const [source, instance] of Object.entries(link.members)) {
+      if (source === link.source || instance === part.id || !sourceBranch.has(source) || !instanceBranch.has(instance) ||
+        byId.get(source)?.kind !== byId.get(instance)?.kind || byId.get(instance)?.assemblyLink || instances.has(instance))
+        return false;
+      instances.add(instance);
+    }
+  }
+  return project.parts.every(part => !part.assemblyLink || !instances.has(part.assemblyLink.source));
+}
+
+export function syncLinkedAssemblies(project: Project): Project | undefined {
+  let next = project;
+  const pending = new Set(project.parts.filter(part => part.assemblyLink).map(part => part.id));
+  while (pending.size) {
+    // Update linked subassemblies before copying a source branch that contains them.
+    const ready = next.parts.find(part => {
+      if (!pending.has(part.id)) return false;
+      const branch = includeMembers(next.parts, [part.assemblyLink!.source]);
+      return ![...branch].some(id => pending.has(id));
+    });
+    if (!ready) return;
+    pending.delete(ready.id);
+    const link = ready.assemblyLink!;
+    const source = next.parts.find(part => part.id === link.source);
+    if (!source) {
+      next = {...next, parts: next.parts.map(part => part === ready ? {...part, assemblyLink: undefined} : part)};
+      continue;
+    }
+    const branch = includeMembers(next.parts, [source.id]);
+    const oldMembers = new Set(Object.values(link.members));
+    const retained = new Map(Object.entries(link.members).filter(([id]) => branch.has(id)));
+    const definition = next.parts.filter(part => part.id !== source.id && branch.has(part.id));
+    const ids = assemblyIds(definition, retained);
+    const kept = new Set(retained.values());
+    const removed = new Set([...oldMembers].filter(id => !kept.has(id)));
+    // A part outside the instance may still be mounted on a member that was removed.
+    if (next.parts.some(part => !oldMembers.has(part.id) &&
+      [part.parent, part.freePlane, part.opposite].some(id => id && removed.has(id)))) return;
+    const instanceLink = {source: source.id, members: Object.fromEntries(ids)};
+    ids.set(source.id, ready.id);
+    const copies = definition.map(part => remapMember(part, ids));
+    const parts = next.parts.flatMap(part => part === ready ? [{...ready, assemblyLink: instanceLink}, ...copies]
+      : oldMembers.has(part.id) ? [] : [part]);
+    if (parts.length > 60) return;
+    next = copyAssemblyConnections({...next, parts}, ids, new Set([ready.id, ...oldMembers]));
+    // Panel clones made from a removed member keep their last authored design.
+    next.parts = next.parts.map(part => part.profileSource && removed.has(part.profileSource)
+      ? detachProfile(project, part)
+      : part);
+  }
+  return next;
 }
 
 export function deletionBlock(project: Project, part: Part) {

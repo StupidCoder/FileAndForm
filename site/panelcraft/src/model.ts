@@ -2,6 +2,7 @@ import {glueScore, validFaceGlues, type FaceGlue} from './faceGlue';
 import {groundFrame, poseRotation} from './position';
 import {exposedFaces, overlapJoints, removeCutSlivers} from './overlapJoints';
 import {edgePattern, validEdgeJoints, type EdgeJoint} from './edgeJoints';
+import {syncLinkedAssemblies, validAssemblyLinks} from './sceneParts';
 import {
   panelBends,
   type FaceCorrection,
@@ -163,6 +164,7 @@ export interface Part {
   inlayOrigins?: Partial<Record<'front' | 'back', {x: number; y: number}>>;
   seams?: PuzzleSeam[];
   profileSource?: string;
+  assemblyLink?: {source: string; members: Record<string, string>};
   stack?: StackPattern;
   layer?: PanelLayer;
   screwMount?: ScrewMount;
@@ -888,7 +890,11 @@ export function readProject(text: string): Project {
         throw Error('Invalid scene file.');
     } else if (q.opposite !== null) throw Error('Invalid scene file.');
   }
-  return syncAssemblyOwners(migrateStockFits(p));
+  const project = syncAssemblyOwners(migrateStockFits(p));
+  if (!validAssemblyLinks(project)) throw Error('Invalid scene file.');
+  const synced = syncLinkedAssemblies(project);
+  if (!synced) throw Error('Invalid scene file.');
+  return synced;
 }
 
 export function outline(p: Part, span?: number) {

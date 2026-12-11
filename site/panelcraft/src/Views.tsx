@@ -40,6 +40,7 @@ type Placement = {parent: string; u: number; v: number; face: 1 | -1};
 type Actions = {
   selected: string;
   inspectOnly?: boolean;
+  editLocked?: boolean;
   joinTarget?: string;
   onSelectJoinTarget?: (id: string) => void;
   axisTool?: AxisTool;
@@ -468,6 +469,7 @@ function ViewPane({
       if (
         !piece ||
         actions.inspectOnly ||
+        actions.editLocked ||
         actions.locked ||
         actions.previewWalls ||
         actions.placing ||
@@ -1400,6 +1402,7 @@ export function Views({
   const [splitAt, setSplitAt] = useState(50);
   const eligible =
     selectedPiece &&
+    !actions.editLocked &&
     !!selectedPiece.designPaths.length &&
     ['panel', 'shelf'].includes(selectedPiece.part.kind) &&
     !selectedPiece.part.layer &&

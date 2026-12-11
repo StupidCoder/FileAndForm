@@ -15,6 +15,7 @@ interface Props {
   onSelect: (part: Part) => void;
   hidden: Set<string>;
   isolated: string | null;
+  linkedMembers: Map<string, string>;
   onToggleVisibility: (part: Part) => void;
   deletionBlock: (part: Part) => string | undefined;
   onDelete: (part: Part) => void;
@@ -32,6 +33,7 @@ export function PartsTree({
   onOpen,
   hidden,
   isolated,
+  linkedMembers,
   onToggleVisibility,
   deletionBlock,
   onDelete,
@@ -52,6 +54,10 @@ export function PartsTree({
     const inside = part && (part.kind === 'assembly' || (hierarchy && part.kind === 'panel')) && y >= 0.25 && y <= 0.75;
     const after = part && !inside && y >= 0.5;
     const parent = inside ? part.id : parentOf(part);
+    if (parent && (linkedMembers.has(parent) || parts.find(p => p.id === parent)?.assemblyLink)) {
+      setIndicator('');
+      return;
+    }
     const siblings = parts.filter(p => parentOf(p) === parent && p.id !== dragged);
     const destination: TreeDestination = {
       owner: inside ? part.id : (part?.owner ?? null),
@@ -185,8 +191,9 @@ export function PartsTree({
             <button
               type="button"
               role="treeitem"
-              draggable
-              title={t(hierarchy ? 'Drag onto a panel or assembly to make it the parent.' :
+              draggable={!linkedMembers.has(part.id)}
+              title={t(linkedMembers.has(part.id) ? 'Edit the source part to update this linked assembly.'
+                : hierarchy ? 'Drag onto a panel or assembly to make it the parent.' :
                 'Drag between parts to reorder, or onto an assembly to move inside.')}
               onDragStart={(e) => {
                 e.dataTransfer.effectAllowed = 'move';

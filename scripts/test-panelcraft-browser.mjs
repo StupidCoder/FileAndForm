@@ -616,7 +616,9 @@ async function checkEmptyScene(page) {
   assert.deepEqual(await top.boundingBox(), before);
   await page.mouse.up();
   await page.locator('input[type=file]').setInputFiles(emptyFile);
-  await expect(button('Add Part')).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() =>
+    JSON.parse(localStorage.getItem('fileandform.panelcraft.v1')).parts.length)).toBe(0);
   await page.reload();
   await expect(rows).toHaveCount(0);
   await selectSceneView(page, 'Four views');

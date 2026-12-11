@@ -1,9 +1,80 @@
 import {describe, expect, it} from 'vitest';
-import {compile, example, makeAssembly, readProject} from './model';
+import {rect} from '../../cutcharm/src/geometry';
+import {compile, example, makeAssembly, makePart, makePlaceholder, readProject, type Project} from './model';
+import {assemblyCopyPosition} from './assemblyPlacement';
+import {pairKey} from './joinery';
 import {orderedLayers} from './layers';
-import {deletePart, deletionBlock, includeMembers, moveScenePart} from './sceneParts';
+import {copyAssembly, deletePart, deletionBlock, includeMembers, moveScenePart, syncLinkedAssemblies} from './sceneParts';
 
 describe('Scene tree actions', () => {
+  it('keeps linked assembly contents and joint settings in sync with their source', () => {
+    const pose = {z: 0, tiltX: 0, tiltY: 0};
+    const group = {...makeAssembly('Group', null), pose, angle: 30};
+    const nested = {...makeAssembly('Nested', group.id, group.id), pose, u: 12};
+    const panel = {...makePart('Panel', [rect(0, 0, 10, 10)], 20, 20, nested.id), owner: nested.id, pose};
+    const lid = {...panel, id: 'lid', name: 'Lid', pose: {...pose, z: 3}, profileSource: panel.id};
+    const screw = {...makePlaceholder('screw', panel.id), owner: nested.id, pose, cutPanels: true};
+    const outside = makePart('Outside', [rect(0, 0, 10, 10)], 20, 20, null);
+    const project: Project = {
+      version: 1, joinery: 'overlap', stockFits: [],
+      parts: [group, nested, panel, lid, screw, outside],
+      faceGlues: [{source: lid.id, sourceFace: -1, target: panel.id, targetFace: 1}],
+      veneerCovers: [{panel: panel.id, source: screw.id, opening: 0, side: 'back'}],
+      overlapOverrides: {[pairKey(panel.id, lid.id)]: {flip: true, pitch: 8},
+        [pairKey(panel.id, outside.id)]: {disabled: true}},
+    };
+    const compiled = compile(project);
+    const position = assemblyCopyPosition(compiled, group);
+    for (const linked of [false, true]) {
+      const {project: copied, root} = copyAssembly(project, group, includeMembers(project.parts, [group.id]),
+        linked ? 'Group clone' : 'Group copy', linked, position);
+      const validated = readProject(JSON.stringify(copied));
+      const [copyRoot, copyNested, copyPanel, copyLid, copyScrew] = validated.parts.slice(project.parts.length);
+      expect(copyRoot.id).toBe(root);
+      expect(Math.hypot(copyRoot.u - group.u, copyRoot.v - group.v)).toBeGreaterThan(20);
+      expect(copyNested.parent).toBe(root);
+      expect(copyPanel.parent).toBe(copyNested.id);
+      expect(copyScrew.parent).toBe(copyPanel.id);
+      expect(copyPanel.profileSource).toBeUndefined();
+      expect(copyLid.profileSource).toBe(copyPanel.id);
+      expect(copyScrew.profileSource).toBeUndefined();
+      expect(validated.faceGlues?.[1]).toMatchObject({source: copyLid.id, target: copyPanel.id});
+      expect(validated.veneerCovers?.[1]).toMatchObject({source: copyScrew.id, panel: copyPanel.id});
+      expect(validated.overlapOverrides?.[pairKey(copyPanel.id, copyLid.id)]).toEqual({flip: true, pitch: 8});
+      expect(validated.overlapOverrides?.[pairKey(copyPanel.id, outside.id)]).toBeUndefined();
+      const newMember = {...makePart('New panel', panel.paths, 20, 20, nested.id), owner: nested.id, pose, u: 40};
+      const movedRoot = {...copyRoot, u: copyRoot.u + 30};
+      const modified = {
+        ...validated,
+        parts: [...validated.parts.map(p => p.id === panel.id
+          ? {...p, width: 24, u: 7, angle: 22, thickness: 4} : p.id === root ? movedRoot : p), newMember],
+        overlapOverrides: {...validated.overlapOverrides, [pairKey(panel.id, lid.id)]: {flip: true, pitch: 10}},
+        faceGlues: validated.faceGlues?.filter(glue => glue.source !== lid.id),
+      };
+      const updated = syncLinkedAssemblies(modified)!;
+      const reopened = readProject(JSON.stringify(updated));
+      expect(reopened.parts.find(p => p.id === root)?.u).toBe(movedRoot.u);
+      expect(reopened.parts.some(p => p.name === newMember.name && p.owner === copyNested.id)).toBe(linked);
+      expect(reopened.parts.find(p => p.id === copyPanel.id)).toMatchObject({
+        u: linked ? 7 : panel.u, angle: linked ? 22 : panel.angle, thickness: linked ? 4 : panel.thickness,
+      });
+      expect(reopened.overlapOverrides?.[pairKey(copyPanel.id, copyLid.id)]?.pitch).toBe(linked ? 10 : 8);
+      expect(reopened.faceGlues?.some(glue => glue.source === copyLid.id)).toBe(!linked);
+      const scene = compile(reopened);
+      expect(scene.byId.get(copyPanel.id)?.part.width).toBe(linked ? 24 : 20);
+      expect(scene.byId.get(copyLid.id)?.part.width).toBe(linked ? 24 : 20);
+      const originalWorld = scene.byId.get(panel.id)!.world.elements;
+      const copiedWorld = scene.byId.get(copyPanel.id)!.world.elements;
+      if (linked) {
+        expect(copiedWorld[12] - originalWorld[12]).toBeCloseTo(movedRoot.u - group.u);
+        expect(copiedWorld[14] - originalWorld[14]).toBeCloseTo(movedRoot.v - group.v);
+        expect(copiedWorld.slice(0, 12)).toEqual(originalWorld.slice(0, 12));
+        const deleted = syncLinkedAssemblies(deletePart(reopened, lid))!;
+        expect(deleted.parts.some(p => p.id === copyLid.id)).toBe(false);
+      }
+    }
+  });
+
   it('hides owned descendants without hiding separate assemblies mounted on the same wall', () => {
     const {parts} = example('Nested cabinet');
     const id = (name: string) => parts.find((p) => p.name === name)!.id;

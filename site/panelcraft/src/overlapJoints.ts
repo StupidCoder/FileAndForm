@@ -6,6 +6,7 @@ import {alignTabToKerfs, fabricated, mountingContact, mountingFootprint, mountin
 import {stockAllowance} from './stockFits';
 import {solidSection} from './interference';
 import type {Piece, Project} from './model';
+import {linkedAssemblyMembers} from './sceneParts';
 
 type Span = [number, number];
 const tolerance = 0.005;
@@ -307,7 +308,13 @@ export function removeCutSlivers(paths: Paths) {
 }
 
 export function overlapJoints(project: Project, pieces: Piece[]) {
-  const panels = pieces.filter(p => fabricated(p.part)).sort((a, b) => a.part.id.localeCompare(b.part.id));
+  const sources = linkedAssemblyMembers(project);
+  const order = (id: string) => {
+    while (sources.has(id)) id = sources.get(id)!;
+    return id;
+  };
+  const panels = pieces.filter(p => fabricated(p.part)).sort((a, b) =>
+    order(a.part.id).localeCompare(order(b.part.id)) || a.part.id.localeCompare(b.part.id));
   const result: OverlapJoin[] = [];
   for (let i = 0; i < panels.length; i++) for (let j = i + 1; j < panels.length; j++) {
     const a = panels[i], b = panels[j];

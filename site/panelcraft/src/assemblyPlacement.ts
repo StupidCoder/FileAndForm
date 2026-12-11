@@ -55,6 +55,32 @@ function snapBounds(model: Scene, part: Part, hidden: Set<string>, toAxes: Matri
   return {moving, targets};
 }
 
+export function assemblyCopyPosition(model: Scene, part: Part): Pick<Part, 'u' | 'v' | 'pose'> {
+  const axes = mountingFrame(model, part).clone().invert();
+  const {moving, targets} = snapBounds(model, part, new Set(), axes);
+  const origin = new Vector3(part.u, part.v, part.pose?.z ?? 0);
+  const box = moving.isEmpty() ? new Box3(new Vector3(), new Vector3()) : moving;
+  const obstacles = [box, ...targets.map(target => target.box)];
+  const coordinates = part.pose ? (['x', 'y', 'z'] as const) : (['x', 'y'] as const);
+  const candidates = coordinates.flatMap(axis => obstacles.flatMap(obstacle => [
+    {axis, distance: obstacle.max[axis] - box.min[axis] + 5},
+    {axis, distance: obstacle.min[axis] - box.max[axis] - 5},
+  ]));
+  // Keep the new assembly on the same level whenever there is room.
+  candidates.sort((a, b) => Number(a.axis === 'z') - Number(b.axis === 'z') ||
+    Math.abs(a.distance) - Math.abs(b.distance));
+  const next = candidates.find(({axis, distance}) => {
+    if (Math.abs(origin[axis] + distance) > 600) return false;
+    const shift = new Vector3();
+    shift[axis] = distance;
+    const moved = box.clone().translate(shift);
+    return obstacles.every(obstacle => !moved.intersectsBox(obstacle));
+  });
+  if (next) origin[next.axis] += next.distance;
+  else origin.x = limitPosition(part.u + (part.u > 0 ? -5 : 5));
+  return {u: origin.x, v: origin.y, pose: part.pose && {...part.pose, z: origin.z}};
+}
+
 export function translationSnaps(
   model: Scene,
   part: Part,
