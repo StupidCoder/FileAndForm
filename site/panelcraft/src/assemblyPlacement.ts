@@ -1,6 +1,7 @@
 import {bendStations, divideEdge, foldFrame, foldedPoint} from './bends';
 import {Box3, Matrix4, Vector2, Vector3} from 'three';
 import {descendants, isPlaceholder, memberAtScope, positionParent, type Part, type Scene} from './model';
+import {flushEdgeSnaps, type FlushEdgeSnap} from './flushEdgeSnap';
 
 export function mountingFrame(model: Scene, part: Part) {
   const parent = model.byId.get(positionParent(part) ?? '');
@@ -87,9 +88,11 @@ export function translationSnaps(
   hidden: Set<string>,
   origin: Vector3,
   axis: string,
-  project: (point: Vector3) => Vector2
+  project: (point: Vector3) => Vector2,
+  cameraNormal?: Vector3,
 ) {
   const {moving, targets} = snapBounds(model, part, hidden, new Matrix4());
+  const flush = flushEdgeSnaps(model, part, hidden, origin, axis, project, cameraNormal);
   const axes = (['x', 'y', 'z'] as const).filter(key => axis.includes(key.toUpperCase()));
   const screenOrigin = project(origin.clone());
   const reach = axes.map(key => {
@@ -97,7 +100,9 @@ export function translationSnaps(
     unit[key]++;
     return Math.min(3, 7 / Math.max(0.001, project(unit).distanceTo(screenOrigin)));
   });
-  return (position: Vector3) => {
+  return (position: Vector3): {position: Vector3; name: string; flush?: FlushEdgeSnap['flush']} | undefined => {
+    const aligned = flush?.(position);
+    if (aligned) return aligned;
     if (moving.isEmpty()) return;
     const delta = position.clone().sub(origin);
     const closest: {key: 'x' | 'y' | 'z'; shift: number; score: number; name: string}[] = [];

@@ -10,6 +10,7 @@ import {linkedAssemblyMembers} from './sceneParts';
 
 type Span = [number, number];
 const tolerance = 0.005;
+const notchEndTolerance = 0.025;
 
 function spans(paths: Paths): Span[] {
   return components(paths).map(([outer]) => {
@@ -48,12 +49,24 @@ function section(piece: Piece, origin: Vector3, across: Vector3, along: Vector3,
   const left = slice(-half - tolerance), right = slice(half + tolerance);
   const contains = (intervals: ReturnType<typeof slice>, value: number) =>
     intervals.some(({y, h}) => value > y + tolerance && value < y + h - tolerance);
+  const hasMaterial = (intervals: ReturnType<typeof slice>, lo: number, hi: number) =>
+    intervals.some(({y, h}) => Math.min(y + h, hi) - Math.max(y, lo) > tolerance);
   return {
     full,
     interior: (value: number) => contains(left, value) && contains(right, value),
-    band(lo: number, hi: number, extra: number): Paths {
+    band(lo: number, hi: number, extra: number, cutEnds?: {start: boolean; end: boolean}): Paths {
       const w = Math.max(tolerance, half + extra);
-      return [solid(rect(-w, lo, 2 * w, hi - lo).map(p => ({
+      // Extend open notches across the outline so rounding an oblique cut
+      // cannot leave a hairline connecting the two sides of the notch.
+      const x0 = cutEnds && !hasMaterial(left, lo, hi) ? Math.min(-w, -half - tolerance) : -w;
+      const x1 = cutEnds && !hasMaterial(right, lo, hi) ? Math.max(w, half + tolerance) : w;
+      const clearAt = (Y: number) => !clipLines([[{X: x0, Y}, {X: x1, Y}]], profile).length;
+      // An almost flush end can leave a narrow spike against the next edge.
+      // Clear it only when the notch reaches the end of the joint and the
+      // profile ends within the tolerance across the full width of the cut.
+      const y0 = cutEnds?.start && clearAt(lo - notchEndTolerance) ? lo - notchEndTolerance : lo;
+      const y1 = cutEnds?.end && clearAt(hi + notchEndTolerance) ? hi + notchEndTolerance : hi;
+      return [solid(rect(x0, y0, x1 - x0, y1 - y0).map(p => ({
         X: o.x + p.X * x.x + p.Y * y.x,
         Y: o.y + p.X * x.y + p.Y * y.y,
       })))];
@@ -98,7 +111,8 @@ function flatJoint(a: Piece, b: Piece, project: Project) {
       const side = i === 0 ? A : B;
       nominal[i].push(...side.band(start, end, 0));
       kept[1 - i].push(...(i === 0 ? B : A).band(start, end, 0));
-      cuts[i].push(...side.band(start === lo ? lo : start - fit[i], end === hi ? hi : end + fit[i], fit[i]));
+      const cutEnds = {start: start === lo, end: end === hi};
+      cuts[i].push(...side.band(cutEnds.start ? lo : start - fit[i], cutEnds.end ? hi : end + fit[i], fit[i], cutEnds));
     };
     if (type === 'cross-lap') {
       add(settings.flip ? 1 : 0, lo, center);
@@ -108,7 +122,7 @@ function flatJoint(a: Piece, b: Piece, project: Project) {
       const first = Number((aInside && !bInside) !== settings.flip);
       for (let i = 0; i < count; i++) {
         const start = lo + (hi - lo) * i / count;
-        const end = lo + (hi - lo) * (i + 1) / count;
+        const end = i === count - 1 ? hi : lo + (hi - lo) * (i + 1) / count;
         add((i + first) % 2 as 0 | 1, start, end);
       }
     }

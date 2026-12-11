@@ -312,7 +312,10 @@ function ViewPane({
     // Every pane has its own camera and hit targets. Draw its gizmo separately
     // from the construction scene, which all panes share.
     const gizmoScene = new T.Scene();
-    gizmoScene.add(pivot, helper);
+    const flushGuides = new T.LineSegments(new T.BufferGeometry(),
+      new T.LineBasicMaterial({color: 0x087d70, depthTest: false}));
+    flushGuides.visible = false;
+    gizmoScene.add(pivot, helper, flushGuides);
     const pivotOffset = new T.Vector3();
     let gizmoGesture: {
       pointer: number;
@@ -369,7 +372,7 @@ function ViewPane({
         id: piece.part.id, pointer: event.pointerId, cameraEnabled: controls.enabled, initial: pivot.quaternion.clone(),
         snap: gizmo.getMode() === 'translate' && actions.snap
           ? translationSnaps(model, piece.part, actions.hidden, pivot.position.clone(),
-            gizmo.axis === 'E' ? 'XYZ' : (gizmo.axis ?? ''), screen)
+            gizmo.axis === 'E' ? 'XYZ' : (gizmo.axis ?? ''), screen, camera.getWorldDirection(new T.Vector3()))
           : undefined,
       };
       controls.enabled = false;
@@ -395,7 +398,17 @@ function ViewPane({
       const rotating = gizmo.getMode() === 'rotate';
       const snapped = !event.altKey && gizmoGesture.snap?.(pivot.position);
       if (snapped) pivot.position.copy(snapped.position);
-      if (!rotating) setFeedback(snapped ? t('Snapped to {name}', {name: t(snapped.name)}) : '');
+      const hadGuides = flushGuides.visible;
+      const flush = snapped ? snapped.flush : undefined;
+      flushGuides.visible = !!flush;
+      if (flush) {
+        flushGuides.geometry.dispose();
+        flushGuides.geometry = new T.BufferGeometry().setFromPoints([...flush.edges, ...flush.outline]);
+      }
+      if (!rotating) setFeedback(snapped ? t(
+        flush?.endAligned ? 'Flush with {name}, end aligned' : flush ? 'Flush with {name}' : 'Snapped to {name}',
+        {name: t(snapped.name)},
+      ) : '');
       if (rotating && actions.snap && !event.altKey) {
         const initial = gizmoGesture.initial;
         const delta = pivot.quaternion.clone().multiply(initial.clone().invert());
@@ -419,12 +432,14 @@ function ViewPane({
           : {u: change.u, v: change.v, pose: {...piece.part.pose, z: change.pose!.z}};
         actions.onTransform(piece.part.id, fields, true);
       }
+      if (flush || hadGuides) render();
       return true;
     }
     function finishGizmo(commit: boolean) {
       if (!gizmoGesture) return false;
       controls.enabled = gizmoGesture.cameraEnabled;
       gizmoGesture = undefined;
+      flushGuides.visible = false;
       gizmo.pointerUp(null);
       delete canvas.dataset.transformAxis;
       setFeedback('');
@@ -1068,6 +1083,9 @@ function ViewPane({
       if (gizmoGesture) current.current.actions.onFinish(false);
       helper.removeFromParent();
       pivot.removeFromParent();
+      flushGuides.removeFromParent();
+      flushGuides.geometry.dispose();
+      flushGuides.material.dispose();
       gizmo.dispose();
       controls.dispose();
       canvas.removeEventListener('dblclick', openPicked);

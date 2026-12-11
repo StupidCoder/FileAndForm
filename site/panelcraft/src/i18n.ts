@@ -689,6 +689,8 @@ const de: Record<string, string> = {
   'Resize bottom right': 'Größe unten rechts ändern',
   'Rotate selected part': 'Ausgewähltes Teil drehen',
   'Snapped to {name}': 'An {name} eingerastet',
+  'Flush with {name}': 'Bündig mit {name}',
+  'Flush with {name}, end aligned': 'Bündig mit {name}, Ende ausgerichtet',
   'Drag to move, a square to resize, or ↻ to rotate. Arrow keys move 1 mm, Shift moves 5 mm. Alt bypasses snapping.':
     'Zum Verschieben ziehen, für die Größe an einem Quadrat oder zum Drehen an ↻ ziehen. Pfeiltasten bewegen um 1 mm, mit Umschalt um 5 mm. Alt setzt das Einrasten aus.',
   'Show hidden parts as translucent guides.': 'Ausgeblendete Teile zur Orientierung durchscheinend anzeigen.',

@@ -59,6 +59,39 @@ describe('overlap construction', () => {
     expect(contact.issues).toEqual([]);
   });
 
+  it('cuts oblique finger notches through a flush edge while preserving inset slots', () => {
+    const top = {...makePart('Top', rectangle, 120, 80, null), id: 'b', pose: pose(0, -10)};
+    const side = {...makePart('Side', rectangle, 80, 60, null), id: 'a', u: -57, angle: 90, pose: pose(0, 90)};
+    const initial = compile(scene([top, side]));
+    const relative = initial.byId.get(side.id)!.world.clone().invert().multiply(initial.byId.get(top.id)!.world);
+    const cutSide = (lip: number, overhang = 0) => {
+      const end = 40 + overhang;
+      const outline = [[-40, -3 - lip - 0.0005], [end, -3 - lip + 0.0008], [end, 35], [-40, 35]]
+        .map(([y, z]) => {
+          const point = new Vector3(0, y, z).applyMatrix4(relative);
+          return {X: point.x, Y: point.y};
+        });
+      return compile(scene([top, {...side, orderedDesign: true, design: [createPanelShape('Side', [outline], 'add')]}]));
+    };
+    const flush = cutSide(0);
+    expect(flush.overlaps[0]?.type).toBe('finger joint');
+    expect(flush.byId.get(side.id)!.paths).toHaveLength(1);
+    expect(flush.byId.get(side.id)!.paths[0].length).toBeGreaterThan(4);
+    const inset = cutSide(0.1);
+    expect(inset.overlaps[0]?.type).toBe('tabs and slots');
+    expect(inset.byId.get(side.id)!.paths.length).toBeGreaterThan(1);
+
+    const pastEnd = (overhang: number) => {
+      const paths = cutSide(0, overhang).byId.get(side.id)!.paths.map(ring => ring.map(({X, Y}) => {
+        const point = new Vector3(X, Y, 0).applyMatrix4(relative.clone().invert());
+        return {X: point.y, Y: point.z};
+      }));
+      return boolean(paths, [rect(40.003, -2.8, 0.012, 2.6)], 'intersection');
+    };
+    expect(pastEnd(0.018)).toEqual([]);
+    expect(pastEnd(0.1)).not.toEqual([]);
+  });
+
   it('sends the uncovered front rim of a stacked panel to InlayFit', () => {
     const backer = {...makePart('Backer', rectangle, 60, 40, null), pose: pose()};
     const emblem = {...makePart('Emblem', rectangle, 24, 24, backer.id), pose: pose(-3)};
