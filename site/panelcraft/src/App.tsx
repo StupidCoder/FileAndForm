@@ -44,8 +44,6 @@ import {
   compile,
   outline,
   makeAssembly,
-  makeLayeredPanel,
-  appendPanelLayer,
   memberAtScope,
   cabinetBase,
   cutSheets,
@@ -55,7 +53,6 @@ import {
   finishes,
   makePart,
   positionParent,
-  makePlaceholder,
   isPlaceholder,
   retainingRing,
   readProject,
@@ -73,6 +70,7 @@ import {PartsTree} from './PartsTree';
 import {t} from './i18n';
 import {PlaceholderEditor} from './PlaceholderEditor';
 import {PlaceholderPicker} from './PlaceholderPicker';
+import {PlaceholderFields} from './PlaceholderFields';
 import {PanelDesigner, type PanelDesignPreview} from './PanelDesigner';
 import {LayerEditor} from './LayerEditor';
 
@@ -166,7 +164,7 @@ function Drawing({
   }
   const part = model.byId.get(id)!;
   const outlines = preview
-    ? [preview.material]
+    ? [part.placeholderOpenings ? boolean(preview.material, part.placeholderOpenings, 'difference') : preview.material]
     : model.solids.filter((s) => s.part.id === id).map((s) => s.paths);
   const b = layout
     ? {x: 0, y: 0, w: cutLayout.width, h: cutLayout.height}
@@ -1014,6 +1012,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
     if (step === 'Cut layout') switchStep('Construction');
     const part = model.byId.get(id)!.part;
     if (isPlaceholder(part)) {
+      if (part.fastener) return;
       openScope(part.owner, id);
       setEditingPlaceholder(id);
     } else openScope(id);
@@ -1078,19 +1077,10 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       select(part.id);
     } else openScope(part.owner, part.id);
   }
-  function newStack() {
-    const height = piece.span ?? p.height;
-    const grouped = makeLayeredPanel(project, p, height, t(p.name) + ' · ' + t('Layered panel'));
-    const next = appendPanelLayer(grouped.project, grouped.assembly, p.width, height, t('Panel layer'));
-    change(next.project);
-    openScope(grouped.assembly.id, next.part.id);
-  }
-  function addPlaceholder(kind: 'box' | 'cylinder') {
+  function addPlaceholder(configured: Part) {
     setPicking(null);
     if (project.parts.length >= 60) return;
-    const part = makePlaceholder(kind, creationScope);
-    part.owner = creationScope;
-    part.pose = {z: 0, tiltX: 0, tiltY: 0};
+    const part = {...configured, parent: creationScope, owner: creationScope, pose: {z: 0, tiltX: 0, tiltY: 0}};
     if (!creationScope && base) part.u = Math.min(600, base.u + (base.width + part.width) / 2 + 5);
     change({...project, parts: [...project.parts, part]});
     if (scope !== creationScope) openScope(creationScope, part.id);
@@ -1484,20 +1474,23 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         }} />
                     </div>
                   )}
-                  {placeholder && (
+                  {placeholder && (<>
                     <div className="scene-fields">
-                      {p.kind === 'cylinder' && p.width === p.height ? (
-                        <NumberField label={t('Diameter (mm)')} value={p.width} min={1} max={600} step={0.1}
-                          onChange={value => {
-                            if (value >= 1 && value <= 600) edit({width: value, height: value});
-                          }} />
-                      ) : <>
-                        {number('width', 'Width (mm)', 1, 600, 0.1)}
-                        {number('height', 'Depth (mm)', 1, 600, 0.1)}
-                      </>}
-                      {number('thickness', 'Placeholder height (mm)', 0.5, 600, 0.1)}
+                      <PlaceholderFields part={p} edit={edit} />
                     </div>
-                  )}
+                    <label className="mount-toggle">
+                      <input type="checkbox" checked={!!p.cutPanels} onChange={event => edit({cutPanels: event.target.checked})} />
+                      {t('Cut through intersecting panels')}
+                    </label>
+                    {p.cutPanels && (
+                      <div className="cut-clearance-field">
+                        <NumberField label={t('Clearance (mm)')} value={p.cutClearance ?? 0} min={0} max={600} step={0.1}
+                          onChange={cutClearance => {
+                            if (cutClearance >= 0 && cutClearance <= 600) edit({cutClearance});
+                          }} />
+                      </div>
+                    )}
+                  </>)}
                   {!assembly && !placeholder && <>
                     {profileSource && (
                       <div>
@@ -1570,7 +1563,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
               {step === 'Construction' && !assembly && (
                 <SidebarSection title="Actions">
                   <div className="scene-fields">
-                    {p.kind === 'cylinder' && buttonSupport && (
+                    {p.kind === 'cylinder' && !p.fastener && buttonSupport && (
                       <button
                         disabled={project.parts.length >= 60 || p.width > 593 || p.height > 593}
                         onClick={() => {
@@ -1582,7 +1575,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         {t('Add retaining ring')}
                       </button>
                     )}
-                    {placeholder && (
+                    {placeholder && !p.fastener && (
                       <button onClick={() => enterAssembly(p.id)}>{t('Edit placeholder')}</button>
                     )}
                     {!automatic && !placeholder && <button onClick={() => setJointEditor(true)}>{t('Edit joints')}</button>}
@@ -1600,11 +1593,6 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                     {!placeholder && (
                       <button disabled={project.parts.length >= 60} onClick={() => duplicate(true)}>
                         {t('Create linked clone')}
-                      </button>
-                    )}
-                    {!placeholder && !p.layer && p.parent && (
-                      <button disabled={project.parts.length > 58} onClick={newStack}>
-                        {t('Build layers on this panel')}
                       </button>
                     )}
                   </div>
@@ -1692,7 +1680,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                           </select>
                         </label>
                       )}
-                      {p.kind === 'cylinder' && (buttonSupport || p.protrusion !== undefined) && (
+                      {p.kind === 'cylinder' && !p.fastener && !p.cutPanels && (buttonSupport || p.protrusion !== undefined) && (
                         <label className="mount-toggle">
                           <input type="checkbox" checked={p.protrusion !== undefined}
                             onChange={e => edit({pose: undefined, protrusion: e.target.checked ? Math.min(5, p.thickness) : undefined})} />
@@ -1806,7 +1794,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   )}
                 </SidebarSection>
               )}
-              {step !== 'Cut layout' && placeholder && (
+              {step !== 'Cut layout' && placeholder && !p.fastener && (
                 <ScrewMountEditor key={p.id} board={p} update={(screwMount) => edit({screwMount})} />
               )}
               {!!model.issues.length && (

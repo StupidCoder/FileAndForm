@@ -20,6 +20,7 @@ import {
 } from './bends';
 import {
   applyPanelJoint,
+  fabricated,
   contactBetween,
   wallEndContact,
   crossingAtFoot,
@@ -58,7 +59,7 @@ import {
   type StackPattern,
 } from './layers';
 import {scoreMarkPaths, supportedLabel, validMarks, type ScoreLines, type ScoreMark} from './scoring';
-import {interferences} from './interference';
+import {interferences, solidFootprint} from './interference';
 import {Matrix4, Vector3} from 'three';
 import {
   boolean,
@@ -142,7 +143,14 @@ export function primitivePaths(p: Primitive) {
       : circle(1).map(({X, Y}) => ({X: (X * p.width) / 2, Y: (Y * p.height) / 2}));
   return movePaths([path], p.x, p.y, p.angle);
 }
+export type PlaceholderKind = 'box' | 'cylinder' | 'screw' | 'dowel' | 'nut';
+export type ScrewHead = {shape: 'round' | 'hex'; diameter: number; thickness: number};
+
 export interface Part {
+  fastener?: 'screw' | 'dowel' | 'nut';
+  screwHead?: ScrewHead;
+  cutPanels?: boolean;
+  cutClearance?: number;
   pose?: {z: number; tiltX: number; tiltY: number};
   stockOffset?: {x: number; y: number};
   bend?: Bend;
@@ -237,10 +245,22 @@ export function isPlaceholder(p: Part) {
   return p.kind === 'box' || p.kind === 'cylinder';
 }
 
-export function makePlaceholder(kind: 'box' | 'cylinder', parent: string | null) {
-  const shape = kind === 'box' ? rect(0, 0, 1, 1) : circle(1);
-  const part = makePart(kind === 'box' ? 'Box placeholder' : 'Cylinder placeholder', [shape], 30, 30, parent);
-  return {...part, kind, thickness: 20};
+function hexagon(radius: number) {
+  return Array.from({length: 6}, (_, i) => ({
+    X: radius * Math.cos(i * Math.PI / 3), Y: radius * Math.sin(i * Math.PI / 3),
+  }));
+}
+
+export function makePlaceholder(kind: PlaceholderKind, parent: string | null): Part {
+  const box = kind === 'box';
+  const fastener = kind === 'screw' || kind === 'dowel' || kind === 'nut' ? kind : undefined;
+  const name = kind === 'screw' ? 'Screw' : kind === 'dowel' ? 'Dowel' : kind === 'nut' ? 'Hex nut'
+    : box ? 'Box placeholder' : 'Cylinder placeholder';
+  const diameter = kind === 'nut' ? 8 : fastener ? 4 : 30;
+  const path = box ? rect(0, 0, 1, 1) : kind === 'nut' ? hexagon(1) : circle(1);
+  const part = makePart(name, [path], diameter, kind === 'nut' ? diameter * Math.sqrt(3) / 2 : diameter, parent);
+  return {...part, kind: box ? 'box' : 'cylinder', thickness: kind === 'nut' ? 3 : fastener ? 12 : 20, fastener,
+    ...(fastener === 'screw' && {screwHead: {shape: 'round', diameter: 7, thickness: 3}})};
 }
 
 function makeShelf(parent: string, opposite: string, face: Part['face']) {
@@ -717,6 +737,12 @@ export function readProject(text: string): Project {
       !Object.hasOwn(finishes, q.stock) ||
       !['panel', 'shelf', 'box', 'cylinder', 'assembly'].includes(q.kind) ||
       !num(q.clearance, 0, 600) ||
+      (q.cutPanels !== undefined && (!isPlaceholder(q) || typeof q.cutPanels !== 'boolean')) ||
+      (q.cutClearance !== undefined && (!isPlaceholder(q) || !num(q.cutClearance, 0, 600))) ||
+      (q.fastener !== undefined && (q.kind !== 'cylinder' || !['screw', 'dowel', 'nut'].includes(q.fastener) ||
+        (q.fastener !== 'nut' && q.width !== q.height))) ||
+      (q.fastener === 'screw' ? !q.screwHead || !['round', 'hex'].includes(q.screwHead.shape) ||
+        !num(q.screwHead.diameter, 1, 600) || !num(q.screwHead.thickness, 0.5, 600) : q.screwHead !== undefined) ||
       (q.protrusion !== undefined && (q.kind !== 'cylinder' || q.pose || !q.parent || !num(q.protrusion, 0, q.thickness))) ||
       !num(q.thickness, 0.5, isPlaceholder(q) ? 600 : 20) ||
       !num(q.width, 1, 600) ||
@@ -895,6 +921,7 @@ export type Piece = {
   designPaths: Paths;
   veneerPaths: Paths;
   exposedFaces?: {front: Paths; back: Paths};
+  placeholderOpenings?: Paths;
   part: Part;
   paths: Paths;
   slots: Paths[];
@@ -1226,7 +1253,7 @@ export function compile(project: Project) {
   // including any extra primitives, still participates in the solid clearance check.
   const rejectedOpeningHosts = new Map<Piece, string>();
   for (const button of pieces) {
-    if (button.part.protrusion === undefined) continue;
+    if (button.part.protrusion === undefined || button.part.cutPanels) continue;
     const support = supportFor(button.part);
     if (!support || isPlaceholder(support.part)) {
       issues.push({id: button.part.id, message: 'Choose a panel face for the opening.'});
@@ -1263,6 +1290,7 @@ export function compile(project: Project) {
     piece.screwHoles.push({source, center: {x, y}, diameter});
   }
   const solids: Piece[] = [];
+  const cutters: {solids: Piece[]; clearance: number}[] = [];
   for (const board of pieces) {
     const extras: Piece[] = (board.part.primitives ?? []).map((primitive) => ({
       ...board,
@@ -1271,7 +1299,18 @@ export function compile(project: Project) {
       world: board.world.clone().multiply(new Matrix4().makeTranslation(0, 0, -primitive.z)),
       part: {...board.part, thickness: primitive.thickness},
     }));
+    if (board.part.screwHead) {
+      const head = board.part.screwHead;
+      const radius = head.diameter / 2;
+      const rim = head.shape === 'round' ? circle(radius) : hexagon(radius);
+      extras.push({...board, paths: [rim], screwHoles: [],
+        world: board.world.clone().multiply(new Matrix4().makeTranslation(0, 0, head.thickness)),
+        part: {...board.part, thickness: head.thickness}});
+    }
     solids.push(board, ...extras);
+    if (isPlaceholder(board.part) && board.part.cutPanels) {
+      cutters.push({solids: [board, ...extras], clearance: board.part.cutClearance ?? 0});
+    }
     const mount = board.part.screwMount;
     if (!mount) continue;
     const id = board.part.id;
@@ -1301,6 +1340,28 @@ export function compile(project: Project) {
       else cutScrewHole(support, supportHole, id, center.x, center.y, mount.supportBore);
     }
     for (const message of problems) issues.push({id, message});
+  }
+  for (const piece of pieces) {
+    if (!cutters.length || !fabricated(piece.part) || !piece.paths.length) continue;
+    const openings = boolean(bendSolids(piece).flatMap(strip => {
+      const inverse = strip.world.clone().invert();
+      return cutters.flatMap(cutter => {
+        const projected = boolean(cutter.solids.flatMap(solid =>
+          solid.paths.length ? solidFootprint(solid, strip, inverse) : []));
+        if (!boolean(projected, strip.paths, 'intersection').length) return [];
+        // Leave a small margin for polygon rounding even at zero user clearance.
+        const cut = offset(projected, cutter.clearance + 0.01, 'miter');
+        return piece.part.bend ? boolean(cut, strip.paths, 'intersection') : cut;
+      });
+    }));
+    if (!openings.length) continue;
+    piece.placeholderOpenings = openings;
+    piece.paths = boolean(piece.paths, openings, 'difference');
+    piece.veneerPaths = boolean(piece.veneerPaths, openings, 'difference');
+    if (!piece.paths.length)
+      issues.push({id: piece.part.id, message: 'A placeholder cut removes the entire panel.'});
+    else if (components(piece.paths).length !== 1)
+      issues.push({id: piece.part.id, message: 'The cut leaves separate pieces.'});
   }
   // Score only after through-cuts have established the remaining material.
   for (const piece of pieces) {

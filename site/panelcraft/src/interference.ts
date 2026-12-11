@@ -38,15 +38,13 @@ function convexHull(points: Point[]) {
   }
   return [...chain(sorted), ...chain([...sorted].reverse())];
 }
-// A planar triangle extrudes to a convex prism. Clip its nine edges against the
-// receiving panel's thickness, then intersect that footprint with the actual cut outline.
-function prismOverlap(triangle: Vector2[], transform: Matrix4, thickness: number, other: Solid) {
+// A planar triangle extrudes to a convex prism. Include every vertex and edge
+// crossing inside the receiving slab before projecting its convex footprint.
+function prismFootprint(triangle: Vector2[], transform: Matrix4, thickness: number, low: number, high: number) {
   const points = [0, -thickness].flatMap((z) =>
     triangle.map((v) => new Vector3(v.x, v.y, z).applyMatrix4(transform))
   );
-  const low = -other.part.thickness + tolerance,
-    high = -tolerance;
-  if (points.every((p) => p.z <= low) || points.every((p) => p.z >= high)) return false;
+  if (points.every((p) => p.z <= low + 1e-8) || points.every((p) => p.z >= high - 1e-8)) return [];
   const section = points.filter((v) => v.z >= low && v.z <= high).map((v) => ({X: v.x, Y: v.y}));
   for (let i = 0; i < 3; i++) {
     const j = (i + 1) % 3;
@@ -62,7 +60,11 @@ function prismOverlap(triangle: Vector2[], transform: Matrix4, thickness: number
       }
     }
   }
-  const hull = convexHull(section);
+  return convexHull(section);
+}
+
+function prismOverlap(triangle: Vector2[], transform: Matrix4, thickness: number, other: Solid) {
+  const hull = prismFootprint(triangle, transform, thickness, -other.part.thickness + tolerance, -tolerance);
   if (hull.length < 3) return false;
   const overlap = boolean([hull], other.paths, 'intersection');
   // Apply the face contact tolerance in-plane as well as through the stock.
@@ -105,13 +107,31 @@ export function interferences(pieces: Solid[]) {
 
 const sectionTriangles = new WeakMap<Paths, Vector2[][]>();
 
+function solidTriangles(paths: Paths) {
+  const mesh = sectionTriangles.get(paths) ?? triangles(paths);
+  sectionTriangles.set(paths, mesh);
+  return mesh;
+}
+
+// Project the entire part of the solid inside the slab. This retains gaps
+// between separate solids and accounts for the sideways travel of tilted parts.
+export function solidFootprint(solid: Solid, panel: Solid, inverse: Matrix4): Paths {
+  const slab = worldBox(panel);
+  const overlap = worldBox(solid).intersect(slab).getSize(new Vector3());
+  if (Math.min(overlap.x, overlap.y, overlap.z) <= 1e-8) return [];
+  const transform = inverse.clone().multiply(solid.world);
+  return boolean(solidTriangles(solid.paths).flatMap(triangle => {
+    const hull = prismFootprint(triangle, transform, solid.part.thickness, -panel.part.thickness, 0);
+    return hull.length >= 3 ? [hull] : [];
+  }));
+}
+
+
 // Intersect an extruded blank with a plane of constant Z in the target frame.
 export function solidSection(paths: Paths, transform: Matrix4, thickness: number, z: number): Paths {
   const range = worldBox({paths, world: transform, part: {thickness}});
   if (z <= range.min.z || z >= range.max.z) return [];
-  const mesh = sectionTriangles.get(paths) ?? triangles(paths);
-  sectionTriangles.set(paths, mesh);
-  const rings = mesh.flatMap(triangle => {
+  const rings = solidTriangles(paths).flatMap(triangle => {
     const points = [0, -thickness].flatMap(depth =>
       triangle.map(p => new Vector3(p.x, p.y, depth).applyMatrix4(transform))
     );

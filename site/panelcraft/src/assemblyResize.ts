@@ -17,7 +17,7 @@ export type AssemblyEdit = Partial<Pick<Part, 'width' | 'height' | 'u' | 'v' | '
 
 export function resizeFrame(piece: Scene['pieces'][number]) {
   const p = piece.part;
-  if (p.kind === 'assembly' || p.profileSource || p.layer) return;
+  if (p.kind === 'assembly' || p.profileSource || p.layer || p.fastener) return;
   // An authored replacement outline is sized with its shapes in Design.
   const stockDriven = (p.design ?? []).reduce(
     (live, s) =>

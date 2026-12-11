@@ -252,7 +252,8 @@ async function checkPlaceholderPicker(browser, origin) {
     const field = name => page.getByLabel(name, {exact: true});
     const picker = page.getByRole('dialog', {name: 'Add placeholder'});
     await button('Add placeholder').click();
-    await expect.poll(() => picker.evaluate(dialog => dialog.getBoundingClientRect().height)).toBeLessThan(220);
+    const confirmPlaceholder = picker.getByRole('button', {name: 'Add to scene', exact: true});
+    await expect(confirmPlaceholder).toBeDisabled();
     await expect(picker.getByRole('button', {name: 'Box'})).toBeVisible();
     await expect(picker.getByRole('button', {name: 'Cylinder'})).toBeVisible();
     await page.keyboard.press('Escape');
@@ -260,10 +261,21 @@ async function checkPlaceholderPicker(browser, origin) {
     await expect(page.getByRole('treeitem')).toHaveCount(0);
 
     await button('Add placeholder').click();
-    await picker.getByRole('button', {name: 'Box'}).click();
+    await picker.getByRole('button', {name: 'Box', exact: true}).click();
+    const orbit = picker.getByRole('region', {name: 'Orbit', exact: true}).locator('canvas');
+    await expect(orbit).toBeVisible();
+    await picker.getByLabel('Width (mm)', {exact: true}).fill('44');
+    const beforeOrbit = await orbit.screenshot();
+    const frame = await orbit.boundingBox();
+    await page.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(frame.x + frame.width / 2 + 55, frame.y + frame.height / 2 + 25, {steps: 5});
+    await page.mouse.up();
+    assert.notDeepEqual(await orbit.screenshot(), beforeOrbit);
+    await confirmPlaceholder.click();
     await expandSection(page, 'Properties');
     await field('Name').fill('Mock enclosure');
-    await field('Width (mm)').fill('44');
+    await expect(field('Width (mm)')).toHaveValue('44');
     await field('Depth (mm)').fill('23');
     await field('Placeholder height (mm)').fill('18');
 
@@ -271,7 +283,8 @@ async function checkPlaceholderPicker(browser, origin) {
     await expandSection(page, 'Properties');
     await field('Name').fill('Controls');
     await button('Add placeholder').click();
-    await picker.getByRole('button', {name: 'Cylinder'}).click();
+    await picker.getByRole('button', {name: 'Cylinder', exact: true}).click();
+    await confirmPlaceholder.click();
     await expandSection(page, 'Properties');
     await field('Diameter (mm)').fill('16');
     await field('Z (mm)').fill('11');
@@ -313,6 +326,46 @@ async function checkPlaceholderPicker(browser, origin) {
     await actions.getByRole('button', {name: 'Add bend', exact: true}).click();
     await expect(button('Cancel bend')).toBeVisible();
     await button('Cancel bend').click();
+
+    for (const [name, length] of [['Screw', 'Thread length (mm)'], ['Dowel', 'Length (mm)'], ['Hex nut', 'Thickness (mm)']]) {
+      await button('Add placeholder').click();
+      await picker.getByRole('button', {name, exact: true}).click();
+      if (name === 'Screw') {
+        await expect(picker.getByLabel('Head shape', {exact: true})).toHaveValue('hex');
+        await expect(picker.getByLabel('Metric size', {exact: true})).toHaveValue('3');
+        await expect(picker.getByLabel('Head across flats (mm)')).toHaveValue('5.5');
+        await picker.getByLabel('Thread length (mm)').fill('15');
+      }
+      if (name === 'Hex nut') {
+        await expect(picker.getByLabel('Metric size', {exact: true})).toHaveValue('3');
+        await expect(picker.getByLabel('Thickness (mm)')).toHaveValue('2.4');
+        await picker.getByLabel('Metric size', {exact: true}).selectOption('14');
+        await expect(picker.getByLabel('Across flats (mm)')).toHaveValue('22');
+        await expect(picker.getByLabel('Thickness (mm)')).toHaveValue('11');
+      }
+      await confirmPlaceholder.click();
+      await expandSection(page, 'Properties');
+      await expect(field('Name')).toHaveValue(name);
+      await expect(field(length)).toBeVisible();
+      await expect(field('Cut through intersecting panels')).toBeChecked();
+      const cutClearance = field('Clearance (mm)');
+      await expect(cutClearance).toHaveValue('0.2');
+      if (name !== 'Screw') await cutClearance.fill('10');
+      await cutClearance.blur();
+      assert(await cutClearance.evaluate(input => {
+        const label = document.getElementById(input.getAttribute('aria-labelledby')).getBoundingClientRect();
+        const field = input.getBoundingClientRect();
+        return label.right < field.left && Math.abs(label.top + label.bottom - field.top - field.bottom) < 2;
+      }));
+      if (name === 'Screw') await expect(field('Thread length (mm)')).toHaveValue('15');
+    }
+    const [hardwareFile] = await Promise.all([page.waitForEvent('download'), button('Save project').click()]);
+    await page.locator('input[type=file]').setInputFiles(await hardwareFile.path());
+    await page.getByRole('treeitem', {name: /^Hex nut /}).click();
+    await expandSection(page, 'Properties');
+    await expect(field('Cut through intersecting panels')).toBeChecked();
+    await expect(field('Clearance (mm)')).toHaveValue('10');
+    await expect(field('Across flats (mm)')).toHaveValue('22');
   } finally {
     await page.close();
   }
@@ -1347,14 +1400,10 @@ try {
   await tab('Construction').click();
   await openExample(page, 'Organizer');
   const attachedPanel = page.getByRole('treeitem').nth(1);
-  const attachedName = await attachedPanel.locator('.tree-name').textContent();
   await attachedPanel.click();
   await expandSection(page, 'Properties');
   await expandSection(page, 'Actions');
-  await button('Build layers on this panel').click();
-  await expect(layerOrder.locator('option')).toHaveCount(2);
-  await expect(member(attachedName + ' · Layered panel')).toHaveAttribute('aria-expanded', 'true');
-  await openExample(page, 'Organizer');
+  await expect(button('Build layers on this panel')).toHaveCount(0);
   await tab('Cut layout').click();
   const svg = (await downloadPages()).join('');
   assert.match(svg, /width="[\d.]+mm"/);

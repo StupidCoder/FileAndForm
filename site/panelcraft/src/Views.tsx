@@ -1,7 +1,6 @@
 import {AxisGrip, type AxisTool} from './AxisGrip';
 import {faceDistanceStops, wallHeightStops} from './faceDistance';
 import {assemblyHeight, createWalls, resizeAssemblyHeight} from './walls';
-import {compile, type Project} from './model';
 import {ProjectButton} from '../../shared/ProjectButton';
 import {NumberField} from '../../shared/NumberField';
 import {installBendHandles, type BendTools} from './bendHandles';
@@ -23,7 +22,7 @@ import {faceNormal} from './veneerFaces';
 import {installResizeHandles} from './resizeHandles';
 import {resizeGrips, type AssemblyEdit} from './assemblyResize';
 import {arrowDelta, limitPosition, mountingFrame, placementSnaps, rotationStops, translationSnaps} from './assemblyPlacement';
-import {descendants, finishes, isPlaceholder, memberAtScope, positionParent, type Scene} from './model';
+import {compile, descendants, finishes, isPlaceholder, memberAtScope, positionParent, type Part, type Project, type Scene} from './model';
 import {t} from './i18n';
 import {stockTexture} from '../../shared/stock-texture';
 
@@ -225,6 +224,7 @@ function drawing(
     repaints,
     panelFaces,
     guideParts,
+    grid,
     bounds: new T.Box3().setFromObject(wood).getBoundingSphere(new T.Sphere()),
     wood,
     box,
@@ -250,6 +250,7 @@ function ViewPane({
   focus,
   framing,
   hasViewportHeader = false,
+  preserveOrbitOnFit = false,
 }: {
   view: View;
   model: Scene;
@@ -258,6 +259,7 @@ function ViewPane({
   focus: number;
   framing?: T.Box3;
   hasViewportHeader?: boolean;
+  preserveOrbitOnFit?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const heightOverlay = useRef<HTMLDivElement>(null);
@@ -652,7 +654,10 @@ function ViewPane({
       camera.updateProjectionMatrix();
       render();
     }
+    let fitted = false;
     fit.current = () => {
+      if (orbit && fitted && preserveOrbitOnFit) direction.copy(camera.position).sub(controls.target).normalize();
+      fitted = true;
       const b = current.current.framing ?? current.current.art.box;
       const center = b.getCenter(new T.Vector3()),
         size = b.getSize(new T.Vector3());
@@ -1076,7 +1081,7 @@ function ViewPane({
       repaint.current = () => {};
       fit.current = () => {};
     };
-  }, [view]);
+  }, [view, preserveOrbitOnFit]);
   useEffect(() => fit.current(), [focus, framing]);
   return (
     <section
@@ -1176,6 +1181,23 @@ const inspectionActions: Actions = {
   },
   onSelect: () => {}, onOpenAssembly: () => {}, onPlace: () => {}, onTransform: () => {}, onFinish: () => {},
 };
+
+export function PlaceholderOrbit({part}: {part: Part}) {
+  const model = useMemo(() => {
+    const display = part.fastener === 'screw' ? {...part, pose: {z: 0, tiltX: 180, tiltY: 0}} : part;
+    return compile({version: 1, parts: [display], stockFits: []});
+  }, [part]);
+  const texture = useMemo(() => stockTexture(100), []);
+  const art = useMemo(() => {
+    const preview = drawing(model, texture, null, inspectionActions.hidden, false, false);
+    preview.grid.visible = false;
+    return preview;
+  }, [model, texture]);
+  useEffect(() => () => texture.dispose(), [texture]);
+  useEffect(() => () => art.dispose(), [art]);
+  return <ViewPane view="Orbit" model={model} art={art} actions={inspectionActions} focus={0}
+    framing={art.box} hasViewportHeader preserveOrbitOnFit />;
+}
 
 export function VerificationOrbit({model, pieces, colors, placed, moving, blockers, offset, progress, frameParts, fitRevision}: {
   model: Scene;
