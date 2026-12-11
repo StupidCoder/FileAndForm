@@ -13,6 +13,7 @@
     src: url("/assets/fonts/shapes/pacifico/Pacifico-Regular.ttf") format("truetype");
     font-display: swap;
 }
+.shape-picker-dialog .shape-custom-workspace { flex: 1; min-height: 0; min-width: 0; }
 .shape-picker-dialog .shape-card-icon {
     width: 42px; height: 42px; padding: 5px;
     fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round;

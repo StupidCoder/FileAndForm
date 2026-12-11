@@ -1,12 +1,51 @@
 import {describe, expect, it} from 'vitest';
 import {insertVertex} from './insertVertex';
-import {createPanelShape, segmentControls, validDesign} from './panelDesign';
+import {canFillet, composePanel, createPanelShape, localContours, segmentControls, validDesign} from './panelDesign';
 import {snapVertex, vertexSnapTargets} from './vertexSnap';
 
 const p = (X: number, Y: number) => ({X, Y});
 const panel = () => createPanelShape('Contour', [[p(-10, -10), p(10, -10), p(10, 10), p(-10, 10)]], 'add');
 
 describe('editing contour vertices', () => {
+  it('rounds a selected corner tangentially while preserving the sharp skeleton and other corners', () => {
+    const shape = panel();
+    const ring = shape.contours[0];
+    ring[1].filletRadius = 4;
+    const [curve] = localContours(shape);
+    const arc = curve.slice(1, -2);
+    expect(arc[0]).toEqual(p(6, -10));
+    expect(arc.at(-1)).toEqual(p(10, -6));
+    for (const point of arc)
+      expect(Math.hypot(point.X - 6, point.Y + 6)).toBeCloseTo(4, 8);
+    expect(curve.slice(-2)).toEqual(ring.slice(-2));
+    expect(ring[1]).toMatchObject({...p(10, -10), filletRadius: 4});
+    const saved = JSON.parse(JSON.stringify([shape]));
+    expect(validDesign(saved)).toBe(true);
+    expect(composePanel([], saved, true)[0]).toHaveLength(curve.length);
+  });
+
+  it('fits competing fillets and supports a re-entrant turn alongside a smooth segment', () => {
+    const shape = createPanelShape('Side',
+      [[p(0, 0), p(40, 0), p(40, 10), p(10, 10), p(10, 30), p(0, 30)]], 'add');
+    const ring = shape.contours[0];
+    ring[1].filletRadius = 8;
+    ring[2].filletRadius = 8;
+    ring[3].filletRadius = 4;
+    ring[5].smooth = true;
+    expect(canFillet(ring, 4)).toBe(false);
+    expect(canFillet(ring, 0, true)).toBe(false);
+    const actual = new Map<(typeof ring)[number], number>();
+    const [curve] = localContours(shape, (point, radius) => actual.set(point, radius));
+    expect(actual.get(ring[1])).toBeCloseTo(5);
+    expect(actual.get(ring[2])).toBeCloseTo(5);
+    expect(actual.get(ring[3])).toBeCloseTo(4);
+    const concave = curve.filter(point => Math.abs(Math.hypot(point.X + 6, point.Y + 1) - 4) < 1e-8);
+    expect(concave.length).toBeGreaterThan(3);
+    expect(concave[0]).toEqual(p(-6, -5));
+    expect(concave.at(-1)!.X).toBeCloseTo(-10, 8);
+    expect(concave.at(-1)!.Y).toBeCloseTo(-1, 8);
+  });
+
   it('uses the two incident edges, wrapping only for closed contours and aligning in panel coordinates', () => {
     const shape = {...panel(), rotation: 90, x: 30, y: 8};
     const node = {ring: 0, index: 0};

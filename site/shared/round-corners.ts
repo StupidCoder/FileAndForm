@@ -4,7 +4,11 @@ const epsilon = 1e-8;
 const tolerance = 0.015; // Maximum chord error in millimetres.
 const distance = (a: Point, b: Point) => Math.hypot(a.X - b.X, a.Y - b.Y);
 
-function roundPath(path: Point[], radius: number, closed: boolean): Point[] {
+/** Round one path. Explicit point radii override the default radius. */
+export function filletPath(
+  path: Point[], radius: number, closed: boolean,
+  radii?: ReadonlyMap<Point, number>, report?: (point: Point, radius: number) => void
+): Point[] {
   if (path.length < 3) return path;
   const repeatsStart = distance(path[0], path[path.length - 1]) < epsilon;
   const loop = closed || repeatsStart;
@@ -31,13 +35,14 @@ function roundPath(path: Point[], radius: number, closed: boolean): Point[] {
       length = distance(a, b);
     return {x: (b.X - a.X) / length, y: (b.Y - a.Y) / length, length};
   });
-  const corners = points.map((_, i) => {
+  const corners = points.map((point, i) => {
     const a = edges[(i + n - 1) % n],
       b = edges[i];
     const angle = Math.atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y);
     const half = Math.abs(angle) / 2;
     const round = (loop || (i > 0 && i < n - 1)) && Math.PI / 2 - half > epsilon;
-    return {angle, trim: round ? radius * Math.tan(half) : 0};
+    const r = radii?.get(point) ?? radius;
+    return {angle, radius: r, trim: round ? r * Math.tan(half) : 0};
   });
   // Adjacent fillets share the available straight edge. Reduce only those that compete for space.
   const fits = edges.map((e, i) =>
@@ -53,12 +58,13 @@ function roundPath(path: Point[], radius: number, closed: boolean): Point[] {
       b = edges[i],
       {angle, trim} = corners[i];
     const scale = Math.min(fits[prev], fits[i]),
-      r = radius * scale,
+      r = corners[i].radius * scale,
       d = trim * scale;
-    if (!d || (Math.abs(angle) < Math.PI / 8 && d * Math.tan(Math.abs(angle) / 4) < tolerance)) {
+    if (!d || (!radii?.has(p) && Math.abs(angle) < Math.PI / 8 && d * Math.tan(Math.abs(angle) / 4) < tolerance)) {
       append(p);
       continue;
     }
+    report?.(p, r);
     const start = {X: p.X - d * a.x, Y: p.Y - d * a.y};
     const sign = Math.sign(angle),
       nx = -a.y * sign,
@@ -81,5 +87,5 @@ function roundPath(path: Point[], radius: number, closed: boolean): Point[] {
 
 /** Apply tangent circular fillets in drawing units, retaining winding and open stroke endpoints. */
 export function roundCorners(paths: Paths, radius = 0, closed = true): Paths {
-  return radius > 0 && Number.isFinite(radius) ? paths.map((path) => roundPath(path, radius, closed)) : paths;
+  return radius > 0 && Number.isFinite(radius) ? paths.map((path) => filletPath(path, radius, closed)) : paths;
 }

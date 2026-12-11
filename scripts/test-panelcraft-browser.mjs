@@ -522,6 +522,38 @@ async function checkEmptyScene(page) {
   await expect(field('Scene name')).toHaveValue('');
 
   await button('Add Part').click();
+  const customTab = dialog.getByRole('tab', {name: 'Custom', exact: true});
+  await customTab.click();
+  const custom = dialog.getByRole('tabpanel', {name: 'Custom', exact: true});
+  const createPanel = dialog.getByRole('button', {name: 'Create panel', exact: true});
+  await expect(dialog.locator('.model-sample-list')).toHaveCount(0);
+  await expect(createPanel).toBeDisabled();
+  const sketch = custom.locator('.panel-sketch');
+  for (const [x, y] of [[-60, -45], [45, -35], [55, 40], [-55, 40]]) {
+    const point = await sketch.evaluate((g, {x, y}) => {
+      const screen = new DOMPoint(x, y).matrixTransform(g.getScreenCTM());
+      return {x: screen.x, y: screen.y};
+    }, {x, y});
+    await page.mouse.click(point.x, point.y);
+  }
+  await dialog.getByRole('tab', {name: 'Procedural', exact: true}).click();
+  await expect(dialog.locator('.model-sample-list')).toBeVisible();
+  await customTab.click();
+  await expect(sketch.locator('circle')).toHaveCount(4);
+  await custom.getByRole('button', {name: 'Close contour', exact: true}).click();
+  await custom.getByLabel('Fillet corner', {exact: true}).check();
+  await createPanel.click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Custom shape');
+  const [customFile] = await Promise.all([page.waitForEvent('download'), button('Save project').click()]);
+  const customProject = JSON.parse(await readFile(await customFile.path(), 'utf8'));
+  const [customPart] = customProject.parts;
+  assert.equal(customPart.design[0].id, customPart.id + '-outline');
+  assert.equal(customPart.design[0].contours[0][0].filletRadius, 5);
+  await button('Undo').click();
+  await expect(rows).toHaveCount(0);
+
+  await button('Add Part').click();
   await dialog.getByRole('button', {name: 'Gear', exact: true}).click();
   await dialog.getByRole('button', {name: 'Add shape', exact: true}).click();
   await expect(rows).toHaveCount(1);
@@ -1232,6 +1264,11 @@ try {
   await expect(button('Unlock panel outline')).toBeVisible();
   await expect(field('Shape X (mm)')).toBeDisabled();
   await expect(page.locator('.shape-transforms')).toHaveCount(0);
+  await button('Edit points').click();
+  await expect(page.locator('.panel-anchor').first()).toBeVisible();
+  await expect(field('Fillet corner')).toBeEnabled();
+  await expect(field('Shape X (mm)')).toBeDisabled();
+  await button('Edit points').click();
   const lockedOutline = page.locator('.panel-shape-handle[data-locked]');
   const lockedBounds = await lockedOutline.boundingBox();
   const lockedX = lockedBounds.x + lockedBounds.width / 2;

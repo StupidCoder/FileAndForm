@@ -849,6 +849,11 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
             t={t}
             output="inlays"
             slots={60 - project.parts.length}
+            customOutline={{
+              apply: (outline, paths) => accept([{name: outline.name, paths, outline}]),
+              submitLabel: 'Create panel',
+              maxSize: 600,
+            }}
             onClose={() => setPicking(null)}
             onShape={(s) => accept([{name: s.name, paths: filledShapeOutline(s)}])}
             onArtwork={addArtwork}
@@ -1159,11 +1164,12 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       art.regions.map((region) => ({name: region.name, paths: filledShapeOutline(artworkShape(art, region))}))
     );
   }
-  function accept(input: {name: string; paths: Paths}[]) {
+  function accept(input: {name: string; paths: Paths; outline?: PanelShape}[]) {
     setPicking(null);
-    const designs = automatic || base
-      ? input.flatMap(item => components(item.paths).map(paths => ({name: item.name, paths})))
-      : [{name: input[0]?.name ?? '', paths: input.reduce<Paths>((result, item) => boolean(result, item.paths), [])}];
+    const designs: typeof input = automatic || base
+      ? input.flatMap(item => item.outline ? [item] : components(item.paths).map(paths => ({name: item.name, paths})))
+      : input[0]?.outline ? input
+        : [{name: input[0]?.name ?? '', paths: input.reduce<Paths>((result, item) => boolean(result, item.paths), [])}];
     if (!designs.length || designs.some((d) => !d.paths.length || d.paths.flat().length > 20000)) {
       setMessage('Choose a simpler closed outline.');
       return;
@@ -1172,7 +1178,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       setMessage('A scene can contain up to 60 parts.');
       return;
     }
-    const added = designs.map(({name, paths}, i) => {
+    const added = designs.map(({name, paths, outline}, i) => {
       const b = bounds(paths),
         q = makePart(
           name.slice(0, 100),
@@ -1187,6 +1193,15 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
         q.stock = base?.stock ?? q.stock;
         q.thickness = base?.thickness ?? q.thickness;
       } else if (base && scope && emptyScope) q.flat = true;
+      if (outline) {
+        q.orderedDesign = true;
+        q.design = [{
+          ...outline,
+          id: q.id + '-outline',
+          x: outline.x - b.x - b.w / 2,
+          y: outline.y - b.y - (q.pose || q.flat || !q.parent ? b.h / 2 : b.h),
+        }];
+      }
       q.u = automatic && base && !creationScope
         ? Math.min(600, base.u + (base.width + q.width) / 2 + 5 + i * 15)
         : Math.min(300, i * 15);

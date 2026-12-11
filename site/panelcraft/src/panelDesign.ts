@@ -1,4 +1,4 @@
-import {roundCorners} from '../../shared/round-corners';
+import {filletPath, roundCorners} from '../../shared/round-corners';
 import {markContours, type ScoreMark} from './scoring';
 import {boolean, bounds, stroke, transform} from '../../cutcharm/src/geometry';
 import {flattenCubic} from '../../cutcharm/src/curves';
@@ -10,7 +10,7 @@ export const operations = {
   score: 'Score outline',
 } as const;
 export type Operation = keyof typeof operations;
-export type Anchor = Point & {smooth?: boolean; tangent?: Point; incomingTangent?: Point};
+export type Anchor = Point & {smooth?: boolean; tangent?: Point; incomingTangent?: Point; filletRadius?: number};
 export interface PanelShape {
   id: string;
   name: string;
@@ -73,8 +73,27 @@ export function segmentControls(
     b,
   ];
 }
-export function localContours(shape: PanelShape): Paths {
-  return roundCorners(rawLocalContours(shape), shape.cornerRadius, !shape.open);
+export function canFillet(ring: Anchor[], index: number, open = false) {
+  if (ring.length < 3 || (open && (index === 0 || index === ring.length - 1))) return false;
+  const a = ring[(index + ring.length - 1) % ring.length], b = ring[index], c = ring[(index + 1) % ring.length];
+  if (a.smooth || c.smooth) return false;
+  const ux = b.X - a.X, uy = b.Y - a.Y, vx = c.X - b.X, vy = c.Y - b.Y;
+  return Math.abs(ux * vy - uy * vx) > 1e-8 * Math.hypot(ux, uy) * Math.hypot(vx, vy);
+}
+
+export function localContours(shape: PanelShape, report?: (point: Point, radius: number) => void): Paths {
+  const raw = rawLocalContours(shape);
+  if (shape.annotation) return roundCorners(raw, shape.cornerRadius, !shape.open);
+  return raw.map((path, i) => {
+    let radii: Map<Point, number> | undefined;
+    const ring = shape.contours[i];
+    ring.forEach((point, index) => {
+      if (point.filletRadius && !point.smooth && canFillet(ring, index, shape.open))
+        (radii ??= new Map()).set(point, point.filletRadius);
+    });
+    const radius = shape.cornerRadius ?? 0;
+    return radius || radii ? filletPath(path, radius, !shape.open, radii, report) : path;
+  });
 }
 export function rawLocalContours(shape: PanelShape): Paths {
   if (shape.annotation) {
@@ -230,7 +249,9 @@ export function validDesign(shapes: PanelShape[]) {
                 (p.incomingTangent === undefined ||
                   (p.incomingTangent && coord(p.incomingTangent.X) && coord(p.incomingTangent.Y))) &&
                 (p.tangent === undefined || (p.tangent && coord(p.tangent.X) && coord(p.tangent.Y))) &&
-                (p.smooth === undefined || typeof p.smooth === 'boolean')
+                (p.smooth === undefined || typeof p.smooth === 'boolean') &&
+                (p.filletRadius === undefined ||
+                  (Number.isFinite(p.filletRadius) && p.filletRadius > 0 && p.filletRadius <= 1200))
             )
         )
     ) &&

@@ -1851,7 +1851,7 @@ try {
   await page.getByRole('menu', { name: 'Actions for Back' }).getByRole('menuitem', { name: 'Add shape…' }).click();
   const backPicker = page.getByRole('dialog', { name: 'Add shape', exact: true });
   await expect(backPicker).toHaveAccessibleDescription('Add to Back');
-  await expect(backPicker.getByRole('tab')).toHaveText(['File', 'Procedural', 'Text']);
+  await expect(backPicker.getByRole('tab')).toHaveText(['File', 'Procedural', 'Text', 'Custom']);
   await backPicker.getByRole('tab', { name: 'File', exact: true }).click();
   await expect(backPicker.locator('.model-sample-list').getByRole('button')).toHaveText([
     'Bitmap (PNG, JPG)', 'Vector (SVG)', 'Vector as scoring (SVG)', 'Vector from 3D model',

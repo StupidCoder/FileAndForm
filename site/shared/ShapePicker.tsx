@@ -1,8 +1,9 @@
 import { lazy, Suspense, useId, useMemo, useRef, useState, type ChangeEvent, type ComponentProps } from 'react';
 import { ProceduralShapeFields, ShapeFillFields } from '../cutcharm/src/EditorControls';
-import { bounds, filledShapeOutline, layerOutline, pathData } from '../cutcharm/src/geometry';
+import { bounds, components, filledShapeOutline, layerOutline, pathData } from '../cutcharm/src/geometry';
 import { importSVG, importSvgRegions } from '../cutcharm/src/import';
-import { label, shapeLayer, SHAPES, type FillOptions, type Paths, type ShapeLayer } from '../cutcharm/src/model';
+import { label, shapeLayer, SHAPES, MIN_SHAPE_SIZE, MAX_SHAPE_SIZE, type FillOptions, type Paths, type ShapeLayer } from '../cutcharm/src/model';
+import { composePanel, type PanelShape } from '../panelcraft/src/panelDesign';
 import { artworkShape, type FillColors } from './artwork-shape';
 import { ImportDialog } from './ImportDialog';
 import type { createTranslator } from './locale';
@@ -17,7 +18,11 @@ import './model-selector.css';
 import './shape-picker.css';
 
 const ModelSelector = lazy(() => import('./ModelSelector'));
-const tabs = [{ id: 'file', label: 'File' }, { id: 'procedural', label: 'Procedural' }, { id: 'text', label: 'Text' }] as const;
+const CustomShapeEditor = lazy(() => import('./CustomShapeEditor'));
+const tabs = [
+  { id: 'file', label: 'File' }, { id: 'procedural', label: 'Procedural' },
+  { id: 'text', label: 'Text' }, { id: 'custom', label: 'Custom' },
+] as const;
 const imports = {
   bitmap: { label: 'Bitmap (PNG, JPG)', accept: 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp' },
   svg: { label: 'Vector (SVG)', accept: 'image/svg+xml,.svg' },
@@ -41,7 +46,7 @@ function OutlinePreview({ regions, scoring, title, hint, colors, framePaths }: {
   </div></figure>;
 }
 
-export default function ShapePicker({ t, destination, outlineOnly = false, output, slots, shapeSize = 65, maxImportSize = 400, colors, onClose, onShape, onArtwork, onSingleLine, onModel }: {
+export default function ShapePicker({ t, destination, outlineOnly = false, output, slots, shapeSize = 65, maxImportSize = 400, colors, onClose, onShape, onArtwork, onSingleLine, onModel, customOutline }: {
   t: ReturnType<typeof createTranslator>;
   destination?: string;
   outlineOnly?: boolean;
@@ -51,6 +56,11 @@ export default function ShapePicker({ t, destination, outlineOnly = false, outpu
   maxImportSize?: number;
   colors?: FillColors;
   onClose: () => void;
+  customOutline?: {
+    apply: (outline: PanelShape, paths: Paths) => void;
+    submitLabel?: string;
+    maxSize: number;
+  };
   onShape: (layer: ShapeLayer) => void;
   onArtwork: (artwork: TracedArtwork) => void;
   onSingleLine?: (text: string, paths: Paths, size: number) => void;
@@ -58,6 +68,21 @@ export default function ShapePicker({ t, destination, outlineOnly = false, outpu
 }) {
   const prefix = useId();
   const [tab, setTab] = useState<ShapeChoice>('procedural');
+  const activeCustom = tab === 'custom';
+  const [customVisited, setCustomVisited] = useState(false);
+  const [customShapes, setCustomShapes] = useState<PanelShape[]>([]);
+  const customPaths = useMemo(() => composePanel([], customShapes, true), [customShapes]);
+  const customFrame = bounds(customPaths);
+  const customSize = Math.max(customFrame.w, customFrame.h);
+  const minCustomSize = customOutline ? 1 : MIN_SHAPE_SIZE;
+  const maxCustomSize = customOutline?.maxSize ?? Math.min(maxImportSize, MAX_SHAPE_SIZE);
+  const customProblem = useMemo(() => {
+    if (!customPaths.length || components(customPaths).length !== 1) return 'Draw one connected outline.';
+    if (customSize < minCustomSize || customSize > maxCustomSize || Math.min(customFrame.w, customFrame.h) < 1)
+      return 'Use an outline from {min} to {max} mm, with both dimensions at least 1 mm.';
+    if (customPaths.flat().length > 20000) return 'Choose a simpler closed outline.';
+    return '';
+  }, [customPaths, customSize, minCustomSize, maxCustomSize, customFrame.w, customFrame.h]);
   const [fill, setFill] = useState<FillOptions>({});
   const [textFill, setTextFill] = useState<FillOptions>({ border: .5, width: .6 });
   const [svgTemplate] = useState(() => shapeLayer('svg'));
@@ -89,6 +114,13 @@ export default function ShapePicker({ t, destination, outlineOnly = false, outpu
   const tracing = tab === 'file' && source?.kind === 'bitmap';
   const addLabel = t(outlineOnly ? 'Use base shape' : 'Add shape');
   const vectorTitle = t('Vector preview');
+
+  function applyCustom() {
+    const outline = customShapes[0];
+    if (!outline || customProblem || slots < 1) return;
+    if (customOutline) customOutline.apply(outline, customPaths);
+    else onShape({ ...shapeLayer('svg'), name: outline.name, paths: customPaths, size: customSize });
+  }
 
   function chooseFile(kind: ImportKind) {
     pendingKind.current = kind;
@@ -229,19 +261,27 @@ export default function ShapePicker({ t, destination, outlineOnly = false, outpu
         if (file) { setCustomFont(file); setFont('custom'); }
       }}/>
       <div className="model-source-controls">
-        <WorkspaceTabs prefix={prefix} label={t('Shape source')} active={tab} onSelect={setTab}
-          tabs={tabs.map(({ id, label }) => ({ id, label: t(label) }))}/>
-        <div className="model-source-panel" id={`${prefix}-panel`} role="tabpanel" aria-labelledby={`${prefix}-tab-${tab}`}>
+        <WorkspaceTabs prefix={prefix} label={t('Shape source')} active={tab} onSelect={id => {
+          setTab(id);
+          if (id === 'custom') setCustomVisited(true);
+        }} tabs={tabs.map(({ id, label }) => ({ id, label: t(label) }))}/>
+        {!activeCustom && <div className="model-source-panel" id={`${prefix}-panel`} role="tabpanel" aria-labelledby={`${prefix}-tab-${tab}`}>
           <PickerStrip key={tab} {...picks} previous={t('Previous options')} next={t('More options')}/>
-        </div>
+        </div>}
       </div>
+      {customVisited && <div className="shape-custom-workspace" hidden={!activeCustom}
+        id={activeCustom ? `${prefix}-panel` : undefined} role="tabpanel" aria-labelledby={`${prefix}-tab-custom`}>
+        <Suspense fallback={<p role="status">{t('Loading…')}</p>}>
+          <CustomShapeEditor t={t} shapes={customShapes} update={setCustomShapes}/>
+        </Suspense>
+      </div>}
       {tracing && <div className="model-picker-preview-switch" role="group" aria-label={t('Preview')}>
         <button type="button" className="suite-button" aria-pressed={mobilePreview === 'model'}
           onClick={() => setMobilePreview('model')}>{t('Original')}</button>
         <button type="button" className="suite-button" aria-pressed={mobilePreview === 'vector'}
           onClick={() => setMobilePreview('vector')}>{vectorTitle}</button>
       </div>}
-      <div className="model-picker-workspace" data-tracing={tracing} data-mobile-preview={mobilePreview}>
+      {!activeCustom && <div className="model-picker-workspace" data-tracing={tracing} data-mobile-preview={mobilePreview}>
         {tracing ? <>
           <div className="model-picker-pane model-picker-3d"><figure><figcaption>{t('Original')}</figcaption><div className="bitmap-sheet">
             {bitmap?.loaded && <img src={bitmap.loaded.url} alt={t('Original bitmap')}/>}
@@ -254,9 +294,18 @@ export default function ShapePicker({ t, destination, outlineOnly = false, outpu
               onChange={patch => (tab === 'text' ? setTextFill : setFill)(current => ({ ...current, ...patch }))}/>
           </details>}
         </div>
-      </div>
+      </div>}
     </div>}
-    footer={tracing ? trace.footer : <>
+    footer={activeCustom ? <>
+      <p role="status">{customShapes.length > 0 && (customProblem
+        ? t(customProblem, {min: minCustomSize, max: maxCustomSize})
+        : t('{width} × {height} mm', {width: Number(customFrame.w.toFixed(2)), height: Number(customFrame.h.toFixed(2))}))}</p>
+      <div>
+        <button type="button" className="suite-button" onClick={onClose}>{t('Cancel')}</button>
+        <button type="button" className="suite-button model-picker-apply" disabled={!customShapes.length || !!customProblem || slots < 1}
+          onClick={applyCustom}>{customOutline?.submitLabel ? t(customOutline.submitLabel) : addLabel}</button>
+      </div>
+    </> : tracing ? trace.footer : <>
       <p role="status">{problem ? t(problem) : count > slots ? t(limit, { count: slots }) : ''}</p>
       <div>
         <button type="button" className="suite-button" onClick={onClose}>{t('Cancel')}</button>

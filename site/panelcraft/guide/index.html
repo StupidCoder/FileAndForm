@@ -105,6 +105,8 @@
           <dl>
             <dt>Add and organize parts</dt>
             <dd><strong>Add Part</strong> opens the shape picker for procedural shapes, text, or files. The picker can import SVG outlines and score paths, trace a bitmap, or create a vector outline from a 3D model. <strong>Add Assembly</strong> creates an empty named group. Use <strong>Properties</strong> to rename it. Drag a row onto a panel or assembly to reparent it, or drag between rows to reorder it. Reparenting preserves the part’s world position and rotation. An assembly’s descendants follow it when it moves.</dd>
+            <dt>Start with a custom outline</dt>
+            <dd>Open <strong>Add Part</strong> and select the <strong>Custom</strong> tab. Click to sketch on the grid. Points snap to 1 mm. Hold <kbd>Alt</kbd> for free placement. Close the contour, adjust its points and fillets, then click <strong>Create panel</strong> to add it to the scene.</dd>
             <dt>See inside a build</dt>
             <dd>Use the eye icon in <strong>Parts</strong> to cycle through visible, hidden, and isolated. An assembly’s visibility applies to its branch. Turn on <strong>Show hidden parts translucently</strong> to keep hidden parts visible as guides. Double-click an assembly or a standard placeholder to open it for editing.</dd>
             <dt>Arrange viewports</dt>
@@ -127,8 +129,9 @@
             <li><strong>Insert shape…</strong> opens the shape picker. Use <strong>Draw contour</strong> for a custom outline, or add a score label or arrow.</li>
             <li>Click a shape’s operation icon to cycle through <strong>Add</strong>, <strong>Subtract</strong>, and <strong>Score</strong>. Drag rows to reorder operations. For example, subtract a circle, then add a narrow rectangle across it to leave a bridge. The trash icon removes a shape.</li>
             <li>Choose a shape in the list or canvas. Drag to move it, use the handles to resize or rotate, or enter dimensions and a corner radius under <strong>Shape properties</strong>. Nearby shape centers snap with <strong>Snap</strong> enabled.</li>
-            <li>The main <strong>Panel outline</strong> is locked by default. Unlock it when you intend to change the stock outline. Check the surrounding joints after changing it.</li>
+            <li>The main <strong>Panel outline</strong> is locked by default. <strong>Edit points</strong> still works on a locked outline, including one made from a procedural shape. Unlock the outline to move, resize, or delete it as a whole. Check the surrounding joints after changing its geometry.</li>
             <li>In contour editing, double-click a line segment to insert a vertex at the nearest point. Drag vertices and their curve handles to refine the outline. Nearby vertices snap together. Move away along an axis to align with a reference vertex, or snap a connected segment to horizontal or vertical.</li>
+            <li>For a circular transition, draw the straight edges first. In <strong>Edit points</strong>, select their corner, enable <strong>Fillet corner</strong>, and enter a radius. The arc meets both edges tangentially. PanelCraft shows the effective radius if the adjoining edges are too short.</li>
             <li>Scores follow the chosen face. Edit labels and arrows like other shapes. Cut layout provides a separate back-score pass when you have scores on the back.</li>
           </ul>
         </section>

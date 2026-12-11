@@ -15,6 +15,7 @@ import {
   designPaths,
   localContours,
   rawLocalContours,
+  canFillet,
   tangentAt,
   validDesign,
   operations,
@@ -101,7 +102,7 @@ function ShapeHandles({
     if (e.button !== 0 || !e.isPrimary || e.shiftKey || drag.current) return;
     e.stopPropagation();
     pick(at);
-    if (locked) return;
+    if (locked && !at) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const snap = at && !handle ? vertexSnapTargets(snapShapes, shape, at) : undefined;
     const centers = !at && !grip && snapCenters ? {
@@ -196,8 +197,9 @@ function ShapeHandles({
     setGuide(null);
     return {...d.shape, stockContour: undefined, x: d.shape.x + dx, y: d.shape.y + dy};
   }
-  const editingContour = chosen && editNodes && !locked;
+  const editingContour = chosen && editNodes;
   const outline = pathData(editingContour ? rawLocalContours(shown) : localContours(shown), !shown.open);
+  const fillets = editingContour && shown.contours.some(ring => ring.some(point => point.filletRadius));
   const selectedAnchor = shown.contours[node.ring]?.[node.index];
   return (
     <g
@@ -238,6 +240,16 @@ function ShapeHandles({
         >
           <title>{t(shape.name)}</title>
         </path>
+        {fillets && (
+          <path
+            d={pathData(localContours(shown), !shown.open)}
+            fill="none"
+            stroke="var(--accent)"
+            strokeWidth={2}
+            vectorEffect="non-scaling-stroke"
+            pointerEvents="none"
+          />
+        )}
         {editingContour && (
           <path
             d={outline}
@@ -409,6 +421,7 @@ export function PanelDesigner({
   setFace,
   update,
   panelPicker,
+  singleOutline = false,
   draw,
 }: {
   shapes: PanelShape[];
@@ -418,6 +431,7 @@ export function PanelDesigner({
   setFace: (f: 1 | -1) => void;
   update: (s: PanelShape[]) => void;
   panelPicker?: ReactNode;
+  singleOutline?: boolean;
   draw: (
     overlay: (zoom: number) => ReactNode,
     extent: Paths,
@@ -433,7 +447,7 @@ export function PanelDesigner({
   const [over, setOver] = useState('');
   const reorder = useRef<string | null>(null);
   const [picking, setPicking] = useState(false);
-  const [sketch, setSketch] = useState<Point[] | null>(null);
+  const [sketch, setSketch] = useState<Point[] | null>(singleOutline ? [] : null);
   const [error, setError] = useState('');
   const sketchGroup = useRef<SVGGElement>(null);
   const current = useMemo(
@@ -464,8 +478,20 @@ export function PanelDesigner({
   const framing = bounds(extent);
   const unit = Math.max(framing.w, framing.h, 10) / 240;
 
-  const ring = shape?.contours[node.ring],
+  const annotationContours = useMemo(() => shape?.annotation ? rawLocalContours(shape) : undefined, [shape]);
+  const pointShape: PanelShape | undefined = shape && annotationContours?.length
+    ? {...shape, name: rowName(shape).slice(0, 100), annotation: undefined, contours: annotationContours}
+    : shape;
+  const ring = pointShape?.contours[node.ring],
     anchor = ring?.[node.index];
+  const filletAvailable = !!ring && canFillet(ring, node.index, shape?.open);
+  const filletHint = t('A fillet needs two straight segments meeting at a corner.');
+  let appliedFillet: number | undefined;
+  if (nodes && shape && anchor?.filletRadius) {
+    localContours(shape, (point, radius) => {
+      if (point === anchor) appliedFillet = radius;
+    });
+  }
   const baseBox = bounds(base);
   function choose(s?: PanelShape) {
     setSelection(s?.id ?? '');
@@ -483,7 +509,10 @@ export function PanelDesigner({
     setDraft(null);
   }
   function commit(s: PanelShape) {
-    if (isLocked(s) || !validDesign([s])) return;
+    if (!isLocked(s)) commitPoints(s);
+  }
+  function commitPoints(s: PanelShape) {
+    if (!validDesign([s])) return;
     update(shapes.map((other) => (other.id === s.id ? s : other)));
   }
   function insert(s: PanelShape) {
@@ -514,7 +543,7 @@ export function PanelDesigner({
       setError('Draw a closed area with at least three points.');
       return;
     }
-    const s = createPanelShape(t('Custom contour'), [sketch], sketchOp, face);
+    const s = createPanelShape(t(singleOutline ? 'Custom shape' : 'Custom contour'), [sketch], sketchOp, face);
     if (open) s.open = true;
     insert(s);
     setNodes(true);
@@ -576,7 +605,26 @@ export function PanelDesigner({
   const controls = (
     <>
       {panelPicker}
-      <SidebarSection title="Shapes" initiallyOpen>
+      {singleOutline ? (
+        <div className="design-shape-properties">
+          {sketch ? <>
+            <p>{t('Click to place contour points.')}</p>
+            <div className="scene-fields">
+              <button disabled={!sketch.length} onClick={() => setSketch(sketch.slice(0, -1))}>
+                {t('Remove last point')}
+              </button>
+              <button disabled={sketch.length < 3} onClick={() => finish()}>
+                {t('Close contour')}
+              </button>
+            </div>
+          </> : <button onClick={() => {
+            update([]);
+            setNodes(false);
+            setSketch([]);
+            setError('');
+          }}>{t('Redraw outline')}</button>}
+        </div>
+      ) : <SidebarSection title="Shapes" initiallyOpen>
         <ol className="design-shapes" aria-label={t('Shapes')}>
           {shapes.map((s, i) => (
             <li
@@ -766,84 +814,87 @@ export function PanelDesigner({
             </div>
           </>
         )}
-      </SidebarSection>
+      </SidebarSection>}
       {!sketch && shapes.length > 0 && (
-        <SidebarSection title="Shape properties">
+        <SidebarSection title={singleOutline ? 'Outline properties' : 'Shape properties'} initiallyOpen={singleOutline}>
           {shape && (
-            <fieldset key={shape.id} className="design-shape-properties" disabled={isLocked(shape)}>
-              <label>
-                {t('Shape name')}
-                <input
-                  maxLength={100}
-                  value={shape.name}
-                  onChange={(e) => commit({...shape, name: e.target.value})}
-                />
-              </label>
-              {shape.annotation?.kind === 'label' && (
+            <div key={shape.id} className="design-shape-properties">
+              <fieldset className="design-shape-properties" disabled={isLocked(shape)}>
                 <label>
-                  {t('Score text')}
+                  {t('Shape name')}
                   <input
-                    maxLength={80}
-                    value={shape.annotation.text}
-                    onChange={(e) =>
-                      commit({...shape, annotation: {...shape.annotation!, text: e.target.value}})
-                    }
+                    maxLength={100}
+                    value={shape.name}
+                    onChange={(e) => commit({...shape, name: e.target.value})}
                   />
                 </label>
-              )}
-              {shape.open &&
-                shape.operation !== 'score' &&
-                number('Line width (mm)', shape.lineWidth ?? 1, 0.1, 100, (lineWidth) =>
-                  commit({...shape, lineWidth})
+                {shape.annotation?.kind === 'label' && (
+                  <label>
+                    {t('Score text')}
+                    <input
+                      maxLength={80}
+                      value={shape.annotation.text}
+                      onChange={(e) =>
+                        commit({...shape, annotation: {...shape.annotation!, text: e.target.value}})
+                      }
+                    />
+                  </label>
                 )}
-              {shape.operation === 'score' && (
-                <label>
-                  {t('Shape score face')}
-                  <select
-                    aria-label={t('Shape score face')}
-                    value={shape.face}
-                    onChange={(e) => {
-                      const f = Number(e.target.value) as 1 | -1;
-                      commit({...shape, face: f});
-                      setFace(f);
-                    }}
+                {shape.open &&
+                  shape.operation !== 'score' &&
+                  number('Line width (mm)', shape.lineWidth ?? 1, 0.1, 100, (lineWidth) =>
+                    commit({...shape, lineWidth})
+                  )}
+                {shape.operation === 'score' && (
+                  <label>
+                    {t('Shape score face')}
+                    <select
+                      aria-label={t('Shape score face')}
+                      value={shape.face}
+                      onChange={(e) => {
+                        const f = Number(e.target.value) as 1 | -1;
+                        commit({...shape, face: f});
+                        setFace(f);
+                      }}
+                    >
+                      <option value={1}>{t('Front face')}</option>
+                      <option value={-1}>{t('Back face')}</option>
+                    </select>
+                  </label>
+                )}
+                <div className="scene-fields">
+                  {number('Shape X (mm)', shape.x, -5000, 5000, (x) =>
+                    commit({...shape, stockContour: undefined, x})
+                  )}
+                  {number('Shape Y (mm)', shape.y, -5000, 5000, (y) =>
+                    commit({...shape, stockContour: undefined, y})
+                  )}
+                  {number('Shape width (mm)', b.w, 0.1, 2400, (n) => resize('X', n))}
+                  {number('Shape height (mm)', b.h, 0.1, 2400, (n) => resize('Y', n))}
+                  {number('Corner radius (mm)', shape.cornerRadius ?? 0, 0, 1200, (cornerRadius) =>
+                    commit({...shape, cornerRadius})
+                  )}
+                  {number('Shape rotation (°)', shape.rotation, -360, 360, (rotation) =>
+                    commit({...shape, stockContour: undefined, rotation})
+                  )}
+                </div>
+                {!singleOutline && <div className="scene-fields">
+                  <button disabled={!canMoveShape(active, active - 1)} onClick={() => moveShape(active, active - 1)}>
+                    {t('Apply earlier')}
+                  </button>
+                  <button
+                    disabled={!canMoveShape(active, active + 1)}
+                    onClick={() => moveShape(active, active + 1)}
                   >
-                    <option value={1}>{t('Front face')}</option>
-                    <option value={-1}>{t('Back face')}</option>
-                  </select>
-                </label>
-              )}
-              <div className="scene-fields">
-                {number('Shape X (mm)', shape.x, -5000, 5000, (x) =>
-                  commit({...shape, stockContour: undefined, x})
-                )}
-                {number('Shape Y (mm)', shape.y, -5000, 5000, (y) =>
-                  commit({...shape, stockContour: undefined, y})
-                )}
-                {number('Shape width (mm)', b.w, 0.1, 2400, (n) => resize('X', n))}
-                {number('Shape height (mm)', b.h, 0.1, 2400, (n) => resize('Y', n))}
-                {number('Corner radius (mm)', shape.cornerRadius ?? 0, 0, 1200, (cornerRadius) =>
-                  commit({...shape, cornerRadius})
-                )}
-                {number('Shape rotation (°)', shape.rotation, -360, 360, (rotation) =>
-                  commit({...shape, stockContour: undefined, rotation})
-                )}
-              </div>
-              <div className="scene-fields">
-                <button disabled={!canMoveShape(active, active - 1)} onClick={() => moveShape(active, active - 1)}>
-                  {t('Apply earlier')}
-                </button>
-                <button
-                  disabled={!canMoveShape(active, active + 1)}
-                  onClick={() => moveShape(active, active + 1)}
-                >
-                  {t('Apply later')}
-                </button>
-                <button disabled={!!shape.annotation} aria-pressed={nodes} onClick={() => setNodes(!nodes)}>
-                  {t('Edit points')}
-                </button>
-              </div>
-              {nodes && anchor && ring && (
+                    {t('Apply later')}
+                  </button>
+                </div>}
+              </fieldset>
+              <button disabled={!pointShape?.contours.length} aria-pressed={nodes} onClick={() => setNodes(!nodes)}>
+                {t('Edit points')}
+              </button>
+              {nodes && shape.annotation && <p>{t('Editing a point converts this score mark to paths.')}</p>}
+              {nodes && pointShape && anchor && ring && (
                 <>
                   <p>
                     {t('Double-click an edge to add a point.')}{' '}
@@ -856,20 +907,46 @@ export function PanelDesigner({
                       type="checkbox"
                       checked={!!anchor.smooth}
                       onChange={(e) =>
-                        commit(replacePoint(shape, node, {...anchor, smooth: e.target.checked}))
+                        commitPoints(replacePoint(pointShape, node, {...anchor, smooth: e.target.checked,
+                          filletRadius: e.target.checked ? undefined : anchor.filletRadius}))
                       }
                     />
                     {t('Smooth point')}
                   </label>
+                  <label className="mount-toggle" title={filletAvailable ? undefined : filletHint}>
+                    <input
+                      type="checkbox"
+                      checked={anchor.filletRadius !== undefined}
+                      disabled={!filletAvailable && anchor.filletRadius === undefined}
+                      aria-description={filletAvailable ? undefined : filletHint}
+                      onChange={(e) => commitPoints(replacePoint(pointShape, node, {...anchor, smooth: false,
+                        filletRadius: e.target.checked ? (shape.cornerRadius || 5) : undefined}))}
+                    />
+                    {t('Fillet corner')}
+                  </label>
+                  {anchor.filletRadius !== undefined && (
+                    <div className="scene-fields">
+                      {number('Fillet radius (mm)', anchor.filletRadius, 0.1, 1200, (filletRadius) =>
+                        commitPoints(replacePoint(pointShape, node, {...anchor, filletRadius}))
+                      )}
+                      {appliedFillet === undefined
+                        ? <p role="status">{filletHint}</p>
+                        : appliedFillet < anchor.filletRadius - 0.001 && (
+                          <p role="status">{t('Radius limited by the edges to {radius} mm.', {
+                            radius: Number(appliedFillet.toFixed(3)),
+                          })}</p>
+                        )}
+                    </div>
+                  )}
                   <div className="scene-fields">
                     {number('Point X (mm)', anchor.X, -5000, 5000, (X) =>
-                      commit(replacePoint(shape, node, {...anchor, X}))
+                      commitPoints(replacePoint(pointShape, node, {...anchor, X}))
                     )}
                     {number('Point Y (mm)', anchor.Y, -5000, 5000, (Y) =>
-                      commit(replacePoint(shape, node, {...anchor, Y}))
+                      commitPoints(replacePoint(pointShape, node, {...anchor, Y}))
                     )}
                     <button
-                      disabled={shape.contours.flat().length >= 20000}
+                      disabled={pointShape.contours.flat().length >= 20000}
                       onClick={() => {
                         const next =
                           ring[node.index + 1] ??
@@ -879,8 +956,8 @@ export function PanelDesigner({
                                 Y: 2 * anchor.Y - ring[node.index - 1].Y,
                               }
                             : ring[0]);
-                        commit(
-                          replacePoint(shape, node, anchor, {
+                        commitPoints(
+                          replacePoint(pointShape, node, anchor, {
                             X: (anchor.X + next.X) / 2,
                             Y: (anchor.Y + next.Y) / 2,
                           })
@@ -893,7 +970,7 @@ export function PanelDesigner({
                     <button
                       disabled={ring.length <= (shape.open ? 2 : 3)}
                       onClick={() => {
-                        commit(replacePoint(shape, node));
+                        commitPoints(replacePoint(pointShape, node));
                         setNode({...node, index: Math.max(0, node.index - 1)});
                       }}
                     >
@@ -902,7 +979,7 @@ export function PanelDesigner({
                   </div>
                 </>
               )}
-            </fieldset>
+            </div>
           )}
         </SidebarSection>
       )}
@@ -920,9 +997,15 @@ export function PanelDesigner({
           height={40000}
           fill="transparent"
           onPointerDown={(e) => {
-            if (e.button !== 0 || sketch.length >= 20000) return;
+            if (e.button !== 0 || sketch.length >= 20000 || (singleOutline && (!e.isPrimary || e.shiftKey))) return;
             e.stopPropagation();
-            setSketch([...sketch, local(e, sketchGroup.current!)]);
+            const point = local(e, sketchGroup.current!);
+            const next = singleOutline && snap && !e.altKey
+              ? {X: Math.round(point.X), Y: Math.round(point.Y)}
+              : point;
+            const previous = sketch.at(-1);
+            if (!singleOutline || !previous || next.X !== previous.X || next.Y !== previous.Y)
+              setSketch([...sketch, next]);
           }}
         />
         <path
@@ -972,7 +1055,7 @@ export function PanelDesigner({
         {shape && (shape.operation !== 'score' || shape.face === face) && (
           <ShapeHandles
             key={'selected-' + shape.id}
-            shape={shape}
+            shape={nodes && pointShape ? pointShape : shape}
             chosen
             locked={isLocked(shape)}
             editNodes={nodes}
@@ -982,7 +1065,7 @@ export function PanelDesigner({
             pick={(at) => {
               if (at) setNode(at);
             }}
-            commit={commit}
+            commit={nodes ? commitPoints : commit}
             preview={setDraft}
             unit={unit / zoom}
           />
@@ -1003,6 +1086,17 @@ export function PanelDesigner({
             slots={100}
             onClose={() => setPicking(false)}
             onShape={(s) => picked(s.name, filledShapeOutline(s))}
+            customOutline={{
+              apply: (outline, paths) => {
+                const box = bounds(paths);
+                setPicking(false);
+                insert({...outline, face,
+                  x: outline.x + baseBox.x + baseBox.w / 2 - box.x - box.w / 2,
+                  y: outline.y + baseBox.y + baseBox.h / 2 - box.y - box.h / 2,
+                });
+              },
+              maxSize: 600,
+            }}
             onArtwork={artwork}
             onModel={(_, art) => artwork(art)}
           />
