@@ -1,12 +1,12 @@
 import {SidebarSection} from './SidebarSection';
 import {TrashButton} from '../../shared/TrashButton';
 import {lazy, Suspense, useState, useRef, useMemo, useLayoutEffect, type ReactNode, type PointerEvent} from 'react';
-import type {ScoreLines} from './scoring';
+import {scoreModes, scoreShape, scoreSpacing, type ScoreLines, type ScoreMode} from './scoring';
 import {artworkShape} from '../../shared/artwork-shape';
 import type {TracedArtwork} from '../../shared/TraceDialog';
 import {NumberField} from '../../shared/NumberField';
-import {bounds, boolean, clipLines, filledShapeOutline, pathData} from '../../cutcharm/src/geometry';
-import type {Paths, Point} from '../../cutcharm/src/model';
+import {bounds, boolean, filledShapeOutline, pathData, staggeredHolesTooDense} from '../../cutcharm/src/geometry';
+import {HOLE_DIAMETER, HOLE_GAP, type Paths, type Point} from '../../cutcharm/src/model';
 import {
   createPanelShape,
   annotationShape,
@@ -523,18 +523,13 @@ export function PanelDesigner({
   const material = useMemo(() => composePanel(base, current, true), [base, current]);
   const scores = useMemo(() => current
     .filter((s) => s.operation === 'score')
-    .map((s) => ({
-      source: s.id,
-      face: s.face,
-      paths: clipLines(
-        designPaths(s).map((r) => (s.open ? r : [...r, r[0]])),
-        material
-      ),
-    })), [current, material]);
+    .map((s) => scoreShape(s, designPaths(s), material)), [current, material]);
   const highlight = useMemo(() => {
     if (!shape) return [];
     if (shape.operation === 'score') {
-      return shape.face === face ? scores.find(score => score.source === shape.id)?.paths ?? [] : [];
+      if (shape.face !== face) return [];
+      const mark = scores.find(score => score.source === shape.id);
+      return mark?.filled ? mark.paths.map(ring => [...ring, ring[0]]) : mark?.paths ?? [];
     }
     return designPaths(shape).filter(ring => ring.length > 1).map(ring => [...ring, ring[0]]);
   }, [shape, face, scores]);
@@ -986,12 +981,35 @@ export function PanelDesigner({
                     />
                   </label>
                 )}
-                {shape.open &&
-                  shape.operation !== 'score' &&
+                {shape.open && (shape.operation !== 'score' || (shape.scoreMode && shape.scoreMode !== 'outline')) &&
                   number('Line width (mm)', shape.lineWidth ?? 1, 0.1, 100, (lineWidth) =>
                     commit({...shape, lineWidth})
                   )}
-                {shape.operation === 'score' && (
+                {!shape.open && shape.operation === 'subtract' && <>
+                  <label>
+                    {t('Fill pattern')}
+                    <select aria-label={t('Fill pattern')} value={shape.holePattern ? 'staggered-holes' : 'none'}
+                      onChange={e => commit({...shape, holePattern: e.currentTarget.value === 'staggered-holes' ? {} : undefined})}>
+                      <option value="none">{t('None')}</option>
+                      <option value="staggered-holes">{t('Staggered holes')}</option>
+                    </select>
+                  </label>
+                  {shape.holePattern && <>
+                    <div className="scene-fields">
+                      {number('Hole diameter (mm)', shape.holePattern.holeDiameter ?? HOLE_DIAMETER.initial,
+                        HOLE_DIAMETER.min, HOLE_DIAMETER.max, holeDiameter =>
+                          commit({...shape, holePattern: {...shape.holePattern, holeDiameter}}))}
+                      {number('Hole gap (mm)', shape.holePattern.holeGap ?? HOLE_GAP.initial,
+                        HOLE_GAP.min, HOLE_GAP.max, holeGap =>
+                          commit({...shape, holePattern: {...shape.holePattern, holeGap}}))}
+                      {number('Pattern rotation (°)', shape.holePattern.patternRotation ?? 0, -360, 360, patternRotation =>
+                        commit({...shape, holePattern: {...shape.holePattern, patternRotation}}))}
+                    </div>
+                    {staggeredHolesTooDense(localContours(shape), shape.holePattern) &&
+                      <p role="status">{t('Increase the hole diameter or gap to fit the pattern.')}</p>}
+                  </>}
+                </>}
+                {shape.operation === 'score' && <>
                   <label>
                     {t('Shape score face')}
                     <select
@@ -1007,7 +1025,17 @@ export function PanelDesigner({
                       <option value={-1}>{t('Back face')}</option>
                     </select>
                   </label>
-                )}
+                  <label>
+                    {t('Scoring mode')}
+                    <select aria-label={t('Scoring mode')} value={shape.scoreMode ?? 'outline'}
+                      onChange={e => commit({...shape, scoreMode: e.currentTarget.value as ScoreMode})}>
+                      {Object.entries(scoreModes).map(([mode, label]) => <option key={mode} value={mode}>{t(label)}</option>)}
+                    </select>
+                  </label>
+                  {shape.scoreMode === 'crosshatch' &&
+                    number('Hatch spacing (mm)', shape.scoreSpacing ?? scoreSpacing.initial, scoreSpacing.min,
+                      scoreSpacing.max, spacing => commit({...shape, scoreSpacing: spacing}))}
+                </>}
                 <div className="scene-fields">
                   {number('Shape X (mm)', shape.x, -5000, 5000, (x) =>
                     commit({...shape, stockContour: undefined, x})

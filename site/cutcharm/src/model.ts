@@ -15,7 +15,7 @@ export const MAX_ASPECT = 2;
 export const MODES = ['solid', 'outlined', 'cut', 'scoring'] as const;
 export const FILL_PATTERNS = [
     'rays', 'spiral', 'grid', 'hexagon-grid', 'maze', 'twisted-shapes', 'packed-shapes', 'voronoi', 'branching-scrollwork',
-    'floral-filigree', 'flowering-vines', 'star-and-cross', 'leaf-veins', 'truchet', 'guilloche', 'easter-egg',
+    'floral-filigree', 'flowering-vines', 'star-and-cross', 'leaf-veins', 'truchet', 'guilloche', 'easter-egg', 'staggered-holes',
 ] as const;
 export type FillPattern = typeof FILL_PATTERNS[number];
 export const PATTERNS = ['none', ...FILL_PATTERNS] as const;
@@ -67,6 +67,15 @@ export const DEFAULT_VEIN_PAIRS = 7;
 export const DEFAULT_GUILLOCHE_LOBES = 12;
 export const DEFAULT_GUILLOCHE_OVERLAP = 72;
 export const DEFAULT_GUILLOCHE_SPACING = 7;
+export const HOLE_DIAMETER = { min: .2, max: 100, initial: 2 };
+export const HOLE_GAP = { min: .1, max: 100, initial: .8 };
+export type StaggeredHoleOptions = {
+    holeDiameter?: number;
+    holeGap?: number;
+    patternRotation?: number;
+    patternX?: number;
+    patternY?: number;
+};
 export const PACKED_SHAPES = ['star', 'circle', 'square', 'heart'] as const;
 export type PackedShape = typeof PACKED_SHAPES[number];
 
@@ -80,16 +89,13 @@ interface LayerBase {
     rotation: number;
 }
 
-export interface ShapeFill {
+export interface ShapeFill extends StaggeredHoleOptions {
     design: typeof MODES[number];
     border: number;
     pattern: Pattern;
     count: number;
     width: number;
     turns: number;
-    patternX?: number;
-    patternY?: number;
-    patternRotation?: number;
     patternSeed?: number;
     mazeStyle?: MazeStyle;
     mazeDensity?: number;
@@ -186,6 +192,7 @@ export interface ScoreLayer extends LayerBase {
 export type Layer = ShapeLayer | ScoreLayer;
 
 export function layerFillPattern(layer: ShapeLayer): FillPattern | undefined {
+    if (layer.design === 'cut') return layer.pattern === 'staggered-holes' ? layer.pattern : undefined;
     const style = layer.design === 'scoring' ? layer.scoreStyle : layer.design === 'outlined' ? layer.pattern : undefined;
     return FILL_PATTERNS.find(pattern => pattern === style);
 }
@@ -462,6 +469,8 @@ export function validateProject(saved: Project | SingleWoodProject, positionLimi
             if (l.patternX !== undefined) finite(l.patternX, -400, 400);
             if (l.patternY !== undefined) finite(l.patternY, -400, 400);
             if (l.patternRotation !== undefined) finite(l.patternRotation, -360, 360);
+            if (l.holeDiameter !== undefined) finite(l.holeDiameter, HOLE_DIAMETER.min, HOLE_DIAMETER.max);
+            if (l.holeGap !== undefined) finite(l.holeGap, HOLE_GAP.min, HOLE_GAP.max);
             if (l.patternSeed !== undefined && !validSeed(l.patternSeed)) throw Error('Invalid pattern seed.');
             if (l.mazeStyle !== undefined && !MAZE_STYLES.includes(l.mazeStyle)) throw Error('Invalid maze style.');
             if (l.mazeDensity !== undefined) finite(l.mazeDensity, 1, 24);

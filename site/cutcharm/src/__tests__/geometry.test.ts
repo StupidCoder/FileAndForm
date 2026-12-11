@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { foliageLayout } from '../foliage';
-import { area, boolean, bounds, circle, clipLines, compile, components, cutLayout, layerOutline, offset, pathData, rect, solid, stroke, suggestBridges, svgExport, transform } from '../geometry';
+import { area, boolean, bounds, circle, clipLines, compile, components, cutLayout, layerOutline, offset, pathData, rect, solid, staggeredHoles, stroke, suggestBridges, svgExport, transform } from '../geometry';
 import { DEFAULT_WASTE_RELIEF, initial, parseProject, scoreLayer, shapeLayer, woodLayer, FILL_PATTERNS, LEAF_STYLES, PACKED_SHAPES, SHAPES, TREE_CROWNS, type Bridge, type Layer, type Project } from '../model';
 import nested from '../../examples/nested.ornament.json';
 import snowman from '../../examples/snowman.ornament.json';
@@ -8,6 +8,27 @@ import spiral from '../../examples/spiral.ornament.json';
 import sunburst from '../../examples/sunburst.ornament.json';
 
 const project = (layers: Layer[]) => ({ ...initial(layers), hanger: false });
+
+it('cuts staggered circular holes on a rotated 60° grid and clips them to the layer', () => {
+    const stock = { ...shapeLayer('rectangle'), size: 40 };
+    const grille = { ...shapeLayer('circle'), size: 21, design: 'cut' as const, pattern: 'staggered-holes' as const,
+        holeDiameter: 2, holeGap: .8, patternRotation: 10 };
+    const mask = layerOutline(grille);
+    const holes = staggeredHoles(mask, grille);
+    expect(holes.some(hole => area(hole) > 0 && area(hole) < 2)).toBe(true);
+    const centers = holes.filter(hole => area(hole) > 3).map(hole => {
+        const { x, y, w, h } = bounds([hole]);
+        return { x: x + w / 2, y: y + h / 2 };
+    });
+    const nearest = centers.filter(({ x, y }) => Math.abs(Math.hypot(x, y) - 2.8) < .005);
+    expect(nearest).toHaveLength(6);
+    expect(nearest.every(({ x, y }) => {
+        const heading = Math.atan2(y, x) * 180 / Math.PI;
+        return Math.abs(Math.sin((heading - 10) * Math.PI / 60)) < .004;
+    })).toBe(true);
+    const reloaded = parseProject(JSON.stringify(project([stock, grille])));
+    expect(compile(reloaded).material).toEqual(boolean(layerOutline(stock), holes, 'difference'));
+});
 const withBridges = (p: Project, bridges: Bridge[]): Project => ({ ...p, woods: [{ ...p.woods[0], bridges }] });
 const hasWood = (material: ReturnType<typeof compile>['material'], x: number, y: number) =>
     boolean(material, [rect(x - .02, y - .02, .04, .04)], 'intersection').length > 0;

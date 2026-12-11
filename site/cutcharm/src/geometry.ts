@@ -10,6 +10,7 @@ import {
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
     DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, DEFAULT_WASTE_RELIEF, layerFillPattern, heartProfile,
+    HOLE_DIAMETER, HOLE_GAP, type StaggeredHoleOptions,
     type FillPattern, type Paths, type Point, type Project, type Layer, type ShapeLayer, type Bridge, type WoodLayer,
 } from './model';
 import { mazeWalls } from './maze';
@@ -44,7 +45,8 @@ export function offset(a: Paths, amount: number, join: 'round' | 'miter' = 'roun
 }
 export function area(p: Point[]) { return p.reduce((a, v, i) => { const n = p[(i + 1) % p.length]; return a + v.X * n.Y - n.X * v.Y; }, 0) / 2; }
 export const solid = (p: Point[]) => area(p) < 0 ? [...p].reverse() : p;
-export const circle = (r: number, x = 0, y = 0): Point[] => Array.from({ length: 96 }, (_, i) => ({ X: x + r * Math.cos(i * Math.PI / 48), Y: y + r * Math.sin(i * Math.PI / 48) }));
+export const circle = (r: number, x = 0, y = 0, steps = 96): Point[] =>
+    Array.from({ length: steps }, (_, i) => ({ X: x + r * Math.cos(i * 2 * Math.PI / steps), Y: y + r * Math.sin(i * 2 * Math.PI / steps) }));
 export function star(r: number, n: number, depth: number): Point[] { return Array.from({ length: n * 2 }, (_, i) => { const a = i * Math.PI / n - Math.PI / 2, rr = r * (i % 2 ? depth : 1); return { X: rr * Math.cos(a), Y: rr * Math.sin(a) }; }); }
 export const rect = (x: number, y: number, w: number, h: number): Point[] => [{ X: x, Y: y }, { X: x + w, Y: y }, { X: x + w, Y: y + h }, { X: x, Y: y + h }];
 function classicHeart(samples = 144): Point[] {
@@ -738,7 +740,44 @@ function patternStrips(l: ShapeLayer, pattern: FillPattern, shape: Paths, rotati
     return boolean(strips);
 }
 
+function staggeredHoleGrid(outline: Paths, {
+    holeDiameter = HOLE_DIAMETER.initial, holeGap = HOLE_GAP.initial,
+    patternRotation: rotation = 0, patternX: x = 0, patternY: y = 0,
+}: StaggeredHoleOptions) {
+    const placement = { x, y, rotation };
+    const { x: left, y: top, w, h } = bounds(transform(outline, { x: 0, y: 0, rotation: -rotation }));
+    const pitch = holeDiameter + holeGap, rowPitch = pitch * Math.sqrt(3) / 2, radius = holeDiameter / 2;
+    const origin = transform([[{ X: x, Y: y }]], { x: 0, y: 0, rotation: -rotation })[0][0];
+    const lo = Math.ceil((top - origin.Y - radius) / rowPitch);
+    const hi = Math.floor((top + h - origin.Y + radius) / rowPitch);
+    const tooDense = (hi - lo + 1) * Math.ceil((w + 2 * radius) / pitch + 1) > 6000;
+    return { placement, origin, left, w, pitch, rowPitch, radius, lo, hi, tooDense };
+}
+
+export function staggeredHolesTooDense(outline: Paths, options: StaggeredHoleOptions) {
+    return staggeredHoleGrid(outline, options).tooDense;
+}
+
+/** Circular openings on an equilateral triangular lattice, clipped to their mask. */
+export function staggeredHoles(outline: Paths, options: StaggeredHoleOptions = {}): Paths {
+    if (!outline.length) return [];
+    const { placement, origin, left, w, pitch, rowPitch, radius, lo, hi, tooDense } = staggeredHoleGrid(outline, options);
+    if (tooDense) return [];
+    const holes: Paths = [];
+    // Sample small holes economically, keeping the chord error below 0.006 mm.
+    const steps = 4 * Math.ceil(Math.max(16, Math.PI / Math.acos(1 - .006 / radius)) / 4);
+    for (let row = lo; row <= hi; row++) {
+        const stagger = (row % 2) * pitch / 2;
+        const start = Math.ceil((left - origin.X - stagger - radius) / pitch);
+        const end = Math.floor((left + w - origin.X - stagger + radius) / pitch);
+        for (let col = start; col <= end; col++)
+            holes.push(circle(radius, col * pitch + stagger, row * rowPitch, steps));
+    }
+    return boolean(transform(holes, placement), outline, 'intersection');
+}
+
 function orientedPattern(l: ShapeLayer, pattern: FillPattern, shape: Paths): Paths {
+    if (pattern === 'staggered-holes') return staggeredHoles(shape, l);
     // Generate against bounds in the fill's orientation so rotated walls still reach the rim.
     const rotation = (l.patternRotation ?? 0) % 360;
     const fill = patternStrips(l, pattern, shape, rotation);
@@ -792,6 +831,7 @@ function outlineCutouts(l: ShapeLayer, shape: Paths): Paths {
     const inside = offset(shape, -l.border);
     const pattern = layerFillPattern(l);
     if (!inside.length || !pattern) return inside;
+    if (pattern === 'staggered-holes') return boolean(inside, fillPattern(l, pattern, inside), 'intersection');
     const cutouts = boolean(inside, fillPattern(l, pattern, shape), 'difference');
     if (pattern !== 'floral-filigree' && pattern !== 'flowering-vines') return cutouts;
     // Drop openings too small to contain even one feature of the requested width.
@@ -1064,7 +1104,8 @@ function composeWood(wood: WoodLayer, collectFootprints: boolean) {
         const cut = layer.design === 'cut';
         const hasOpenings = layer.shape === 'svg' || (shape.length > 1 && shape.some(path => area(path) < 0));
         const mask = !cut && hasOpenings ? components(shape).map(part => part[0]) : shape;
-        const footprint = transform(mask, layer);
+        const footprint = transform(cut && layerFillPattern(layer) === 'staggered-holes'
+            ? fillPattern(layer, 'staggered-holes', shape) : mask, layer);
         if (collectFootprints) footprints.push(...footprint);
         if (cut) material = boolean(material, footprint, 'difference');
         else {

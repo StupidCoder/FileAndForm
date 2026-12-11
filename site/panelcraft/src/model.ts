@@ -59,7 +59,7 @@ import {
   type PanelLayer,
   type StackPattern,
 } from './layers';
-import {scoreMarkPaths, supportedLabel, validMarks, type ScoreLines, type ScoreMark} from './scoring';
+import {scoreMarkPaths, scoreShape, supportedLabel, validMarks, type ScoreLines, type ScoreMark} from './scoring';
 import {interferences} from './interference';
 import {applyVeneerCovers, placeholderOpenings, validVeneerCovers, veneerSides,
   type PlaceholderCutter, type VeneerCover, type VeneerOpening} from './placeholderVeneer';
@@ -1390,10 +1390,9 @@ export function compile(project: Project) {
             shape.cornerRadius
           )
         : designPaths(shape);
-      const lines = source.map((r) => (shape.open ? r : [...r, r[0]]));
-      const paths = clipLines(lines, piece.paths);
-      piece.scores.push({source: shape.id, face: shape.face, paths});
-      if (!paths.length) issues.push({id: p.id, message: 'Move the score mark onto the panel.'});
+      const score = scoreShape(shape, source, piece.paths);
+      piece.scores.push(score);
+      if (!score.paths.length) issues.push({id: p.id, message: 'Move the score mark onto the panel.'});
     }
     for (const mark of p.marks ?? []) {
       if (mark.kind === 'label' && (!supportedLabel.test(mark.text) || !mark.text.trim())) {

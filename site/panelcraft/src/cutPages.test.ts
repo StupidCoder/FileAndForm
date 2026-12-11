@@ -1,10 +1,38 @@
 import {describe, expect, it} from 'vitest';
-import {bounds, pathData, rect} from '../../cutcharm/src/geometry';
-import {compile, example, makePart} from './model';
+import {area, bounds, pathData, rect} from '../../cutcharm/src/geometry';
+import {compile, example, makePart, readProject} from './model';
 import {cutSheets, pageSvg} from './cutPages';
+import {createPanelShape} from './panelDesign';
 import {fitsStock} from './panelSplits';
 
 describe('stock pages', () => {
+  it('exports filled back scores with their holes and adjustable crosshatches as lines', () => {
+    const project = example('Empty base');
+    const hole = createPanelShape('Cutout', [rect(-2, -2, 4, 4)], 'subtract');
+    const logo = createPanelShape('Logo', [rect(-10, -8, 20, 16)], 'score', -1);
+    const panel = project.parts[0];
+    panel.design = [hole, {...logo, scoreMode: 'filled'}];
+    const restored = readProject(JSON.stringify(project));
+    const scene = compile(restored);
+    const [mark] = scene.byId.get(panel.id)!.scores;
+    expect(mark.filled).toBe(true);
+    expect(mark.paths.map(area).sort((a, b) => a - b)).toEqual([-16, 320]);
+    const layout = cutSheets(scene);
+    const [fill] = layout.sheets[0].items[0].scores;
+    const back = pageSvg(layout, 0, 'back');
+    expect(back).toContain(`d="${pathData(fill.paths)}" fill="#0000ff" fill-rule="evenodd" stroke="none"`);
+    expect(pageSvg(layout, 0)).not.toContain('fill="#0000ff"');
+
+    const hatches = (spacing: number) => {
+      panel.design = [hole, {...logo, scoreMode: 'crosshatch', scoreSpacing: spacing}];
+      return compile(project).byId.get(panel.id)!.scores[0];
+    };
+    const coarse = hatches(2), fine = hatches(0.5);
+    expect(fine.filled).toBeUndefined();
+    expect(fine.paths.length).toBeGreaterThan(coarse.paths.length);
+    expect(fine.paths.every(line => line.length === 2)).toBe(true);
+  });
+
   it('fills rows and columns, opens more pages, and separates materials and thicknesses', () => {
     const project = example('Empty base');
     project.workArea = {width: 100, height: 100};

@@ -188,7 +188,19 @@ function drawing(
       }
     }
     const seams = model.splits.get(part.id);
-    const surfaceLines: {face: number; paths: typeof paths}[] = [...scores];
+    for (const mark of scores) {
+      if (!mark.filled || !mark.paths.length) continue;
+      const side = mark.face === 1 ? 'front' : 'back';
+      if (showInlays && part.inlays?.[side]) continue;
+      const geo = veneerGeometry(mark.paths, side, part.thickness, part.bend);
+      const ink = new T.MeshBasicMaterial({color: '#664328', transparent: !pickId,
+        opacity: pickId ? 1 : 0.12, depthWrite: !!pickId});
+      const mesh = new T.Mesh(geo, ink);
+      mesh.raycast = () => {};
+      group.add(mesh);
+      resources.push(geo, ink);
+    }
+    const surfaceLines: {face: number; paths: typeof paths}[] = scores.filter(mark => !mark.filled);
     if (kerfs?.length) surfaceLines.push({face: 1, paths: kerfs}, {face: -1, paths: kerfs});
     if (seams)
       for (const line of seams.lines.values()) {
@@ -1510,7 +1522,7 @@ export function Views({
     const assemblyMembers = model.joinery && selected?.kind === 'assembly'
       ? descendants(model.pieces.map(piece => piece.part), selected.id) : undefined;
     art.wood.traverse((node) => {
-      if (node instanceof T.Mesh && !node.userData.veneer) {
+      if (node instanceof T.Mesh && node.userData.id && !node.userData.veneer) {
         const highlighted = node.userData.pickId === actions.selected || assemblyMembers?.has(node.userData.pickId) ||
           (!!actions.joinTarget && node.userData.pickId === actions.joinTarget);
         for (const mat of node.material as T.MeshStandardMaterial[])

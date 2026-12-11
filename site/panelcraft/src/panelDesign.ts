@@ -1,8 +1,8 @@
 import {filletPath, roundCorners} from '../../shared/round-corners';
-import {markContours, type ScoreMark} from './scoring';
-import {boolean, bounds, stroke, transform} from '../../cutcharm/src/geometry';
+import {markContours, scoreModes, scoreSpacing, type ScoreMark, type ScoreMode} from './scoring';
+import {boolean, bounds, staggeredHoles, stroke, transform} from '../../cutcharm/src/geometry';
 import {flattenCubic} from '../../cutcharm/src/curves';
-import type {Paths, Point} from '../../cutcharm/src/model';
+import {HOLE_DIAMETER, HOLE_GAP, type Paths, type Point, type StaggeredHoleOptions} from '../../cutcharm/src/model';
 
 export const operations = {
   add: 'Add material',
@@ -27,6 +27,9 @@ export interface PanelShape {
   stockContour?: boolean;
   cornerRadius?: number;
   lineWidth?: number;
+  scoreMode?: ScoreMode;
+  scoreSpacing?: number;
+  holePattern?: Pick<StaggeredHoleOptions, 'holeDiameter' | 'holeGap' | 'patternRotation'>;
   annotation?: Pick<ScoreMark, 'kind' | 'text' | 'size'> & {aspect?: number};
 }
 
@@ -196,7 +199,10 @@ export function composePanel(base: Paths, shapes: PanelShape[] = [], ordered = f
   let result = ordered ? [] : base;
   for (const shape of shapes) {
     if (shape.operation === 'score') continue;
-    let operand = shape.stockContour ? roundCorners(base, shape.cornerRadius) : designPaths(shape);
+    let operand = shape.stockContour ? roundCorners(base, shape.cornerRadius)
+      : shape.operation === 'subtract' && !shape.open && shape.holePattern
+        ? transform(staggeredHoles(localContours(shape), shape.holePattern), shape)
+        : designPaths(shape);
     if (shape.open) operand = boolean(operand.flatMap((line) => stroke(line, shape.lineWidth ?? 1)));
     result =
       shape.operation === 'outline'
@@ -208,6 +214,8 @@ export function composePanel(base: Paths, shapes: PanelShape[] = [], ordered = f
 
 export function validDesign(shapes: PanelShape[]) {
   const coord = (n: number) => Number.isFinite(n) && Math.abs(n) <= 10000;
+  const optionalRange = (n: number | undefined, min: number, max: number) =>
+    n === undefined || (Number.isFinite(n) && n >= min && n <= max);
   return (
     Array.isArray(shapes) &&
     shapes.length <= 201 &&
@@ -228,6 +236,15 @@ export function validDesign(shapes: PanelShape[]) {
         (s.stockContour === undefined || typeof s.stockContour === 'boolean') &&
         (s.lineWidth === undefined ||
           (Number.isFinite(s.lineWidth) && s.lineWidth >= 0.1 && s.lineWidth <= 100)) &&
+        (s.scoreMode === undefined || (typeof s.scoreMode === 'string' && Object.hasOwn(scoreModes, s.scoreMode))) &&
+        optionalRange(s.scoreSpacing, scoreSpacing.min, scoreSpacing.max) &&
+        (s.holePattern === undefined || (
+          s.holePattern && typeof s.holePattern === 'object' && !Array.isArray(s.holePattern) &&
+          Object.keys(s.holePattern).every(key => ['holeDiameter', 'holeGap', 'patternRotation'].includes(key)) &&
+          optionalRange(s.holePattern.holeDiameter, HOLE_DIAMETER.min, HOLE_DIAMETER.max) &&
+          optionalRange(s.holePattern.holeGap, HOLE_GAP.min, HOLE_GAP.max) &&
+          optionalRange(s.holePattern.patternRotation, -360, 360)
+        )) &&
         (s.annotation === undefined ||
           (s.annotation &&
             s.open &&

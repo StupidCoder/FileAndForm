@@ -4,6 +4,7 @@ import type {Paths, Point} from '../../cutcharm/src/model';
 import type {Part} from './model';
 
 type Solid = {part: Part; paths: Paths; world: Matrix4};
+type BoundedRing = {ring: Point[]; box: ReturnType<typeof bounds>};
 const tolerance = 0.01; // Faces may touch at an organizer corner.
 function worldBox(s: {paths: Paths; world: Matrix4; part: {thickness: number}}) {
   const b = bounds(s.paths);
@@ -63,10 +64,14 @@ function prismFootprint(triangle: Vector2[], transform: Matrix4, thickness: numb
   return convexHull(section);
 }
 
-function prismOverlap(triangle: Vector2[], transform: Matrix4, thickness: number, other: Solid) {
+function prismOverlap(triangle: Vector2[], transform: Matrix4, thickness: number, other: Solid, rings: BoundedRing[]) {
   const hull = prismFootprint(triangle, transform, thickness, -other.part.thickness + tolerance, -tolerance);
   if (hull.length < 3) return false;
-  const overlap = boolean([hull], other.paths, 'intersection');
+  // Only contours whose bounds meet the hull can affect its winding.
+  const {x, y, w, h} = bounds([hull]);
+  const nearby = rings.filter(({box}) =>
+    box.x <= x + w && x <= box.x + box.w && box.y <= y + h && y <= box.y + box.h);
+  const overlap = boolean([hull], nearby.map(({ring}) => ring), 'intersection');
   // Apply the face contact tolerance in-plane as well as through the stock.
   // Independently rounded strip ends can overlap by a micron at a butt seam.
   return overlap.length > 0 && offset(overlap, -tolerance / 2).length > 0;
@@ -76,6 +81,7 @@ export function interferences(pieces: Solid[]) {
   const found: {a: string; b: string}[] = [],
     boxes = pieces.map(worldBox);
   const cached = new Map<Solid, Vector2[][]>();
+  const bounded = new Map<Solid, BoundedRing[]>();
   for (let i = 0; i < pieces.length; i++)
     for (let j = i + 1; j < pieces.length; j++) {
       let a = pieces[i],
@@ -96,8 +102,10 @@ export function interferences(pieces: Solid[]) {
         [a, b] = [b, a];
       const tris = cached.get(a) ?? triangles(a.paths);
       cached.set(a, tris);
+      const rings = bounded.get(b) ?? b.paths.map(ring => ({ring, box: bounds([ring])}));
+      bounded.set(b, rings);
       const relative = b.world.clone().invert().multiply(a.world);
-      if (tris.some((tri) => prismOverlap(tri, relative, a.part.thickness, b))) {
+      if (tris.some((tri) => prismOverlap(tri, relative, a.part.thickness, b, rings))) {
         found.push({a: a.part.id, b: b.part.id});
         reported.add(pair);
       }

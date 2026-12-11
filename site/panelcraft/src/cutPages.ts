@@ -2,7 +2,7 @@ import {bounds, clipLines, pathData} from '../../cutcharm/src/geometry';
 import type {Paths} from '../../cutcharm/src/model';
 import {consume, type Rect} from '../../shared/free-rectangles';
 import type {Scene} from './model';
-import type {ScoreLines} from './scoring';
+import {clipScore, type ScoreLines} from './scoring';
 import {fitsArea, type WorkArea} from './panelSplits';
 
 type PieceRef = {id: string; section: string};
@@ -26,7 +26,7 @@ function cutItems(scene: Scene, only?: PieceRef): Item[] {
         paths: leaf.paths,
         kerfs: leaf.id ? clipLines(kerfs, leaf.paths) : kerfs,
         scores: leaf.id
-          ? scores.map((score) => ({...score, paths: clipLines(score.paths, leaf.paths)}))
+          ? scores.map((score) => ({...score, paths: clipScore(score, leaf.paths)}))
           : scores,
       }));
   });
@@ -122,18 +122,18 @@ export function pageSvg(layout: CutLayout, index: number, pass: 'front' | 'back'
   const {width, height} = layout;
   const page = layout.sheets[index];
   if (!page) throw Error('Choose a stock page.');
-  const taggedPath = (paths: Paths, name: string, closed: boolean) =>
+  const taggedPath = (paths: Paths, name: string, closed: boolean, attrs = '') =>
     paths.length
-      ? '<path d="' + pathData(paths, closed) + '"><title>' + escape(name) + '</title></path>'
+      ? '<path d="' + pathData(paths, closed) + '"' + attrs + '><title>' + escape(name) + '</title></path>'
       : '';
   const scores = page.items
-    .map((item) =>
-      taggedPath(
-        item.scores.filter((s) => s.face === (pass === 'back' ? -1 : 1)).flatMap((s) => s.paths),
-        item.name,
-        false
-      )
-    )
+    .map((item) => {
+      const marks = item.scores.filter((s) => s.face === (pass === 'back' ? -1 : 1));
+      const lines = marks.filter(mark => !mark.filled).flatMap(mark => mark.paths);
+      const fills = marks.filter(mark => mark.filled).map(mark =>
+        taggedPath(mark.paths, item.name, true, ' fill="#0000ff" fill-rule="evenodd" stroke="none"')).join('');
+      return taggedPath(lines, item.name, false) + fills;
+    })
     .join('');
   const cuts =
     pass === 'front' ? page.items.map((item) => taggedPath(item.paths, item.name, true)).join('') : '';

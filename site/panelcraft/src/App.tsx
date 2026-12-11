@@ -31,7 +31,6 @@ import {
   components,
   filledShapeOutline,
   pathData,
-  clipLines,
 } from '../../cutcharm/src/geometry';
 import type {Paths} from '../../cutcharm/src/model';
 import {artworkShape} from '../../shared/artwork-shape';
@@ -76,7 +75,7 @@ import {PlaceholderFields} from './PlaceholderFields';
 import {PanelDesigner, type PanelDesignPreview} from './PanelDesigner';
 import {LayerEditor} from './LayerEditor';
 
-import type {Face, ScoreLines} from './scoring';
+import {clipScore, type Face, type ScoreLines} from './scoring';
 import {ScrewMountEditor} from './ScrewMountEditor';
 
 const AssemblyVerification = lazy(() => import('./VerificationWorkspace').then(module => ({default: module.AssemblyVerification})));
@@ -115,7 +114,11 @@ function ScoreOverlay({lines}: {lines: ScoreLines[]}) {
   return (
     <g fill="none" stroke="var(--score-ink)" strokeWidth="1.25" pointerEvents="none">
       {lines.map((line) => (
-        <path key={line.source} d={pathData(line.paths, false)} vectorEffect="non-scaling-stroke" />
+        <path key={line.source} d={pathData(line.paths, !!line.filled)}
+          fill={line.filled ? 'var(--score-ink)' : undefined}
+          stroke={line.filled ? 'none' : undefined}
+          fillRule={line.filled ? 'evenodd' : undefined}
+          vectorEffect="non-scaling-stroke" />
       ))}
     </g>
   );
@@ -1911,7 +1914,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         {t('Export piece SVG')}
                       </button>
                       {piece.scores.some(
-                        (s) => s.face === -1 && clipLines(s.paths, cutPiece.paths).length > 0
+                        (s) => s.face === -1 && clipScore(s, cutPiece.paths).length > 0
                       ) && (
                         <button
                           disabled={model.issues.some((i) => !i.clearance)}
@@ -1937,7 +1940,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                         {t('Export page SVG')}
                       </button>
                       {hasScores(stockPage, 1) && (
-                        <p>{t('Blue lines score the front face. Red lines cut through the stock.')}</p>
+                        <p>{t('Blue marks score the front face. Red lines cut through the stock.')}</p>
                       )}
                       {hasScores(stockPage, -1) && (
                         <>

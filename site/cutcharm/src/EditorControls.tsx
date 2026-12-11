@@ -14,9 +14,10 @@ import {
     DEFAULT_CLOUD_PUFFS, DEFAULT_TREE_TRUNK_WIDTH, DEFAULT_TREE_BRANCH_PAIRS,
     DEFAULT_GUILLOCHE_LOBES, DEFAULT_GUILLOCHE_OVERLAP, DEFAULT_GUILLOCHE_SPACING,
     DEFAULT_TWIST_COUNT, DEFAULT_SQUARE_TWIST, DEFAULT_STAR_TWIST, DEFAULT_TWIST_POINTS, DEFAULT_TWIST_DEPTH,
-    DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, type FillOptions, type Layer, type ShapeLayer, type WoodLayer,
+    DEFAULT_MIN_MOTIF_SIZE, DEFAULT_MAX_MOTIF_SIZE, HOLE_DIAMETER, HOLE_GAP,
+    type FillOptions, type Layer, type ShapeLayer, type WoodLayer,
 } from './model';
-import { gearProfile } from './geometry';
+import { gearProfile, localOutline, offset, staggeredHolesTooDense } from './geometry';
 
 export function Num({ label, value, onChange, min, max, step = 1 }: {
     label: string;
@@ -426,6 +427,20 @@ type FillFieldsProps = { layer: ShapeLayer; onChange: (patch: FillOptions) => vo
 
 function PatternParameters({ layer, onChange }: FillFieldsProps) {
     const pattern = layerFillPattern(layer);
+    if (pattern === 'staggered-holes') {
+        const shape = localOutline(layer);
+        const mask = layer.design === 'outlined' ? offset(shape, -layer.border) : shape;
+        return <>
+            <Num label={t("Hole diameter (mm)")} min={HOLE_DIAMETER.min} max={HOLE_DIAMETER.max} step={.1}
+                value={layer.holeDiameter ?? HOLE_DIAMETER.initial} onChange={holeDiameter => onChange({ holeDiameter })}/>
+            <Num label={t("Hole gap (mm)")} min={HOLE_GAP.min} max={HOLE_GAP.max} step={.1}
+                value={layer.holeGap ?? HOLE_GAP.initial} onChange={holeGap => onChange({ holeGap })}/>
+            <Num label={t("Pattern center X (mm)")} min={-400} max={400} step={.5} value={layer.patternX ?? 0} onChange={patternX => onChange({ patternX })}/>
+            <Num label={t("Pattern center Y (mm)")} min={-400} max={400} step={.5} value={layer.patternY ?? 0} onChange={patternY => onChange({ patternY })}/>
+            <Num label={t("Pattern rotation (°)")} min={-360} max={360} step={.1} value={layer.patternRotation ?? 0} onChange={patternRotation => onChange({ patternRotation })}/>
+            {staggeredHolesTooDense(mask, layer) && <p role="status">{t("Increase the hole diameter or gap to fit the pattern.")}</p>}
+        </>;
+    }
     return pattern && <>
         {pattern === 'maze' ? <>
             <label className="field"><span>{t("Maze style")}</span><select value={layer.mazeStyle ?? 'circular'}
@@ -523,17 +538,19 @@ function PatternParameters({ layer, onChange }: FillFieldsProps) {
     </>;
 }
 
-export function ShapeFillFields({ layer, onChange, outlined, inlays }: FillFieldsProps & { outlined?: boolean; inlays?: boolean }) {
-    const active = layer.pattern !== 'none';
+export function ShapeFillFields({ layer, onChange, outlined, inlays, cut }: FillFieldsProps & { outlined?: boolean; inlays?: boolean; cut?: boolean }) {
+    const patterns = cut ? ['none', 'staggered-holes'] as const : PATTERNS;
+    const selected = cut && layer.pattern !== 'staggered-holes' ? 'none' : layer.pattern;
+    const active = selected !== 'none';
     return <>
-        <label className="field"><span>{t("Fill pattern")}</span><select className="pattern-select" aria-label={t("Fill pattern")} value={layer.pattern}
+        <label className="field"><span>{t("Fill pattern")}</span><select className="pattern-select" aria-label={t("Fill pattern")} value={selected}
             onChange={event => {
                 const pattern = event.target.value as ShapeLayer['pattern'];
-                onChange({ pattern, design: outlined || pattern !== 'none' ? 'outlined' : 'solid' });
+                onChange({ pattern, design: cut ? 'cut' : outlined || pattern !== 'none' ? 'outlined' : 'solid' });
             }}>
-            {PATTERNS.map(pattern => <option key={pattern} value={pattern}>{t(label(pattern))}</option>)}
+            {patterns.map(pattern => <option key={pattern} value={pattern}>{t(label(pattern))}</option>)}
         </select></label>
-        {(active || outlined) && <Num label={t("Outline width (mm)")} min={.5} max={20} step={.1} value={layer.border} onChange={border => onChange({ border })}/>}
+        {!cut && (active || outlined) && <Num label={t("Outline width (mm)")} min={.5} max={20} step={.1} value={layer.border} onChange={border => onChange({ border })}/>}
         {active && inlays && <label className="field">{t("Insert material fills")}
             <select aria-label={t('Insert material fills')} value={layer.inlayBackground ? 'background' : 'pattern'} onChange={event => onChange({ inlayBackground: event.target.value === 'background' })}>
                 <option value="pattern">{t("Pattern")}</option><option value="background">{t("Background")}</option>
@@ -569,6 +586,7 @@ export function LayerProperties({ layer, onChange, onText, woods, woodId, onMove
                     {MODES.map(mode => <option key={mode} value={mode}>{t(label(mode))}</option>)}
                 </select></label>
                 {layer.design === 'outlined' && <ShapeFillFields layer={layer} outlined onChange={patch => onChange({ ...layer, ...patch })}/>}
+                {layer.design === 'cut' && <ShapeFillFields layer={layer} cut onChange={patch => onChange({ ...layer, ...patch })}/>}
                 {layer.design === 'scoring' && <>
                     <label className="field"><span>{t("Score pattern")}</span><select className="pattern-select" value={layer.scoreStyle} onChange={e => onChange({ ...layer, scoreStyle: e.currentTarget.value as typeof layer.scoreStyle })}>
                         {SCORE_STYLES.map(style => <option key={style} value={style}>{t(label(style))}</option>)}

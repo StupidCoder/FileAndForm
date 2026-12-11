@@ -36,12 +36,16 @@ function section(piece: Piece, origin: Vector3, across: Vector3, along: Vector3,
   const o = origin.clone().applyMatrix4(inverse);
   const x = across.clone().transformDirection(inverse);
   const y = along.clone().transformDirection(inverse);
-  const profile = piece.designPaths.map(ring => ring.map(p => ({
+  const half = width / 2;
+  const contours = piece.designPaths.map(ring => ring.map(p => ({
     X: (p.X - o.x) * x.x + (p.Y - o.y) * x.y,
     Y: (p.X - o.x) * y.x + (p.Y - o.y) * y.y,
   })));
+  const profile = contours.filter(ring => {
+    const box = bounds([ring]);
+    return box.x <= half + tolerance && box.x + box.w >= -half - tolerance;
+  });
   const box = bounds(profile);
-  const half = width / 2;
   const strip = [rect(-half, box.y, width, box.h)];
   const full = subtract([box.y, box.y + box.h], spans(boolean(strip, profile, 'difference')));
   const slice = (at: number) => clipLines([[{X: at, Y: box.y - 1}, {X: at, Y: box.y + box.h + 1}]], profile)
@@ -60,7 +64,8 @@ function section(piece: Piece, origin: Vector3, across: Vector3, along: Vector3,
       // cannot leave a hairline connecting the two sides of the notch.
       const x0 = cutEnds && !hasMaterial(left, lo, hi) ? Math.min(-w, -half - tolerance) : -w;
       const x1 = cutEnds && !hasMaterial(right, lo, hi) ? Math.max(w, half + tolerance) : w;
-      const clearAt = (Y: number) => !clipLines([[{X: x0, Y}, {X: x1, Y}]], profile).length;
+      const clearAt = (Y: number) => !clipLines([[{X: x0, Y}, {X: x1, Y}]],
+        extra > tolerance ? contours : profile).length;
       // An almost flush end can leave a narrow spike against the next edge.
       // Clear it only when the notch reaches the end of the joint and the
       // profile ends within the tolerance across the full width of the cut.

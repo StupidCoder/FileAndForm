@@ -1,8 +1,12 @@
-import {clipLines, transform} from '../../cutcharm/src/geometry';
+import {boolean, bounds, clipLines, shapeScores, stroke, transform} from '../../cutcharm/src/geometry';
 import {singleText} from '../../cutcharm/src/single-line-text';
 import type {Paths} from '../../cutcharm/src/model';
+import type {PanelShape} from './panelDesign';
 
 export type Face = 1 | -1;
+export const scoreModes = {outline: 'Outline', filled: 'Filled', crosshatch: 'Crosshatch'} as const;
+export type ScoreMode = keyof typeof scoreModes;
+export const scoreSpacing = {min: 0.25, max: 12, initial: 1};
 export interface ScoreMark {
   id: string;
   kind: 'label' | 'arrow';
@@ -17,8 +21,31 @@ export interface ScoreLines {
   source: string;
   face: Face;
   paths: Paths;
+  filled?: true;
 }
 export const supportedLabel = /^[a-zA-Z0-9 .-]*$/;
+
+export function clipScore(mark: ScoreLines, material: Paths): Paths {
+  return mark.filled ? boolean(mark.paths, material, 'intersection') : clipLines(mark.paths, material);
+}
+
+export function scoreShape(shape: PanelShape, source: Paths, material: Paths): ScoreLines {
+  const mark = {source: shape.id, face: shape.face};
+  if (!shape.scoreMode || shape.scoreMode === 'outline') {
+    const lines = source.map(ring => shape.open ? ring : [...ring, ring[0]]);
+    return {...mark, paths: clipLines(lines, material)};
+  }
+  const regions = shape.open ? boolean(source.flatMap(line => stroke(line, shape.lineWidth ?? 1))) : source;
+  const filled = boolean(regions, material, 'intersection');
+  if (shape.scoreMode === 'filled') return {...mark, paths: filled, filled: true};
+  if (!filled.length) return {...mark, paths: []};
+  const {x, y, w, h} = bounds(filled);
+  const origin = {x: x + w / 2, y: y + h / 2, rotation: 0};
+  const local = transform(filled, {x: -origin.x, y: -origin.y, rotation: 0});
+  const lines = shapeScores({scoreStyle: 'crosshatch', scoreAngle: 45,
+    scoreSpacing: shape.scoreSpacing ?? scoreSpacing.initial}, local);
+  return {...mark, paths: transform(lines, origin)};
+}
 
 export function markContours(mark: Pick<ScoreMark, 'size' | 'text' | 'kind' | 'face'>): Paths {
   const size = mark.size;
