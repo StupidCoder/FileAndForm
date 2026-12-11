@@ -199,6 +199,12 @@ const de: Record<string, string> = {
   'The folded mounting edge no longer reaches its support.':
     'Die gebogene Befestigungskante erreicht ihre Tragfläche nicht mehr.',
 
+  'Front face openings': 'Öffnungen auf der Vorderseite',
+  'Back face openings': 'Öffnungen auf der Rückseite',
+  'Keep open': 'Offen lassen',
+  'Cover with veneer': 'Mit Furnier abdecken',
+  '{name} · {side}': '{name} · {side}',
+  '{other} protrudes through this veneer face.': '{other} ragt durch diese Furnierfläche.',
   'Edit front': 'Vorderseite bearbeiten',
   'Edit back': 'Rückseite bearbeiten',
   'Edit front in InlayFit': 'Vorderseite in InlayFit bearbeiten',

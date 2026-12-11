@@ -626,6 +626,23 @@
 .veneer-face-action > button:first-child:is(:hover, :focus-visible) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .veneer-face-action > button span { font-size: .78rem; color: var(--muted); }
 .veneer-face-action p { overflow-wrap: anywhere; }
+.veneer-openings {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  padding: 5px 0 0;
+  border: 0;
+}
+.veneer-openings legend { padding: 0; font-size: .85rem; font-weight: 600; }
+.scene-sidebar .veneer-opening label {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: center;
+  gap: 6px;
+}
+.veneer-opening label span { overflow-wrap: anywhere; }
+.scene-sidebar .veneer-opening-warning { color: var(--cut); font-size: .83rem; }
+
 .scene-sidebar .veneer-remove { font-size: .78rem; }
 .pane-face-label { font: 500 .75rem/1.2 var(--body, sans-serif); vertical-align: middle; }
 .pane-face-label:not(:empty)::before { content: ' · '; }

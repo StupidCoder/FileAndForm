@@ -328,11 +328,11 @@ export function overlapJoints(project: Project, pieces: Piece[]) {
 }
 
 export function exposedFaces(pieces: Piece[]) {
-  const panels = pieces.filter(p => fabricated(p.part) && p.veneerPaths.length);
+  const panels = pieces.filter(p => fabricated(p.part) && (p.veneerUncutPaths ?? p.veneerPaths).length);
   const volumes = panels.flatMap(p => bendSolids({...p, paths: p.veneerPaths}));
   for (const panel of panels) {
     const faces = {front: [] as Paths, back: [] as Paths};
-    for (const strip of bendSolids({...panel, paths: panel.veneerPaths})) {
+    for (const strip of bendSolids({...panel, paths: panel.veneerUncutPaths ?? panel.veneerPaths})) {
       const inverse = strip.world.clone().invert();
       const others = volumes.filter(other => other.part.id !== panel.part.id).map(other => ({
         ...other, world: inverse.clone().multiply(other.world),

@@ -1,6 +1,9 @@
 import {expect, it} from 'vitest';
 import {boolean, bounds, circle, components, rect} from '../../cutcharm/src/geometry';
 import {compile, makePart, makePlaceholder, readProject, type Part, type Project} from './model';
+import {faceDesign, panelFacePaths} from './panelInlays';
+import {createPanelShape} from './panelDesign';
+import {deletePart} from './sceneParts';
 
 const pose = (z = 0, tiltY = 0) => ({z, tiltX: 0, tiltY});
 const panel = (name: string, z: number) => ({
@@ -82,4 +85,47 @@ it('applies each placeholder clearance per side without increasing its reach', (
   expect(model.byId.get(untouched.id)!.placeholderOpenings).toBeUndefined();
   expect(bounds(model.byId.get(plug.id)!.paths).w).toBe(4);
   expect(model.issues).toEqual([]);
+});
+
+it('covers only the chosen veneer face and flags hardware through that face without changing the stock cuts', () => {
+  const sheet = panel('Panel', 0);
+  const screw: Part = {...makePlaceholder('screw', sheet.id), cutPanels: true, thickness: 4, pose: pose(-2),
+    screwHead: {shape: 'hex', diameter: 7, thickness: 1}};
+  const project = scene([sheet, screw]);
+  const unmasked = compile(project).byId.get(sheet.id)!;
+  const cover = {panel: sheet.id, source: screw.id, opening: 0, side: 'back'} as const;
+  const saved = readProject(JSON.stringify({...project, veneerCovers: [cover]}));
+  const model = compile(saved);
+  const piece = model.byId.get(sheet.id)!;
+  expect(piece.paths).toEqual(unmasked.paths);
+  expect(faceDesign(piece, 'back').panelOutline).toHaveLength(1);
+  expect(faceDesign(piece, 'front').panelOutline).toHaveLength(2);
+  expect(piece.veneerOpenings?.[0].faces.back).toMatchObject({covered: true, protrudes: false});
+  expect(model.issues).toEqual([]);
+
+  const protruding = compile({...saved, parts: [sheet, {...screw, pose: pose(-0.5)}]});
+  expect(protruding.byId.get(sheet.id)!.veneerOpenings?.[0].faces.back)
+    .toMatchObject({covered: true, protrudes: true});
+  expect(protruding.issues).toContainEqual({id: sheet.id, other: screw.id, clearance: true, veneerFace: 'back',
+    message: '{other} protrudes through this veneer face.'});
+  expect(deletePart(saved, screw).veneerCovers).toEqual([]);
+});
+
+it('keeps intentional design holes and the other openings of a moving compound placeholder', () => {
+  const sheet = {...panel('Panel', 0),
+    design: [createPanelShape('Existing hole', [circle(1, -8, 0)], 'subtract')]};
+  const compound: Part = {...makePlaceholder('cylinder', null), u: -8, width: 6, height: 6,
+    thickness: 3, cutPanels: true, pose: pose(), primitives: [
+      {kind: 'box', name: 'Plug', width: 3, height: 3, thickness: 3, x: 16, y: 0, z: 0, angle: 0},
+    ]};
+  const veneerCovers = [{panel: sheet.id, source: compound.id, opening: 0, side: 'front'}] as const;
+  for (const shift of [0, 0.5]) {
+    const model = compile({...scene([sheet, {...compound, u: compound.u + shift}]), veneerCovers: [...veneerCovers]});
+    const piece = model.byId.get(sheet.id)!;
+    expect(piece.veneerOpenings?.map(opening => opening.faces.front?.covered)).toEqual([true, false]);
+    const front = panelFacePaths(piece, 'front');
+    expect(boolean(front, [rect(-8.2, -0.2, 0.4, 0.4)], 'intersection')).toEqual([]);
+    expect(boolean(front, [rect(7.8 + shift, -0.2, 0.4, 0.4)], 'intersection')).toEqual([]);
+    expect(components(front)[0]).toHaveLength(3);
+  }
 });

@@ -59,7 +59,9 @@ import {
   type StackPattern,
 } from './layers';
 import {scoreMarkPaths, supportedLabel, validMarks, type ScoreLines, type ScoreMark} from './scoring';
-import {interferences, solidFootprint} from './interference';
+import {interferences} from './interference';
+import {applyVeneerCovers, placeholderOpenings, validVeneerCovers, veneerSides,
+  type PlaceholderCutter, type VeneerCover, type VeneerOpening} from './placeholderVeneer';
 import {Matrix4, Vector3} from 'three';
 import {
   boolean,
@@ -203,6 +205,7 @@ export interface Project {
   joints?: PanelJoint[];
   edgeJoints?: EdgeJoint[];
   faceGlues?: FaceGlue[];
+  veneerCovers?: VeneerCover[];
   workArea?: WorkArea;
   version: 1;
   parts: Part[];
@@ -683,7 +686,7 @@ export function readProject(text: string): Project {
     (p.bendTrials !== undefined && !validTrials(p.bendTrials)) ||
     (p.stockFits !== undefined && !validStockFits(p.stockFits)) ||
     !Array.isArray(p.parts) ||
-    p.parts.length > 60 || !validJoints(p) || !validEdgeJoints(p) || !validFaceGlues(p)
+    p.parts.length > 60 || !validJoints(p) || !validEdgeJoints(p) || !validFaceGlues(p) || !validVeneerCovers(p)
   )
     throw Error('Invalid scene file.');
   if (!p.parts.length) return migrateStockFits(p);
@@ -922,6 +925,8 @@ export type Piece = {
   veneerPaths: Paths;
   exposedFaces?: {front: Paths; back: Paths};
   placeholderOpenings?: Paths;
+  veneerUncutPaths?: Paths;
+  veneerOpenings?: VeneerOpening[];
   part: Part;
   paths: Paths;
   slots: Paths[];
@@ -1005,7 +1010,9 @@ export function compile(project: Project) {
     for (const next of nodes) if (positionParent(next.part) === p.id) position(next, child);
   }
   for (const node of nodes) if (positionParent(node.part) === null) position(node);
-  const issues: {id: string; message: string; other?: string; clearance?: boolean}[] = [];
+  const issues: {
+    id: string; message: string; other?: string; clearance?: boolean; veneerFace?: 'front' | 'back';
+  }[] = [];
   // Spanning shelves have a measured outline once their two mounting walls are positioned.
   for (const child of pieces) {
     const p = child.part;
@@ -1290,7 +1297,7 @@ export function compile(project: Project) {
     piece.screwHoles.push({source, center: {x, y}, diameter});
   }
   const solids: Piece[] = [];
-  const cutters: {solids: Piece[]; clearance: number}[] = [];
+  const cutters: PlaceholderCutter[] = [];
   for (const board of pieces) {
     const extras: Piece[] = (board.part.primitives ?? []).map((primitive) => ({
       ...board,
@@ -1309,7 +1316,7 @@ export function compile(project: Project) {
     }
     solids.push(board, ...extras);
     if (isPlaceholder(board.part) && board.part.cutPanels) {
-      cutters.push({solids: [board, ...extras], clearance: board.part.cutClearance ?? 0});
+      cutters.push({source: board, solids: [board, ...extras], clearance: board.part.cutClearance ?? 0});
     }
     const mount = board.part.screwMount;
     if (!mount) continue;
@@ -1343,21 +1350,14 @@ export function compile(project: Project) {
   }
   for (const piece of pieces) {
     if (!cutters.length || !fabricated(piece.part) || !piece.paths.length) continue;
-    const openings = boolean(bendSolids(piece).flatMap(strip => {
-      const inverse = strip.world.clone().invert();
-      return cutters.flatMap(cutter => {
-        const projected = boolean(cutter.solids.flatMap(solid =>
-          solid.paths.length ? solidFootprint(solid, strip, inverse) : []));
-        if (!boolean(projected, strip.paths, 'intersection').length) return [];
-        // Leave a small margin for polygon rounding even at zero user clearance.
-        const cut = offset(projected, cutter.clearance + 0.01, 'miter');
-        return piece.part.bend ? boolean(cut, strip.paths, 'intersection') : cut;
-      });
-    }));
+    const openings = placeholderOpenings(piece, cutters);
     if (!openings.length) continue;
-    piece.placeholderOpenings = openings;
-    piece.paths = boolean(piece.paths, openings, 'difference');
-    piece.veneerPaths = boolean(piece.veneerPaths, openings, 'difference');
+    const paths = boolean(openings.flatMap(opening => opening.paths));
+    piece.placeholderOpenings = paths;
+    piece.veneerUncutPaths = piece.veneerPaths;
+    piece.veneerOpenings = openings;
+    piece.paths = boolean(piece.paths, paths, 'difference');
+    piece.veneerPaths = boolean(piece.veneerPaths, paths, 'difference');
     if (!piece.paths.length)
       issues.push({id: piece.part.id, message: 'A placeholder cut removes the entire panel.'});
     else if (components(piece.paths).length !== 1)
@@ -1518,6 +1518,19 @@ export function compile(project: Project) {
     };
   }
   if (automatic) exposedFaces(pieces);
+  const cuttersById = new Map(cutters.map(cutter => [cutter.source.part.id, cutter]));
+  for (const piece of pieces) {
+    if (!piece.veneerOpenings?.length) continue;
+    applyVeneerCovers(piece, (project.veneerCovers ?? []).filter(cover => cover.panel === piece.part.id), cuttersById);
+    for (const side of veneerSides) {
+      const sources = new Set(piece.veneerOpenings.filter(opening => opening.faces[side]?.protrudes)
+        .map(opening => opening.source));
+      for (const source of sources) {
+        issues.push({id: piece.part.id, other: source, clearance: true, veneerFace: side,
+          message: '{other} protrudes through this veneer face.'});
+      }
+    }
+  }
   const splits = new Map<string, SplitResult>();
   for (const piece of pieces) {
     if (!piece.part.seams?.length) continue;

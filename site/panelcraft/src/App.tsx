@@ -2,6 +2,7 @@ import {canGlue, glueContact, type FaceGlue} from './faceGlue';
 import {JointControls} from './JointControls';
 import {canTransformFreely, freePosition, relativePose} from './position';
 import {panelFacePaths} from './panelInlays';
+import {veneerSides} from './placeholderVeneer';
 import {JoinParts} from './JoinParts';
 import {assemblyHeight, resizeAssemblyHeight} from './walls';
 import {panelBends, combineBends} from './bends';
@@ -430,7 +431,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       /* Optional display preference. */
     }
   }
-  const [faceCue, setFaceCue] = useState<{id:string;side:PanelSide} | null>(null);
+  const [faceCue, setFaceCue] = useState<{id: string; side: PanelSide; opening?: Paths} | null>(null);
   const [translucent, setTranslucent] = useState(false);
   function toggleVisibility(part: Part) {
     const id = part.id;
@@ -720,6 +721,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
       revision={revision}
       hidden={hiddenMembers}
       previewSide={faceCue?.id === selectedPiece?.part.id ? faceCue?.side : undefined}
+      previewOpening={faceCue?.id === selectedPiece?.part.id ? faceCue?.opening : undefined}
       showInlays={showInlays}
       onShowInlays={toggleInlays}
       translucent={translucent}
@@ -1975,6 +1977,45 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                       );
                     })}
                   </div>
+                  {veneerSides.map(side => {
+                    const openings = piece.veneerOpenings?.filter(opening => opening.faces[side]);
+                    if (!openings?.length) return null;
+                    return <fieldset key={side} className="veneer-openings">
+                      <legend>{t(side === 'front' ? 'Front face openings' : 'Back face openings')}</legend>
+                      {openings.map(opening => {
+                        const face = opening.faces[side]!;
+                        const source = t(model.byId.get(opening.source)!.part.name);
+                        const multiple = piece.veneerOpenings!.some(other =>
+                          other.source === opening.source && other.index !== opening.index);
+                        const label = multiple ? source + ' ' + (opening.index + 1) : source;
+                        const show = () => setFaceCue({id: p.id, side, opening: face.paths});
+                        return <div key={JSON.stringify([opening.source, opening.index])} className="veneer-opening"
+                          onPointerEnter={event => {if (event.pointerType !== 'touch') show();}}
+                          onPointerLeave={() => setFaceCue(null)}>
+                          <label>
+                            <span>{label}</span>
+                            <select aria-label={t('{name} · {side}', {name: label,
+                              side: t(side === 'front' ? 'Front face' : 'Back face')})}
+                              value={face.covered ? 'cover' : 'open'} onFocus={show} onBlur={() => setFaceCue(null)}
+                              onChange={event => {
+                                const veneerCovers = (project.veneerCovers ?? []).filter(cover => cover.panel !== p.id ||
+                                  cover.source !== opening.source || cover.opening !== opening.index || cover.side !== side);
+                                if (event.target.value === 'cover') {
+                                  veneerCovers.push({panel: p.id, source: opening.source, opening: opening.index, side});
+                                }
+                                change({...project, veneerCovers});
+                              }}>
+                              <option value="open">{t('Keep open')}</option>
+                              <option value="cover">{t('Cover with veneer')}</option>
+                            </select>
+                          </label>
+                          {face.protrudes && <p className="veneer-opening-warning" role="status">
+                            {t('{other} protrudes through this veneer face.', {other: source})}
+                          </p>}
+                        </div>;
+                      })}
+                    </fieldset>;
+                  })}
                 </SidebarSection>
               )}
               {message && <p role="status">{t(message)}</p>}

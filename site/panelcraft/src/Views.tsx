@@ -1274,6 +1274,7 @@ export function Views({
   showInlays,
   onShowInlays,
   previewSide,
+  previewOpening,
 }: {
   viewports: ReturnType<typeof useViewportLayout>;
   constructionActions: HTMLElement | null;
@@ -1290,6 +1291,7 @@ export function Views({
   showInlays: boolean;
   onShowInlays: (value: boolean) => void;
   previewSide?: PanelSide;
+  previewOpening?: Paths;
   project: Project;
   onWalls: (project: Project, id: string) => void;
   onHeight: (ids: Set<string>, value: number, gesture: boolean) => void;
@@ -1558,26 +1560,30 @@ export function Views({
   useLayoutEffect(() => {
     const panel = art.panelFaces.get(actions.selected);
     if (!previewSide || !panel) return;
-    const {part, veneerPaths} = model.byId.get(actions.selected)!;
+    const piece = model.byId.get(actions.selected)!;
+    const {part} = piece;
     const overlay = new T.Group();
     overlay.applyMatrix4(panel.group.matrix);
-    const geometry = veneerGeometry(
-      veneerPaths,
-      previewSide,
-      part.thickness,
-      part.bend,
-      model.byId.get(part.id)?.wrapCorrection?.[previewSide]
-    );
-    const material = new T.MeshBasicMaterial({
-      color: 0x00bca3,
-      transparent: true,
-      opacity: 0.65,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -12,
-    });
-    const highlight = new T.Mesh(geometry, material);
+    const depth = previewSide === 'front' ? -part.thickness - 0.08 : 0.08;
+    const geometry = previewOpening
+      ? new T.BufferGeometry().setFromPoints(surfaceSegments(
+        previewOpening.map(ring => [...ring, ring[0]]), depth, part
+      ))
+      : veneerGeometry(panelFacePaths(piece, previewSide), previewSide, part.thickness, part.bend,
+        piece.wrapCorrection?.[previewSide]);
+    const material = previewOpening
+      ? new T.LineBasicMaterial({color: 0x008a79, depthTest: false, depthWrite: false})
+      : new T.MeshBasicMaterial({
+        color: 0x00bca3,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -12,
+      });
+    const highlight = material instanceof T.LineBasicMaterial
+      ? new T.LineSegments(geometry, material) : new T.Mesh(geometry, material);
     highlight.renderOrder = 3;
     overlay.add(highlight);
     const sign = previewSide === 'front' ? -1 : 1;
@@ -1606,10 +1612,12 @@ export function Views({
       arrow.dispose();
       for (const repaint of art.repaints) repaint();
     };
-  }, [art, model, actions.selected, previewSide]);
-  const collision =
-    model.issues.find((i) => i.other && (i.id === actions.selected || i.other === actions.selected)) ??
-    model.issues.find((i) => i.other);
+  }, [art, model, actions.selected, previewSide, previewOpening]);
+  const collisions = model.issues.filter(issue => issue.other);
+  const selectedCollision = (issue: Scene['issues'][number]) =>
+    issue.id === actions.selected || issue.other === actions.selected;
+  const collision = collisions.find(issue => issue.veneerFace && selectedCollision(issue)) ??
+    collisions.find(selectedCollision) ?? collisions[0];
   const placementIssue = selectedPiece?.part.protrusion !== undefined
     ? model.issues.find(i => i.id === actions.selected && !i.other && !i.clearance)
     : undefined;
@@ -1827,7 +1835,9 @@ export function Views({
         {(collision || placementIssue) && (
           <p className="scene-hint collision-hint" role="status">
             {collision
-              ? <>{t('Collision')} · {t(model.byId.get(collision.id)!.part.name)} / {t(model.byId.get(collision.other!)!.part.name)}</>
+              ? <>{t('Collision')} · {collision.veneerFace
+                ? t(collision.message, {other: t(model.byId.get(collision.other!)!.part.name)})
+                : <>{t(model.byId.get(collision.id)!.part.name)} / {t(model.byId.get(collision.other!)!.part.name)}</>}</>
               : placementIssue && t(placementIssue.message)}
           </p>
         )}
