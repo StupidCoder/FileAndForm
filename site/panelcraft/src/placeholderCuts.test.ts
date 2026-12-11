@@ -11,6 +11,24 @@ const panel = (name: string, z: number) => ({
 });
 const scene = (parts: Part[]): Project => ({version: 1, joinery: 'overlap', stockFits: [], parts});
 
+it('reuses unchanged cut outlines when a cutter moves and invalidates the paths it affects', () => {
+  const cut = panel('Cut panel', 0);
+  const untouched = {...panel('Other panel', 0), u: 100};
+  const cutter = {...makePlaceholder('cylinder', null), width: 10, height: 8, pose: pose(0), cutPanels: true};
+  const before = compile(scene([cut, untouched, cutter]));
+  const after = compile(scene([cut, untouched, {...cutter, u: 4}]));
+  const paths = (model: typeof before, part: Part) => model.byId.get(part.id)!.paths;
+  expect(paths(after, untouched)).toBe(paths(before, untouched));
+  expect(paths(after, cutter)).toBe(paths(before, cutter));
+  expect(paths(after, cut)).not.toBe(paths(before, cut));
+  const hole = (model: typeof before) => bounds(components(paths(model, cut))[0].slice(1));
+  expect(hole(after).x - hole(before).x).toBeCloseTo(4);
+  const edited = {...untouched, design: [createPanelShape('New hole', [circle(2)], 'subtract')]};
+  const changed = compile(scene([cut, edited, {...cutter, u: 4}]));
+  expect(components(paths(changed, edited))[0]).toHaveLength(2);
+  expect(components(paths(before, untouched))[0]).toHaveLength(1);
+});
+
 it('cuts a hex head and thread only through the stock each reaches', () => {
   const sheets = [0, -3, -6, -9].map((z, i) => panel('Panel ' + i, z));
   const screw: Part = {...makePlaceholder('screw', sheets[3].id), thickness: 4, cutPanels: true,

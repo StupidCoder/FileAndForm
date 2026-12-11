@@ -11,9 +11,10 @@ const jointIcons: Record<string, string> = {
   'cross-lap': 'M3 9h6V3h6v6h6v6h-6v6H9v-6H3z',
 };
 
-export function JointControls({project, model, part, update, glue, children}: {
+export function JointControls({project, model, part, update, glues, canEdit, children}: {
   project: Project; model: Scene; part: Part; update: (project: Project) => void;
-  glue?: {name: string; face: string; remove: () => void};
+  glues: {id: string; name: string; face: string; remove?: () => void}[];
+  canEdit: (otherId: string) => boolean;
   children?: ReactNode;
 }) {
   const joins = new Map(
@@ -31,45 +32,46 @@ export function JointControls({project, model, part, update, glue, children}: {
   }
   return (
     <SidebarSection title="Joints">
-      {(joins.size > 0 || glue) && <ul className="joint-list">
+      {(joins.size > 0 || glues.length > 0) && <ul className="joint-list">
         {[...joins].sort(([a], [b]) => a.localeCompare(b)).map(([key, joint]) => {
           const other = joint.a.part.id === part.id ? joint.b : joint.a;
           const config = project.overlapOverrides?.[key];
           const enabled = !config?.disabled;
+          const editable = canEdit(other.part.id);
           const save = (next: NonNullable<typeof config>) => update({
             ...project, overlapOverrides: {...project.overlapOverrides, [key]: {...config, ...next}},
           });
           return (
             <li className="joint-entry" key={key} data-disabled={!enabled || undefined}>
               <div className="joint-row">
-                <button type="button" className="joint-icon" aria-pressed={enabled}
+                <button type="button" className="joint-icon" disabled={!editable} aria-pressed={enabled}
                   aria-label={t('Join this pair')} aria-description={t(joint.type)} title={t(joint.type) + ' · ' + t('Join this pair')}
                   onClick={() => save({disabled: enabled})}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d={jointIcons[joint.type]} /></svg>
                 </button>
                 <span className="joint-name" title={t(other.part.name)}>{t(other.part.name)}</span>
-                <button type="button" className="joint-icon joint-reverse" disabled={!enabled}
+                <button type="button" className="joint-icon joint-reverse" disabled={!enabled || !editable}
                   aria-pressed={joint.flip} aria-label={t('Flip joint pattern')} title={t('Flip joint pattern')}
                   onClick={() => save({flip: !joint.flip})}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4" /></svg>
                 </button>
               </div>
               {joint.type !== 'cross-lap' && (
-                <NumberField label={t('Joint pitch (mm)')} min={2} max={600} disabled={!enabled}
+                <NumberField label={t('Joint pitch (mm)')} min={2} max={600} disabled={!enabled || !editable}
                   value={joint.pitch} onChange={pitch => { if (pitch >= 2 && pitch <= 600) save({pitch}); }} />
               )}
             </li>
           );
         })}
-        {glue && <li className="joint-entry">
+        {glues.map(glue => <li className="joint-entry" key={glue.id}>
           <div className="joint-row">
             <span className="joint-icon" title={t('Glue joint')} role="img" aria-label={t('Glue joint')}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c-2.5 4-6 7.5-6 11a6 6 0 0 0 12 0c0-3.5-3.5-7-6-11z" /></svg>
             </span>
             <span className="joint-name" title={glue.name + ' · ' + glue.face}>{glue.name}</span>
-            <TrashButton label={t('Unglue')} onClick={glue.remove} />
+            {glue.remove && <TrashButton label={t('Unglue')} onClick={glue.remove} />}
           </div>
-        </li>}
+        </li>)}
       </ul>}
       {children}
     </SidebarSection>

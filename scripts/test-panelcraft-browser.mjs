@@ -284,9 +284,16 @@ async function checkPlaceholderPicker(browser, origin) {
     await field('Name').fill('Controls');
     await button('Add placeholder').click();
     await picker.getByRole('button', {name: 'Cylinder', exact: true}).click();
+    const cylinderWidth = picker.getByLabel('Width (mm)', {exact: true});
+    const cylinderDepth = picker.getByLabel('Depth (mm)', {exact: true});
+    await expect(cylinderWidth).toHaveValue('30');
+    await expect(cylinderDepth).toHaveValue('30');
+    await cylinderWidth.fill('16');
+    await expect(cylinderDepth).toHaveValue('30');
     await confirmPlaceholder.click();
     await expandSection(page, 'Properties');
-    await field('Diameter (mm)').fill('16');
+    await expect(field('Width (mm)')).toHaveValue('16');
+    await field('Depth (mm)').fill('12');
     await field('Z (mm)').fill('11');
     await field('Rotate X (°)').fill('25');
     await field('Rotate Y (°)').fill('-15');
@@ -302,7 +309,7 @@ async function checkPlaceholderPicker(browser, origin) {
     assert.deepEqual([box.name, box.width, box.height, box.thickness], ['Mock enclosure', 44, 23, 18]);
     assert.equal(cylinder.parent, assembly.id);
     assert.equal(cylinder.owner, assembly.id);
-    assert.deepEqual([cylinder.width, cylinder.height, cylinder.angle], [16, 16, 45]);
+    assert.deepEqual([cylinder.width, cylinder.height, cylinder.angle], [16, 12, 45]);
     assert.deepEqual(cylinder.pose, {z: 11, tiltX: 25, tiltY: -15});
     await page.locator('input[type=file]').setInputFiles(await file.path());
     await expect(page.getByRole('treeitem', {name: /Controls/})).toBeVisible();

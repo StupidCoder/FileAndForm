@@ -31,13 +31,17 @@ export function glueContact(source: Piece, target: Piece, targetFace: Face) {
 
 export function validFaceGlues(project: Project) {
   if (project.faceGlues === undefined) return true;
-  if (!Array.isArray(project.faceGlues) || project.faceGlues.length > project.parts.length) return false;
+  if (!Array.isArray(project.faceGlues) ||
+    project.faceGlues.length > project.parts.length * (project.parts.length - 1)) return false;
   const panels = new Set(project.parts.filter(p => p?.kind === 'panel' || p?.kind === 'shelf').map(p => p.id));
-  const sources = new Set<string>();
+  const pairs = new Set<string>();
   for (const glue of project.faceGlues) {
     if (!glue || glue.source === glue.target || !panels.has(glue.source) || !panels.has(glue.target) ||
-      sources.has(glue.source) || ![1, -1].includes(glue.sourceFace) || ![1, -1].includes(glue.targetFace)) return false;
-    sources.add(glue.source);
+      ![1, -1].includes(glue.sourceFace) || ![1, -1].includes(glue.targetFace)) return false;
+    // A linked part can have both an inherited joint and a local attachment.
+    const pair = JSON.stringify([glue.source, glue.target]);
+    if (pairs.has(pair)) return false;
+    pairs.add(pair);
   }
   return true;
 }

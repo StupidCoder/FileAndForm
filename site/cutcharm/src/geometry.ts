@@ -160,6 +160,39 @@ export function bounds(paths: Paths) {
     return x === Infinity ? { x: -1, y: -1, w: 2, h: 2 } : { x, y, w: right - x, h: bottom - y };
 }
 
+const intersectionRings = new WeakMap<Paths, {ring: Point[]; box: ReturnType<typeof bounds>; sign: number}[]>();
+export function hasAreaOverlap(subject: Paths, material: Paths) {
+    if (!subject.length || !material.length) return false;
+    let rings = intersectionRings.get(material);
+    if (!rings) {
+        rings = ints(material).map(ring => ({ ring, box: bounds([ring]), sign: Math.sign(area(ring)) }));
+        intersectionRings.set(material, rings);
+    }
+    const b = bounds(subject);
+    const minX = Math.round(b.x * S), maxX = Math.round((b.x + b.w) * S);
+    const minY = Math.round(b.y * S), maxY = Math.round((b.y + b.h) * S);
+    const nearby = rings.filter(({ box }) =>
+        minX <= box.x + box.w && box.x <= maxX && minY <= box.y + box.h && box.y <= maxY);
+    if (!nearby.length) return false;
+    // A vertex strictly inside the material proves an overlap. Test a few
+    // boundary points before asking Clipper to construct the full intersection.
+    const ring = subject.find(ring => ring.length >= 3);
+    if (!ring) return false;
+    for (const index of [0, Math.floor(ring.length / 2)]) {
+        const { X, Y } = ring[index];
+        const p = { X: Math.round(X * S), Y: Math.round(Y * S) };
+        let winding = 0, onBoundary = false;
+        for (const { ring, box, sign } of nearby) {
+            if (p.X < box.x || p.X > box.x + box.w || p.Y < box.y || p.Y > box.y + box.h) continue;
+            const hit = C.Clipper.PointInPolygon(p, ring);
+            if (hit === -1) { onBoundary = true; break; }
+            if (hit) winding += sign;
+        }
+        if (!onBoundary && winding) return true;
+    }
+    return boolean(subject, material, 'intersection').length > 0;
+}
+
 export function fit(paths: Paths, size: number, b = bounds(paths)): Paths {
     const scale = size / Math.max(b.w, b.h);
     if (!Number.isFinite(scale)) throw Error('The SVG needs a path with measurable dimensions.');

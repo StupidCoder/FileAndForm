@@ -1,6 +1,7 @@
 import {glueScore, validFaceGlues, type FaceGlue} from './faceGlue';
 import {groundFrame, poseRotation} from './position';
 import {exposedFaces, overlapJoints, removeCutSlivers} from './overlapJoints';
+import {geometryCache} from './geometryCache';
 import {edgePattern, validEdgeJoints, type EdgeJoint} from './edgeJoints';
 import {syncLinkedAssemblies, validAssemblyLinks} from './sceneParts';
 import {
@@ -897,6 +898,8 @@ export function readProject(text: string): Project {
   return synced;
 }
 
+const centeredOutline = (p: Part) => p.parent === null || !!p.pose || !!p.flat || isPlaceholder(p);
+
 export function outline(p: Part, span?: number) {
   const {x, y} = p.stockOffset ?? {x: 0, y: 0};
   if (span !== undefined) return [rect(x - p.width / 2, -span, p.width, span)];
@@ -904,9 +907,24 @@ export function outline(p: Part, span?: number) {
   return p.paths.map((r) =>
     r.map((v) => ({
       X: x + ((v.X - b.x) / b.w - 0.5) * p.width,
-      Y: y + ((v.Y - b.y) / b.h - (p.parent === null || p.pose || p.flat || isPlaceholder(p) ? 0.5 : 1)) * p.height,
+      Y: y + ((v.Y - b.y) / b.h - (centeredOutline(p) ? 0.5 : 1)) * p.height,
     }))
   );
+}
+const compiledOutline = geometryCache<Paths>();
+const compiledOverlapCuts = geometryCache<{paths: Paths; tabs: Paths}>();
+const compiledCut = geometryCache<Paths>();
+const compiledPieceCount = geometryCache<number>();
+function cutPanel(paths: Paths, cut: Paths) {
+  return compiledCut(paths, [JSON.stringify(cut)], () => boolean(paths, cut, 'difference'));
+}
+function pieceCount(paths: Paths) {
+  return compiledPieceCount(paths, [], () => components(paths).length);
+}
+function panelOutline(p: Part, span?: number) {
+  return compiledOutline(p.paths, [
+    p.width, p.height, span, p.stockOffset?.x, p.stockOffset?.y, centeredOutline(p), p.design, p.orderedDesign,
+  ], () => composePanel(outline(p, span), p.design, p.orderedDesign));
 }
 function mountMatrix(p: Part, thickness: number) {
   const a = (p.angle * Math.PI) / 180,
@@ -964,7 +982,7 @@ export function compile(project: Project) {
   const nodes: Piece[] = project.parts
     .map((part) => resolveProfile(project, part))
     .map((part) => {
-      const paths = composePanel(outline(part), part.design, part.orderedDesign);
+      const paths = panelOutline(part);
       return {
         part,
         paths,
@@ -1028,7 +1046,7 @@ export function compile(project: Project) {
     const span = wallSpan({...support, world: byId.get(p.parent)!.world}, byId.get(p.opposite!)!, p.face);
     if (span === null) continue;
     child.span = span;
-    child.paths = composePanel(outline(p, span), p.design, p.orderedDesign);
+    child.paths = panelOutline(p, span);
     child.designPaths = child.veneerPaths = child.paths;
   }
   const automatic = project.joinery === 'overlap';
@@ -1181,8 +1199,12 @@ export function compile(project: Project) {
     } else pressFits.set(key, {a, b, cuts: [[...nominal[0]], [...nominal[1]]]});
   }
   for (const [piece, {cut, kept}] of overlapCuts) {
-    piece.paths = removeCutSlivers(boolean(piece.paths, cut, 'difference'));
-    piece.tabs.push(...boolean(kept, piece.paths, 'intersection'));
+    const geometry = compiledOverlapCuts(piece.paths, [JSON.stringify([cut, kept])], () => {
+      const paths = removeCutSlivers(boolean(piece.paths, cut, 'difference'));
+      return {paths, tabs: boolean(kept, paths, 'intersection')};
+    });
+    piece.paths = geometry.paths;
+    piece.tabs.push(...geometry.tabs);
   }
   const edgePatterns = (automatic ? [] : project.edgeJoints ?? []).map(joint => {
     const child = byId.get(joint.wall)!, wall = byId.get(joint.receiver)!;
@@ -1225,8 +1247,8 @@ export function compile(project: Project) {
   }
   for (const piece of pieces) {
     if (isPlaceholder(piece.part)) continue;
-    piece.paths = boolean(piece.paths, piece.slots.flat(), 'difference');
-    if (components(piece.paths).length !== 1)
+    piece.paths = cutPanel(piece.paths, piece.slots.flat());
+    if (pieceCount(piece.paths) !== 1)
       issues.push({id: piece.part.id, message: 'The cut leaves separate pieces.'});
   }
   for (const group of nodes.filter((n) => n.part.stack)) {
@@ -1362,11 +1384,11 @@ export function compile(project: Project) {
     piece.placeholderOpenings = paths;
     piece.veneerUncutPaths = piece.veneerPaths;
     piece.veneerOpenings = openings;
-    piece.paths = boolean(piece.paths, paths, 'difference');
-    piece.veneerPaths = boolean(piece.veneerPaths, paths, 'difference');
+    piece.paths = cutPanel(piece.paths, paths);
+    piece.veneerPaths = cutPanel(piece.veneerPaths, paths);
     if (!piece.paths.length)
       issues.push({id: piece.part.id, message: 'A placeholder cut removes the entire panel.'});
-    else if (components(piece.paths).length !== 1)
+    else if (pieceCount(piece.paths) !== 1)
       issues.push({id: piece.part.id, message: 'The cut leaves separate pieces.'});
   }
   // Score only after through-cuts have established the remaining material.
@@ -1522,13 +1544,31 @@ export function compile(project: Project) {
       front: corrections.map((v) => v.front), back: corrections.map((v) => v.back)
     };
   }
-  if (automatic) exposedFaces(pieces);
+  const findExposedFaces = automatic ? exposedFaces(pieces) : undefined;
   const cuttersById = new Map(cutters.map(cutter => [cutter.source.part.id, cutter]));
   for (const piece of pieces) {
-    if (!piece.veneerOpenings?.length) continue;
-    applyVeneerCovers(piece, (project.veneerCovers ?? []).filter(cover => cover.panel === piece.part.id), cuttersById);
+    const openings = piece.veneerOpenings;
+    if (!findExposedFaces && !openings?.length) continue;
+    const covers = (project.veneerCovers ?? []).filter(cover => cover.panel === piece.part.id);
+    let surface: {faces: Piece['exposedFaces']} | undefined;
+    const resolveSurface = () => {
+      if (!surface) {
+        const exposed = findExposedFaces?.(piece);
+        surface = {faces: openings?.length
+          ? applyVeneerCovers(piece, openings, exposed, covers, cuttersById) : exposed};
+      }
+      return surface.faces;
+    };
+    // Viewport work often copies solids to apply a temporary pose. Those
+    // copies do not need to resolve the scene's veneer surfaces.
+    Object.defineProperties(piece, {
+      exposedFaces: {get: resolveSurface, enumerable: false},
+      ...(openings && {veneerOpenings: {get: () => { resolveSurface(); return openings; }, enumerable: false}}),
+    });
+    if (!openings?.length || !covers.length) continue;
+    resolveSurface();
     for (const side of veneerSides) {
-      const sources = new Set(piece.veneerOpenings.filter(opening => opening.faces[side]?.protrudes)
+      const sources = new Set(openings.filter(opening => opening.faces[side]?.protrudes)
         .map(opening => opening.source));
       for (const source of sources) {
         issues.push({id: piece.part.id, other: source, clearance: true, veneerFace: side,

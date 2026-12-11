@@ -7,6 +7,7 @@ import {installBendHandles, type BendTools} from './bendHandles';
 import {bendGrips, straightInterval, type BendGrip} from './bendControls';
 import {panelBends, bendRange, type Bend} from './bends';
 import {bendGeometry} from './bendGeometry';
+import {geometryCache} from './geometryCache';
 import {bendStations, divideEdge, facePaths, foldedPoint} from './bends';
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -77,6 +78,22 @@ function surfaceSegments(paths: Paths, z: number, part: Scene['pieces'][number][
   return points;
 }
 
+const stockGeometry = geometryCache<T.BufferGeometry[]>();
+const meshUsers = new WeakMap<T.BufferGeometry, number>();
+
+function stockMeshes(paths: Paths, thickness: number, bend?: Bend) {
+  return stockGeometry(paths, [thickness, bend], () => {
+    const ring = (points: Paths[number]) => points.map(p => new T.Vector2(p.X, p.Y));
+    return components(paths).map(([outer, ...holes]) => {
+      const shape = new T.Shape(ring(outer));
+      shape.holes = holes.map(hole => new T.Path(ring(hole)));
+      const flat = new T.ExtrudeGeometry(shape, {depth: thickness, bevelEnabled: false});
+      flat.translate(0, 0, -thickness);
+      return bend ? bendGeometry(flat, bend, thickness) : flat;
+    });
+  });
+}
+
 function drawing(
   model: Scene,
   texture: T.Texture,
@@ -96,6 +113,7 @@ function drawing(
   const wood = new T.Group();
   scene.add(wood);
   const resources: {dispose: () => void}[] = [];
+  const sharedMeshes = new Set<T.BufferGeometry>();
   const collisions = new Set(model.issues.flatMap((issue) => (issue.other ? [issue.id, issue.other] : [])));
   const focusBox = new T.Box3();
   const guideParts = new Map<string, {group: T.Group; face: T.MeshStandardMaterial; edge: T.MeshStandardMaterial; origin: T.Vector3; stock: string; bounds: T.Box3}>();
@@ -134,14 +152,8 @@ function drawing(
       }
     }
     resources.push(face, edge);
-    const ring = (r: (typeof paths)[number]) => r.map((v) => new T.Vector2(v.X, v.Y));
-    for (const [outer, ...holes] of components(paths)) {
-      const shape = new T.Shape(ring(outer));
-      shape.holes = holes.map((h) => new T.Path(ring(h)));
-      const flat = new T.ExtrudeGeometry(shape, {depth: part.thickness, bevelEnabled: false});
-      flat.translate(0, 0, -part.thickness);
-      const geo = part.bend ? bendGeometry(flat, part.bend, part.thickness) : flat;
-      resources.push(geo);
+    for (const geo of stockMeshes(paths, part.thickness, part.bend)) {
+      sharedMeshes.add(geo);
       const mesh = new T.Mesh(geo, [face, edge]);
       mesh.userData.id = part.id;
       mesh.userData.pickId = pickId;
@@ -241,8 +253,20 @@ function drawing(
     bounds: new T.Box3().setFromObject(wood).getBoundingSphere(new T.Sphere()),
     wood,
     box,
+    retain: () => {
+      for (const geometry of sharedMeshes) meshUsers.set(geometry, (meshUsers.get(geometry) ?? 0) + 1);
+    },
     dispose: () => {
       disposed = true;
+      for (const geometry of sharedMeshes) {
+        meshUsers.set(geometry, (meshUsers.get(geometry) ?? 1) - 1);
+        // A replacement drawing can retain the same buffers after this cleanup.
+        queueMicrotask(() => {
+          if (meshUsers.get(geometry) !== 0) return;
+          meshUsers.delete(geometry);
+          geometry.dispose();
+        });
+      }
       wood.traverse((n) => {
         if (n instanceof T.LineSegments) {
           n.geometry.dispose();
@@ -255,6 +279,12 @@ function drawing(
   };
 }
 type Drawing = ReturnType<typeof drawing>;
+function useDrawingResources(art: Drawing) {
+  useEffect(() => {
+    art.retain();
+    return art.dispose;
+  }, [art]);
+}
 function ViewPane({
   view,
   model,
@@ -1226,7 +1256,7 @@ export function PlaceholderOrbit({part}: {part: Part}) {
     return preview;
   }, [model, texture]);
   useEffect(() => () => texture.dispose(), [texture]);
-  useEffect(() => () => art.dispose(), [art]);
+  useDrawingResources(art);
   return <ViewPane view="Orbit" model={model} art={art} actions={inspectionActions} focus={0}
     framing={art.box} hasViewportHeader preserveOrbitOnFit />;
 }
@@ -1250,7 +1280,7 @@ export function VerificationOrbit({model, pieces, colors, placed, moving, blocke
     for (const piece of pieces) byId.set(piece.part.id, piece);
     return drawing({...model, solids: pieces, byId, issues: []}, texture, null, new Set(), false, false, true);
   }, [model, pieces, texture]);
-  useEffect(() => () => art.dispose(), [art]);
+  useDrawingResources(art);
   const framing = useMemo(() => {
     const box = new T.Box3();
     for (const id of frameParts) {
@@ -1496,7 +1526,7 @@ export function Views({
     () => drawing(model, texture, actions.scope, hidden, translucent, showInlays),
     [model, texture, actions.scope, hidden, translucent, showInlays]
   );
-  useEffect(() => () => art.dispose(), [art]);
+  useDrawingResources(art);
   const part = selectedPiece?.part;
   const freeTransform = part && canTransformFreely(part) && (project.joinery === 'overlap' || !!part.pose);
   const distanceTool: AxisTool | undefined =

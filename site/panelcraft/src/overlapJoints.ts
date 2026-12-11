@@ -354,9 +354,11 @@ export function overlapJoints(project: Project, pieces: Piece[]) {
 }
 
 export function exposedFaces(pieces: Piece[]) {
-  const panels = pieces.filter(p => fabricated(p.part) && (p.veneerUncutPaths ?? p.veneerPaths).length);
-  const volumes = panels.flatMap(p => bendSolids({...p, paths: p.veneerPaths}));
-  for (const panel of panels) {
+  let volumes: Piece[] | undefined;
+  return (panel: Piece) => {
+    if (!fabricated(panel.part) || !(panel.veneerUncutPaths ?? panel.veneerPaths).length) return;
+    volumes ??= pieces.filter(p => fabricated(p.part) && p.veneerPaths.length)
+      .flatMap(p => bendSolids({...p, paths: p.veneerPaths}));
     const faces = {front: [] as Paths, back: [] as Paths};
     for (const strip of bendSolids({...panel, paths: panel.veneerUncutPaths ?? panel.veneerPaths})) {
       const inverse = strip.world.clone().invert();
@@ -370,6 +372,6 @@ export function exposedFaces(pieces: Piece[]) {
         faces[side].push(...boolean(strip.paths, covered, 'difference'));
       }
     }
-    panel.exposedFaces = {front: boolean(faces.front), back: boolean(faces.back)};
-  }
+    return {front: boolean(faces.front), back: boolean(faces.back)};
+  };
 }

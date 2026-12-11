@@ -572,11 +572,15 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   }
   const inlayEditor = useInlayEditor(live, change, setMessage);
   const pickingGlue = step === 'Construction' && glueSource !== undefined && glueSource === selectedPiece?.part.id;
-  const glue = project.faceGlues?.find(joint => joint.source === selectedPiece?.part.id);
-  const glueTarget = glue && model.byId.get(glue.target);
+  const instance = linkedSource && project.parts.find(part =>
+    part.assemblyLink?.members[linkedSource] === selectedPiece?.part.id);
+  const inheritedMembers = new Set(instance ? Object.values(instance.assemblyLink!.members) : []);
+  const canEditJoint = (other: string) => !inheritedMembers.has(other);
+  const panelGlues = (project.faceGlues ?? []).filter(joint => joint.source === selectedPiece?.part.id);
+  const hasEditableGlue = panelGlues.some(joint => canEditJoint(joint.target));
   function glueCandidates(source: Piece): FaceGlue[] {
     return model.pieces.flatMap(target => {
-      if (hiddenMembers.has(target.part.id)) return [];
+      if (hiddenMembers.has(target.part.id) || !canEditJoint(target.part.id)) return [];
       return ([1, -1] as const).flatMap(targetFace => {
         const contact = glueContact(source, target, targetFace);
         return contact ? [{source: source.part.id, sourceFace: contact.sourceFace, target: target.part.id, targetFace}] : [];
@@ -585,7 +589,8 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
   }
   function saveFaceGlue(joint: FaceGlue) {
     setGlueSource(undefined);
-    change({...project, faceGlues: [...(project.faceGlues ?? []).filter(old => old.source !== joint.source), joint]});
+    if (!canEditJoint(joint.target) || hasEditableGlue) return;
+    change({...project, faceGlues: [...(project.faceGlues ?? []), joint]});
   }
   function startFaceGlue(source: Piece) {
     const contacts = glueCandidates(source);
@@ -1605,16 +1610,19 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   </>}
                 </SidebarSection>
               )}
+              </>}
               {step === 'Construction' && automatic && !assembly && !placeholder && (
                 <JointControls project={project} model={model} part={p} update={change}
-                  glue={glueTarget && glue ? {
-                    name: t(glueTarget.part.name),
+                  canEdit={canEditJoint}
+                  glues={panelGlues.map(glue => ({
+                    id: glue.target,
+                    name: t(model.byId.get(glue.target)!.part.name),
                     face: t(glue.targetFace === 1 ? 'Front face' : 'Back face'),
-                    remove: () => change({...project,
-                      faceGlues: project.faceGlues?.filter(joint => joint.source !== glue.source),
-                    }),
-                  } : undefined}>
-                  {!p.glue && canGlue(piece) && !glue && !pickingGlue && (
+                    remove: canEditJoint(glue.target) ? () => change({...project,
+                      faceGlues: project.faceGlues?.filter(joint => joint !== glue),
+                    }) : undefined,
+                  }))}>
+                  {!p.glue && canGlue(piece) && !hasEditableGlue && !pickingGlue && (
                     <button onClick={() => startFaceGlue(piece)}>{t('Glue to face')}</button>
                   )}
                   {pickingGlue && <>
@@ -1628,6 +1636,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                   </>}
                 </JointControls>
               )}
+              {!linkedSource && <>
               {step === 'Construction' && (
                 <SidebarSection title="Actions">
                   <div className="scene-fields">
@@ -1992,6 +2001,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
               )}
               {step === 'Construction' && !linkedSource && !assembly && !placeholder && (
                 <SidebarSection title="Veneer">
+                  {() => <>
                   <div className="veneer-face-actions">
                     {(['front', 'back'] as const).map((side) => {
                       const design = p.inlays?.[side];
@@ -2083,6 +2093,7 @@ export default function App({toolbar}: {toolbar: HTMLElement}) {
                       })}
                     </fieldset>;
                   })}
+                  </>}
                 </SidebarSection>
               )}
               {message && <p role="status">{t(message)}</p>}

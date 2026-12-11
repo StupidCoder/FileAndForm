@@ -1,13 +1,16 @@
 import {Box3, Matrix4, ShapeUtils, Vector2, Vector3} from 'three';
 import {boolean, bounds, components, offset} from '../../cutcharm/src/geometry';
 import type {Paths, Point} from '../../cutcharm/src/model';
+import {geometryCache} from './geometryCache';
 import type {Part} from './model';
 
 type Solid = {part: Part; paths: Paths; world: Matrix4};
 type BoundedRing = {ring: Point[]; box: ReturnType<typeof bounds>};
 const tolerance = 0.01; // Faces may touch at an organizer corner.
+const overlapResult = geometryCache<boolean>();
+const pathBounds = geometryCache<ReturnType<typeof bounds>>();
 function worldBox(s: {paths: Paths; world: Matrix4; part: {thickness: number}}) {
-  const b = bounds(s.paths);
+  const b = pathBounds(s.paths, [], () => bounds(s.paths));
   return new Box3(
     new Vector3(b.x, b.y, -s.part.thickness),
     new Vector3(b.x + b.w, b.y + b.h, 0)
@@ -80,8 +83,7 @@ export function interferences(pieces: Solid[]) {
   const reported = new Set<string>();
   const found: {a: string; b: string}[] = [],
     boxes = pieces.map(worldBox);
-  const cached = new Map<Solid, Vector2[][]>();
-  const bounded = new Map<Solid, BoundedRing[]>();
+  const bounded = new Map<Paths, BoundedRing[]>();
   for (let i = 0; i < pieces.length; i++)
     for (let j = i + 1; j < pieces.length; j++) {
       let a = pieces[i],
@@ -100,12 +102,13 @@ export function interferences(pieces: Solid[]) {
       if (reported.has(pair)) continue;
       if (a.paths.reduce((n, r) => n + r.length, 0) > b.paths.reduce((n, r) => n + r.length, 0))
         [a, b] = [b, a];
-      const tris = cached.get(a) ?? triangles(a.paths);
-      cached.set(a, tris);
-      const rings = bounded.get(b) ?? b.paths.map(ring => ({ring, box: bounds([ring])}));
-      bounded.set(b, rings);
       const relative = b.world.clone().invert().multiply(a.world);
-      if (tris.some((tri) => prismOverlap(tri, relative, a.part.thickness, b, rings))) {
+      const intersects = overlapResult(a.paths, [b.paths, a.part.thickness, b.part.thickness, ...relative.elements], () => {
+        const rings = bounded.get(b.paths) ?? b.paths.map(ring => ({ring, box: bounds([ring])}));
+        bounded.set(b.paths, rings);
+        return solidTriangles(a.paths).some(tri => prismOverlap(tri, relative, a.part.thickness, b, rings));
+      });
+      if (intersects) {
         found.push({a: a.part.id, b: b.part.id});
         reported.add(pair);
       }

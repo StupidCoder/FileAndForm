@@ -1,5 +1,5 @@
 import {Vector3} from 'three';
-import {boolean, bounds, components, offset} from '../../cutcharm/src/geometry';
+import {boolean, bounds, components, hasAreaOverlap, offset} from '../../cutcharm/src/geometry';
 import type {Paths} from '../../cutcharm/src/model';
 import {bendSolids} from './bends';
 import {solidFootprint, solidSection} from './interference';
@@ -41,7 +41,7 @@ export function placeholderOpenings(panel: Piece, cutters: PlaceholderCutter[]):
     const paths = boolean(strips.flatMap(({strip, inverse}) => {
       const projected = boolean(cutter.solids.flatMap(solid =>
         solid.paths.length ? solidFootprint(solid, strip, inverse) : []));
-      if (!boolean(projected, strip.paths, 'intersection').length) return [];
+      if (!hasAreaOverlap(projected, strip.paths)) return [];
       // Leave a small margin for polygon rounding even at zero user clearance.
       const cut = offset(projected, cutter.clearance + 0.01, 'miter');
       return panel.part.bend ? boolean(cut, strip.paths, 'intersection') : cut;
@@ -60,11 +60,12 @@ export function placeholderOpenings(panel: Piece, cutters: PlaceholderCutter[]):
   });
 }
 
-export function applyVeneerCovers(panel: Piece, covers: VeneerCover[], cutters: Map<string, PlaceholderCutter>) {
-  const openings = panel.veneerOpenings;
-  const blank = panel.veneerUncutPaths;
-  if (!openings?.length || !blank) return;
-  const faces = panel.exposedFaces ?? {front: blank, back: blank};
+export function applyVeneerCovers(
+  panel: Piece, openings: VeneerOpening[], exposed: Piece['exposedFaces'],
+  covers: VeneerCover[], cutters: Map<string, PlaceholderCutter>,
+) {
+  const blank = panel.veneerUncutPaths!;
+  const faces = exposed ?? {front: blank, back: blank};
   for (const side of veneerSides) {
     const available = faces[side];
     const keepOpen = openings.filter(opening => !covers.some(cover =>
@@ -81,7 +82,7 @@ export function applyVeneerCovers(panel: Piece, covers: VeneerCover[], cutters: 
     }
     faces[side] = boolean(available, holes, 'difference');
   }
-  panel.exposedFaces = faces;
+  return faces;
 }
 
 function protrudesThrough(panel: Piece, side: PanelSide, cover: Paths, solids: Piece[]) {

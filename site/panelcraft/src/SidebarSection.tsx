@@ -2,11 +2,15 @@ import {useMemo, type ReactNode} from 'react';
 import {DisclosurePanel} from '../../shared/DisclosurePanel';
 import {t} from './i18n';
 
+function SectionContent({render}: {render: () => ReactNode}) {
+  return render();
+}
+
 export function SidebarSection({title, summary, children, initiallyOpen}: {
   title: string;
   summary?: ReactNode;
   initiallyOpen?: boolean;
-  children: ReactNode;
+  children: ReactNode | (() => ReactNode);
 }) {
   const key = 'fileandform.panelcraft.sidebar.' + title;
   const defaultOpen = useMemo(() => {
@@ -22,14 +26,14 @@ export function SidebarSection({title, summary, children, initiallyOpen}: {
       title={t(title)}
       summary={summary}
       defaultOpen={defaultOpen}
-      keepMounted
+      keepMounted={typeof children !== 'function'}
       onOpenChange={(open) => {
         try {
           sessionStorage.setItem(key, open ? 'open' : 'closed');
         } catch { /* The section still works without storage. */ }
       }}
     >
-      {children}
+      {typeof children === 'function' ? <SectionContent render={children} /> : children}
     </DisclosurePanel>
   );
 }

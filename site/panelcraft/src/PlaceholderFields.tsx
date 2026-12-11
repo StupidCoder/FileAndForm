@@ -65,7 +65,7 @@ export function PlaceholderFields({part, edit, presets = false}: {
       </label>
     )}
     {nut ? number('Across flats (mm)', flats, 1, height => edit({width: height / hexRatio, height}), 519.6)
-      : part.kind === 'cylinder' && part.width === part.height
+      : fastener
         ? number(fastener === 'screw' ? 'Thread diameter (mm)' : 'Diameter (mm)', part.width, 1,
           diameter => edit({width: diameter, height: diameter}))
         : <>

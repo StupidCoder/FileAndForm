@@ -42,6 +42,18 @@ describe('Scene tree actions', () => {
       expect(validated.veneerCovers?.[1]).toMatchObject({source: copyScrew.id, panel: copyPanel.id});
       expect(validated.overlapOverrides?.[pairKey(copyPanel.id, copyLid.id)]).toEqual({flip: true, pitch: 8});
       expect(validated.overlapOverrides?.[pairKey(copyPanel.id, outside.id)]).toBeUndefined();
+      if (linked) {
+        const attachment = {source: copyLid.id, sourceFace: 1, target: outside.id, targetFace: -1} as const;
+        const attached = readProject(JSON.stringify({
+          ...validated, faceGlues: [...validated.faceGlues!, attachment],
+        }));
+        expect(attached.faceGlues?.filter(glue => glue.source === copyLid.id).map(glue => glue.target).sort())
+          .toEqual([copyPanel.id, outside.id].sort());
+        const removedOriginal = syncLinkedAssemblies({
+          ...attached, faceGlues: attached.faceGlues!.filter(glue => glue.source !== lid.id),
+        });
+        expect(removedOriginal?.faceGlues).toEqual([attachment]);
+      }
       const newMember = {...makePart('New panel', panel.paths, 20, 20, nested.id), owner: nested.id, pose, u: 40};
       const movedRoot = {...copyRoot, u: copyRoot.u + 30};
       const modified = {
