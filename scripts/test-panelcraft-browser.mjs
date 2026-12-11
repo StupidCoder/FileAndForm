@@ -310,7 +310,7 @@ async function checkPlaceholderPicker(browser, origin) {
     await button('Add Part').click();
     const shapes = page.getByRole('dialog', {name: 'Add shape'});
     await shapes.getByRole('button', {name: 'Rectangle', exact: true}).click();
-    await shapes.getByRole('button', {name: 'Add region', exact: true}).click();
+    await shapes.getByRole('button', {name: 'Add shape', exact: true}).click();
     await expandSection(page, 'Properties');
     await expect(field('Name')).toHaveValue('Rectangle');
     await expandSection(page, 'Actions');
@@ -523,7 +523,7 @@ async function checkEmptyScene(page) {
 
   await button('Add Part').click();
   await dialog.getByRole('button', {name: 'Gear', exact: true}).click();
-  await dialog.getByRole('button', {name: 'Add region', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Add shape', exact: true}).click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Gear');
   await button('Undo').click();
@@ -575,7 +575,7 @@ async function checkEmptyScene(page) {
   await expect(rows).toHaveCount(0);
   await button('Add Part').click();
   await dialog.getByRole('button', {name: 'Gear', exact: true}).click();
-  await dialog.getByRole('button', {name: 'Add region', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Add shape', exact: true}).click();
   await field('Width (mm)').fill('120');
   await field('Depth (mm)').fill('120');
   const [gearFile] = await Promise.all([page.waitForEvent('download'), button('Save project').click()]);
@@ -957,7 +957,7 @@ try {
   await button('Add Part').click();
   const shapeDialog = page.getByRole('dialog', {name: 'Add shape'});
   await shapeDialog.getByRole('button', {name: 'Star', exact: true}).click();
-  await shapeDialog.getByRole('button', {name: 'Add region', exact: true}).click();
+  await shapeDialog.getByRole('button', {name: 'Add shape', exact: true}).click();
   await expect(page.getByLabel('Panel mounting')).toHaveValue('flat');
   await page.getByLabel('Panel mounting').selectOption('tab');
   await member('Spare cradle').click();
@@ -1106,7 +1106,7 @@ try {
   await page.getByRole('button', {name: 'Add Part', exact: true}).click();
   const picker = page.getByRole('dialog', {name: 'Add shape'});
   await picker.getByRole('button', {name: 'Star', exact: true}).click();
-  await picker.getByRole('button', {name: 'Add region', exact: true}).click();
+  await picker.getByRole('button', {name: 'Add shape', exact: true}).click();
   await expect(page.getByRole('treeitem')).toHaveCount(6);
   await tab('Construction').click();
   await field('Support').selectOption({label: 'Cottage'});
@@ -1218,7 +1218,7 @@ try {
     await button('Insert shape…').click();
     const picker = page.getByRole('dialog', {name: 'Add shape'});
     await picker.getByRole('button', {name, exact: true}).click();
-    await picker.getByRole('button', {name: 'Add region', exact: true}).click();
+    await picker.getByRole('button', {name: 'Add shape', exact: true}).click();
   }
   await expect(page.getByRole('tree', {name: 'Parts'})).toBeVisible();
   await expect(tab('Design')).toHaveCount(0);

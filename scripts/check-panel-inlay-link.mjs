@@ -82,7 +82,7 @@ async function checkBezelGear(panel) {
   await expect(editor.getByLabel('Project name')).toHaveValue('Front bezel');
   await button('Add shape').click();
   await button('Gear').click();
-  await button('Add region').click();
+  await button('Add shape').click();
   const outline = editor.locator('.inlay-selection-outline');
   const material = editor.locator('.inlay-stage--design .inlay-part');
   await expect(outline).toBeVisible();

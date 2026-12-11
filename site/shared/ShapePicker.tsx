@@ -87,7 +87,7 @@ export default function ShapePicker({ t, destination, outlineOnly = false, outpu
     allowFill: !outlineOnly, applyLabel: outlineOnly ? 'Use base shape' : undefined, readError: bitmap?.error, onClose, onImport: onArtwork, maxImportSize, colors,
   });
   const tracing = tab === 'file' && source?.kind === 'bitmap';
-  const addLabel = t(outlineOnly ? 'Use base shape' : scoringAllowed ? 'Add shape' : 'Add region');
+  const addLabel = t(outlineOnly ? 'Use base shape' : 'Add shape');
   const vectorTitle = t('Vector preview');
 
   function chooseFile(kind: ImportKind) {

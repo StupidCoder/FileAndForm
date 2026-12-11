@@ -183,7 +183,7 @@ try {
   await tabIn('File').click();
   await chooseFile(page, button('Vector (SVG)'), { name: 'vector.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(vector) });
   await expect(picker.getByRole('img', { name: 'Vector preview' }).locator('path')).toHaveCount(2);
-  await picker.getByRole('button', { name: 'Add region', exact: true }).click();
+  await picker.getByRole('button', { name: 'Add shape', exact: true }).click();
   await expect(section('Design controls').getByRole('button', { name: /^vector 1/ })).toBeVisible();
   await expect(section('Design controls').getByRole('button', { name: /^vector 2/ })).toBeVisible();
   await section('Design controls').getByRole('button', { name: /^vector 1/ }).click();
@@ -195,13 +195,13 @@ try {
   await chooseFile(page, button('Bitmap (PNG, JPG)'), artwork);
   const trace = picker;
   await expect(trace.getByRole('img', { name: 'Traced paths' })).toBeVisible({ timeout: 15000 });
-  await trace.getByRole('button', { name: 'Add region', exact: true }).click();
+  await trace.getByRole('button', { name: 'Add shape', exact: true }).click();
   await expect(section('Design controls').getByRole('button', { name: /^mark silhouette/ })).toBeVisible();
   await button('Add shape').click();
   await button('Star').click();
   await expect(picker.getByRole('spinbutton', { name: 'Points', exact: true })).toHaveValue('5');
   await picker.getByRole('spinbutton', { name: 'Points', exact: true }).fill('7');
-  await picker.getByRole('button', { name: 'Add region', exact: true }).click();
+  await picker.getByRole('button', { name: 'Add shape', exact: true }).click();
   await expect(field('Points')).toHaveValue('7');
   await button('Add shape').click();
   await tabIn('File').click();
@@ -210,7 +210,7 @@ try {
   await model.getByRole('tab', { name: 'Samples', exact: true }).click();
   await button('Rose').click();
   await model.getByRole('button', { name: 'Vectorize', exact: true }).click({ timeout: 30000 });
-  await model.getByRole('button', { name: 'Add region', exact: true }).click({ timeout: 30000 });
+  await model.getByRole('button', { name: 'Add shape', exact: true }).click({ timeout: 30000 });
   await expect(section('Design controls').getByRole('button', { name: /^rose silhouette/i })).toBeVisible();
   await button('Add shape').click();
   await tabIn('File').click();
@@ -219,7 +219,7 @@ try {
   await model.getByRole('button', { name: 'Rosette', exact: true }).click();
   await model.getByRole('slider', { name: 'Petals', exact: true }).press('ArrowRight');
   await model.getByRole('button', { name: 'Vectorize', exact: true }).click({ timeout: 30000 });
-  await model.getByRole('button', { name: 'Add region', exact: true }).click({ timeout: 30000 });
+  await model.getByRole('button', { name: 'Add shape', exact: true }).click({ timeout: 30000 });
   await expect(section('Design controls').getByRole('button', { name: /^rosette silhouette/i })).toBeVisible();
 
   await button('Add shape').click();
@@ -253,7 +253,7 @@ try {
   const individual = await outline.getAttribute('d');
   await picker.getByLabel('Insert material fills').selectOption('background');
   await expect(outline).not.toHaveAttribute('d', individual);
-  await picker.getByRole('button', { name: 'Add region', exact: true }).click();
+  await picker.getByRole('button', { name: 'Add shape', exact: true }).click();
   await expect(section('Design controls').getByRole('button', { name: /^O O / })).toBeVisible();
   await page.locator('.shape-fill-options > summary').click();
   await expect(page.getByLabel('Pattern origin', { exact: true })).toHaveValue('letter');

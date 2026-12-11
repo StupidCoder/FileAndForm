@@ -1,6 +1,7 @@
 const labels = {
   en: {
     settings: 'Settings',
+    guide: 'User guide (opens in a new tab)',
     close: 'Close',
     language: 'Language',
     darkMode: 'Dark mode',
@@ -10,6 +11,7 @@ const labels = {
   },
   de: {
     settings: 'Einstellungen',
+    guide: 'Englisches Benutzerhandbuch (öffnet in einem neuen Tab)',
     close: 'Schließen',
     language: 'Sprache',
     darkMode: 'Dunkelmodus',
@@ -19,7 +21,7 @@ const labels = {
   },
 };
 
-/** @param {{ title: string, icon: string }} [tool] */
+/** @param {{ title: string, icon: string, guide?: string }} [tool] */
 export function mountHeader(header, tool) {
   const preferences = window.fileAndFormPreferences;
   header.classList.add('masthead');
@@ -88,6 +90,17 @@ export function mountHeader(header, tool) {
   const enterIcon = fullscreen.querySelector('.enter-fullscreen-icon');
   const exitIcon = fullscreen.querySelector('.exit-fullscreen-icon');
   const settings = header.querySelector('.settings-button');
+  const guide = tool?.guide ? document.createElement('a') : null;
+  if (guide) {
+    guide.className = 'header-button user-guide-button';
+    guide.href = tool.guide;
+    guide.target = '_blank';
+    guide.rel = 'noopener';
+    guide.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm-2.6-12a2.7 2.7 0 0 1 5.3.4c0 2-2.7 2.3-2.7 4.1m0 3h.01"/>
+    </svg>`;
+    settings.before(guide);
+  }
   const dialog = header.querySelector('.settings-dialog');
   const settingsTitle = header.querySelector('#settings-title');
   const settingsClose = dialog.querySelector('.settings-close');
@@ -109,6 +122,10 @@ export function mountHeader(header, tool) {
     const text = labels[preferences.language] ?? labels.en;
     settings.setAttribute('aria-label', text.settings);
     settings.title = text.settings;
+    if (guide) {
+      guide.setAttribute('aria-label', text.guide);
+      guide.title = text.guide;
+    }
     settingsTitle.textContent = text.settings;
     settingsClose.setAttribute('aria-label', text.close);
     settingsClose.title = text.close;

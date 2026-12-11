@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#18362e">
+  <meta name="description" content="Learn to build laser-cut assemblies in PanelCraft. Follow a desk tray tutorial and find instructions for joints, bends, hardware, veneer, and SVG export.">
+  <title>PanelCraft User Guide · File &amp; Form</title>
+  <link rel="icon" type="image/svg+xml" href="../src/panelcraft-mark.svg">
+  <script src="/shared/preferences.js"></script>
+  <link rel="stylesheet" href="../../shared/styles.css">
+  <link rel="stylesheet" href="./guide.css">
+</head>
+<body class="panelcraft-guide">
+  <a class="guide-skip" href="#guide">Skip to the guide</a>
+  <header class="masthead">
+    <div class="page-width guide-masthead">
+      <a class="wordmark" href="/">File &amp; Form</a>
+      <a class="guide-editor-link" href="../">Open PanelCraft <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="page-width" id="guide">
+    <header class="guide-intro">
+      <h1>PanelCraft User Guide</h1>
+      <p>Design an assembly in 3D, check how the parts go together, and export the flat pieces for laser cutting.</p>
+      <a class="guide-primary" href="#tutorial">Build a desk tray</a>
+    </header>
+    <div class="guide-layout">
+      <nav class="guide-nav" aria-label="On this page">
+        <h2>On this page</h2>
+        <ol>
+          <li><a href="#how-it-works">How PanelCraft works</a></li>
+          <li><a href="#tutorial">Build a desk tray</a></li>
+          <li><a href="#construction">Construction and view controls</a></li>
+          <li><a href="#design">Shapes, openings, and scoring</a></li>
+          <li><a href="#joints">Joints, walls, and seams</a></li>
+          <li><a href="#hardware">Placeholders and hardware</a></li>
+          <li><a href="#bends">Bends and material tests</a></li>
+          <li><a href="#veneer">Veneer and InlayFit</a></li>
+          <li><a href="#verification">Assembly verification</a></li>
+          <li><a href="#cut-layout">Cut layout and export</a></li>
+          <li><a href="#troubleshooting">Troubleshooting</a></li>
+        </ol>
+      </nav>
+      <article class="guide-article">
+        <section id="how-it-works">
+          <h2>How PanelCraft works</h2>
+          <p>PanelCraft turns sheet material into boxes, cabinets, trays, and other assemblies. Each panel starts as a flat outline with a material, thickness, and 3D position. The outline can include holes and score marks, and the panel can bend along a kerf pattern.</p>
+          <ol class="guide-workflow">
+            <li><strong>Construction</strong><span>Make panels, position them in 3D, and edit their outlines in a Design viewport.</span></li>
+            <li><strong>Verification</strong><span>Watch a proposed assembly sequence and inspect blocked steps.</span></li>
+            <li><strong>Cut layout</strong><span>Arrange the flat parts on stock sheets and export SVGs for cutting and scoring.</span></li>
+          </ol>
+          <h3>Overlap is how you ask for a joint</h3>
+          <p>Position two compatible panels so their material shares a volume along the intended joint. For a wall and floor, lower the wall so its bottom edge reaches the underside of the floor. PanelCraft uses that full-thickness overlap to generate complementary cuts. It recalculates those cuts as you move or resize either panel.</p>
+          <p>Face contact leaves the pieces separate. Use <strong>Glue to face</strong> when two broad faces touch and you want to attach them. A partial overlap or one at an unsupported angle may appear as a collision. <strong>Check fit</strong> lists the affected parts.</p>
+          <p>Parenting controls how parts move. A panel can be positioned relative to another panel or an assembly, and it follows that parent when the parent moves. Joint generation follows the geometry of the scene. You can group parts that have no joints and join parts from different assemblies.</p>
+        </section>
+
+        <section id="tutorial">
+          <h2>Build a desk tray</h2>
+          <p>Make a 120 × 90 mm tray with 30 mm walls and a small drain hole. Use 3 mm stock for the tutorial. The completed project is available as a reference at any step. <a href="/panelcraft/guide/desk-tray.panelcraft.json" download>Download the finished desk tray project</a>.</p>
+
+          <h3>1. Make the base</h3>
+          <ol>
+            <li>Start a new project and enter <strong>Desk tray</strong> in <strong>Scene name</strong>.</li>
+            <li>In <strong>Parts</strong>, click <strong>Add Part</strong>. Choose <strong>Rectangle</strong> in the <strong>Procedural</strong> tab, then click <strong>Add shape</strong>.</li>
+            <li>Open <strong>Properties</strong>. Set <strong>Name</strong> to <strong>Base</strong>, <strong>Width</strong> to <strong>120 mm</strong>, <strong>Depth</strong> to <strong>90 mm</strong>, and <strong>Stock thickness</strong> to <strong>3 mm</strong>.</li>
+          </ol>
+
+          <h3>2. Raise the walls</h3>
+          <ol>
+            <li>Keep Base selected, open <strong>Actions</strong>, and click <strong>Extrude walls</strong>.</li>
+            <li>Set <strong>Wall height</strong> to <strong>30 mm</strong>, leave <strong>Wall inset</strong> at <strong>0 mm</strong>, and click <strong>Apply</strong>.</li>
+            <li>Choose <strong>Orbit</strong> in a Construction viewport. Use <strong>Fit views</strong> to center the tray. Expand the wall assembly and select an individual wall to inspect its floor and corner joints in <strong>Joints</strong>.</li>
+          </ol>
+          <figure>
+            <img src="/panelcraft/guide/construction.jpg" width="1500" height="950" loading="lazy" alt="PanelCraft Construction view showing a rectangular tray with four walls and interlocking joints on its floor and corners">
+            <figcaption>Extrude walls creates the perimeter parts as an assembly. Their overlaps with the base and one another create the joints.</figcaption>
+          </figure>
+
+          <h3>3. Cut a hole in the base</h3>
+          <ol>
+            <li>Choose <strong>Two views</strong> and set the viewport selectors to <strong>Orbit</strong> and <strong>Design</strong>. Select <strong>Base</strong> in the Parts tree.</li>
+            <li>In Design, click <strong>Insert shape…</strong>, pick <strong>Circle</strong>, and click <strong>Add shape</strong>.</li>
+            <li>Click the <strong>+</strong> next to Circle once. It becomes a <strong>−</strong>, and the circle cuts an opening.</li>
+            <li>Open <strong>Shape properties</strong>. Set <strong>Shape width</strong> and <strong>Shape height</strong> to <strong>12 mm</strong> and leave <strong>Shape X</strong> and <strong>Shape Y</strong> at <strong>0 mm</strong>. The opening appears in Orbit while you edit.</li>
+          </ol>
+          <figure>
+            <img src="/panelcraft/guide/design.jpg" width="1500" height="950" loading="lazy" alt="Orbit and Design viewports side by side, with a circular cutout selected on the tray base and dashed joint guides around the edges">
+            <figcaption>The Design viewport shows the editable circle and dashed joint guides so you can keep the opening clear of the joints.</figcaption>
+          </figure>
+
+          <h3>4. Verify and export</h3>
+          <ol>
+            <li>Open <strong>Verification</strong> and click <strong>Play</strong>. Use the step controls to inspect how the floor and walls slide together.</li>
+            <li>Open <strong>Cut layout</strong>. Enter your usable sheet dimensions in <strong>Stock size</strong>. Review <strong>Check fit</strong> for joint or collision warnings. Oversized pieces are listed in <strong>Stock size</strong>.</li>
+            <li>Open <strong>Cut sheets</strong> and click <strong>Export page SVG</strong>. Use the page arrows for additional sheets, or export the ZIP for the whole job. Save the editable project separately with <strong>Save project</strong>.</li>
+          </ol>
+          <p>Before cutting the full tray, run a <a href="#material-tests">joint fit test</a> using the same stock and machine settings. The allowance that works on one sheet can differ on another material or thickness.</p>
+        </section>
+
+        <section id="construction">
+          <h2>Construction and view controls</h2>
+          <dl>
+            <dt>Add and organize parts</dt>
+            <dd><strong>Add Part</strong> opens the shape picker for procedural shapes, text, or files. The picker can import SVG outlines and score paths, trace a bitmap, or create a vector outline from a 3D model. <strong>Add Assembly</strong> creates an empty named group. Use <strong>Properties</strong> to rename it. Drag a row onto a panel or assembly to reparent it, or drag between rows to reorder it. Reparenting preserves the part’s world position and rotation. An assembly’s descendants follow it when it moves.</dd>
+            <dt>See inside a build</dt>
+            <dd>Use the eye icon in <strong>Parts</strong> to cycle through visible, hidden, and isolated. An assembly’s visibility applies to its branch. Turn on <strong>Show hidden parts translucently</strong> to keep hidden parts visible as guides. Double-click an assembly or a standard placeholder to open it for editing.</dd>
+            <dt>Arrange viewports</dt>
+            <dd>Choose one, two, or four views. Each viewport can show <strong>Orbit</strong>, <strong>Top</strong>, <strong>Left</strong>, <strong>Front</strong>, or <strong>Design</strong>. Drag the dividers to resize the views and use the expand icon to focus on one. <strong>Fit views</strong> centers the scene.</dd>
+            <dt>Move, rotate, and size parts</dt>
+            <dd>Cycle the toolbar control through <strong>Move</strong>, <strong>Rotate</strong>, and <strong>Locked</strong>. Drag an axis arrow or rotation ring, or enter exact values in <strong>Position and rotation</strong>. Use <strong>Position relative to</strong> to choose the parent reference frame. For sheet parts, set the material and stock thickness under <strong>Properties</strong>. Drag the square handles to resize a supported panel from the opposite edge or corner. With <strong>Snap</strong> on, the controls align to nearby features. Hold <kbd>Alt</kbd> to bypass snapping. With an editable viewport focused, arrow keys nudge by 1 mm and <kbd>Shift</kbd> + arrow keys by 5 mm. <strong>Locked</strong> lets you drag over parts to control the camera.</dd>
+            <dt>Reuse parts</dt>
+            <dd><strong>Duplicate part</strong> makes an independent copy. <strong>Create linked clone</strong> shares the source profile while keeping the clone’s own placement and generated joints. Use <strong>Make independent</strong> to give the clone its own design.</dd>
+            <dt>Save your work</dt>
+            <dd><strong>Save project</strong> downloads a <code>.panelcraft.json</code> file named after your scene. Use <strong>Open project</strong> to reopen it. The toolbar also has undo and redo. Use <strong>Settings</strong> for theme and language.</dd>
+          </dl>
+        </section>
+
+        <section id="design">
+          <h2>Shapes, openings, and scoring</h2>
+          <p>Select a panel in the Parts tree or a 3D viewport. The Design viewport follows that selection. Use <strong>Preview face</strong> to see the front or back. Dashed joint guides show where joinery meets the design.</p>
+          <ul>
+            <li><strong>Insert shape…</strong> opens the shape picker. Use <strong>Draw contour</strong> for a custom outline, or add a score label or arrow.</li>
+            <li>Click a shape’s operation icon to cycle through <strong>Add</strong>, <strong>Subtract</strong>, and <strong>Score</strong>. Drag rows to reorder operations. For example, subtract a circle, then add a narrow rectangle across it to leave a bridge. The trash icon removes a shape.</li>
+            <li>Choose a shape in the list or canvas. Drag to move it, use the handles to resize or rotate, or enter dimensions and a corner radius under <strong>Shape properties</strong>. Nearby shape centers snap with <strong>Snap</strong> enabled.</li>
+            <li>The main <strong>Panel outline</strong> is locked by default. Unlock it when you intend to change the stock outline. Check the surrounding joints after changing it.</li>
+            <li>In contour editing, double-click a line segment to insert a vertex at the nearest point. Drag vertices and their curve handles to refine the outline. Nearby vertices snap together. Move away along an axis to align with a reference vertex, or snap a connected segment to horizontal or vertical.</li>
+            <li>Scores follow the chosen face. Edit labels and arrows like other shapes. Cut layout provides a separate back-score pass when you have scores on the back.</li>
+          </ul>
+        </section>
+
+        <section id="joints">
+          <h2>Joints, walls, and seams</h2>
+          <h3>Inspect and adjust generated joints</h3>
+          <p>Open <strong>Joints</strong> to see which parts connect to the selected panel. PanelCraft can generate fingers, tabs and slots, or a cross-lap, depending on how the panels intersect. <strong>Joint pitch</strong> controls spacing where applicable. Use the reverse icon to flip the pattern. Click the joint type icon to disable or re-enable that pair. Disabled joints stay in the list, and their overlap may then register as a collision.</p>
+          <h3>Glue touching faces</h3>
+          <p>Select the part to attach and click <strong>Joints → Glue to face</strong>. If several faces touch, choose the intended receiver. The glue joint adds a score outline to the receiving face and follows the piece as it moves. If the faces separate, <strong>Check fit</strong> flags the missing contact and the score is omitted. Use the trash icon on the glue entry to unglue it.</p>
+          <h3>Extrude perimeter walls</h3>
+          <p><strong>Actions → Extrude walls</strong> follows a base outline. Sharp corners separate wall segments and smooth portions can become kerf-bent walls. Set wall height and inset before applying. To resize the walls later, select the wall assembly and change <strong>Wall height</strong> in Properties or drag the height handle. The handle can snap to a nearby lid face. For a continuous outline, use the closing seam control to pick the start of the strip. Add seams at perimeter percentages to divide a long strip. Check that the generated segments fit the stock and have usable floor joints.</p>
+          <h3>Split a panel to fit stock</h3>
+          <p>Use <strong>Split panel…</strong> to add puzzle seams to a flat blank. Choose a direction and drag the seam or set its distance numerically. Apply a valid split and check all resulting pieces in Cut layout. Place puzzle connectors in flat material with clearance from openings, tabs, and bend bands.</p>
+        </section>
+
+        <section id="hardware">
+          <h2>Placeholders and hardware</h2>
+          <p>Use <strong>Add placeholder</strong> to model things such as speakers, boards, plugs, screws, dowels, and nuts. Select a shape, orbit the preview, set its parameters, and click <strong>Add to scene</strong>. Hex screws and nuts have metric presets from M3 to M14. Hex sizes use the width across the flats.</p>
+          <p>Placeholders move and rotate like other parts, and can be children of panels or assemblies. For boxes and cylinders, <strong>Edit placeholder</strong> lets you combine primitives and add mounting holes. You can dimension a pair of hole centers and edit that distance. For a board attached to a support, the screw mount can also cut its matching support holes.</p>
+          <p><strong>Cut through intersecting panels</strong> turns a placeholder into a cutter. Every sheet the placeholder penetrates receives a through-opening. An angled cutter produces a wider footprint where it passes through the sheet. For a screw, the sheets reached by the thread get round openings, while a sheet intersecting its hex head gets the hex footprint. A partially penetrated sheet still receives a full through-cut.</p>
+          <p>New placeholders start with cutting enabled and <strong>0.2 mm</strong> of clearance per side. Increase clearance for a plug that needs room to move, or disable cutting if you only want to check its fit. The placeholder stays out of the flat-stock export. Only its generated cuts appear there.</p>
+        </section>
+
+        <section id="bends">
+          <h2>Bends and material tests</h2>
+          <h3>Design a kerf bend</h3>
+          <p>Select a panel and choose <strong>Add bend</strong> to place a bend in a viewport, or <strong>Bend panel…</strong> to set it numerically. Choose the bend axis, the length of the first flat, the inside radius, and the signed angle. Use the end handles to extend the flats, the bend lines to move the transition, and the angle and radius handles to adjust the curve. Angles snap near 45° increments and radii near 5 mm increments. Hold <kbd>Alt</kbd> for a free adjustment. Use <strong>Bend side view</strong> to inspect the profile.</p>
+          <p><strong>Kerf pattern</strong> controls row spacing, slit length, and bridge size. A passing test gives you a reference for your chosen material, thickness, and bend angle. The flat SVG includes slit cuts. The inside and outside veneer faces develop to different lengths.</p>
+          <h3 id="material-tests">Calibrate your stock</h3>
+          <p>Open <strong>Material tests</strong> from the top bar. Each tab includes illustrated assembly or measurement steps and a <strong>Download SVG</strong> button.</p>
+          <dl>
+            <dt>Joint fit</dt>
+            <dd>Cut the base and numbered samples from your project stock. Try the samples and save the fit that suits your assembly. PanelCraft uses the result for that material and thickness in the project.</dd>
+            <dt>Bend radius</dt>
+            <dd>Cut the former and bend strip. Assemble the jig, seat the strip, and record a pass or fail for the radius and angle tested. A passing recipe saves the row spacing, slit length, and bridge size. The jig also carries the markings used for the veneer test.</dd>
+            <dt>Veneer length</dt>
+            <dd>Slide a gauge cut from your facing material against the jig’s backstop and check that its reference hole lines up. Wrap it around the bend and enter the count of visible dashes. Each full row has ten dashes. Save the length correction and download the two-hole verification strip to check the fit.</dd>
+          </dl>
+          <figure>
+            <img src="/panelcraft/guide/material-tests.jpg" width="832" height="720" loading="lazy" alt="Material tests dialog with tabs for joint fit, bend radius, and veneer length, and an illustrated numbered joint fit sample">
+            <figcaption>The material tests give you cut files and a place to record the results against your stock.</figcaption>
+          </figure>
+        </section>
+
+        <section id="veneer">
+          <h2>Veneer and InlayFit</h2>
+          <p>Select a panel and open <strong>Veneer</strong>. Hover over <strong>Edit front</strong> or <strong>Edit back</strong> to identify the face in the assembled view. PanelCraft sends the exposed surface outline to InlayFit. Fully covered faces are unavailable. For curved panels, the outline is developed to the length of that face, including a saved facing correction if you’ve selected one.</p>
+          <p>Design the veneer or inlay in InlayFit, apply it back to the panel, and use <strong>Show inlay designs</strong> in Construction to preview it on the assembly. Export the veneer SVG from InlayFit.</p>
+          <p>For a placeholder opening, <strong>Keep open</strong> leaves access through the veneer. Select <strong>Cover with veneer</strong> on a particular face to hide a recessed screw head or capture a nut while keeping the opposite side open. Hover over the row to locate the opening. The stock still gets its full through-cut. Hardware that protrudes through a covered face raises a named collision warning.</p>
+        </section>
+
+        <section id="verification">
+          <h2>Assembly verification</h2>
+          <p>Verification opens on the finished assembly. Press <strong>Play</strong> for the assembly animation or use the slider and step buttons to inspect a particular placement. The camera frames each assembly as its build begins. Use <strong>Finished assembly</strong> to return to the complete view.</p>
+          <p>With <strong>Joint colors</strong> enabled, connected parts share a color. Separate joint groups build independently, then move together as units. Glued stacks of horizontal panels build from the bottom up. Turn off <strong>Joint colors</strong> to see the stock finishes.</p>
+          <p>Verification searches for straight sliding motions for supported flat parts. If it finds a blocked step, inspect the highlighted obstruction. A search limit or an unsupported shape means the app could not verify the sequence. A physical fit test still matters for real stock, kerf, and assembly tolerances.</p>
+          <figure>
+            <img src="/panelcraft/guide/verification.jpg" width="1500" height="950" loading="lazy" alt="Verification showing the complete desk tray in one joint-group color with play and step controls above it">
+            <figcaption>The tray forms one connected joint group. Use Play to see the order in which the parts go together.</figcaption>
+          </figure>
+        </section>
+
+        <section id="cut-layout">
+          <h2>Cut layout and export</h2>
+          <ul>
+            <li>Set the usable <strong>Stock width</strong> and <strong>Stock height</strong>. The layout groups pieces by material and thickness and places them across as many pages as needed. Enable <strong>Allow 90° rotation</strong> when the grain or finish permits it.</li>
+            <li>Use the page dropdown or previous and next arrows to inspect each sheet. Oversized pieces need a bigger usable sheet or a valid split before they can fit.</li>
+            <li>Export the current page, a selected piece, or the ZIP for the complete job. SVGs carry cut and score paths. A back-score SVG is a separate, mirrored pass. Keep the work registered when flipping it.</li>
+            <li>Import SVGs at their original size in your cutter software. Assign the cut and score operations there and check the outline dimensions against the stock before running the job.</li>
+          </ul>
+          <figure>
+            <img src="/panelcraft/guide/cut-layout.jpg" width="1500" height="950" loading="lazy" alt="Cut layout showing the tray floor with a round hole and four flat wall pieces on a stock sheet">
+            <figcaption>Cut layout uses the flat outlines, including the tray’s generated joints and the drawn opening.</figcaption>
+          </figure>
+        </section>
+
+        <section id="troubleshooting">
+          <h2>Troubleshooting</h2>
+          <dl>
+            <dt>Two parts show a collision where I expected a joint.</dt>
+            <dd>Check the overlap from another viewport. At a wall-to-floor joint, both parts should share material across the intended stock thickness. Check that the pair is enabled in <strong>Joints</strong>.</dd>
+            <dt>A part is hard to reach in a closed box.</dt>
+            <dd>Isolate it using its eye icon. Turn on translucent guides if you want to keep the surrounding panels in view.</dd>
+            <dt>A screw is visible through a covered veneer face.</dt>
+            <dd>Check the named collision, then recess the hardware or set that opening to <strong>Keep open</strong> for the affected face.</dd>
+            <dt>A piece is missing from the sheet I’m viewing.</dt>
+            <dd>Check the other pages and their material labels. If the piece is too large for the stock, review <strong>Stock size</strong> and the oversized warning.</dd>
+          </dl>
+          <p><a href="../">Open PanelCraft</a> · <a href="#guide">Back to the top</a></p>
+        </section>
+      </article>
+    </div>
+  </main>
+</body>
+</html>

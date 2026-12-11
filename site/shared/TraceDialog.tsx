@@ -199,7 +199,7 @@ export function useTraceControls({ image, model, name, slots, output, t, pending
             {onBack && <button type="button" className="suite-button" onClick={onBack}>{t("Back to model")}</button>}
             <button type="button" className="suite-button" onClick={onClose}>{t("Cancel")}</button>
             <button type="button" className="suite-button model-picker-apply" onClick={addLayers} disabled={!trace || !count || count > slots || busy || !!problem}>
-                {applyLabel ? t(applyLabel) : count === 1 ? t(inlays ? "Add region" : "Add layer") : t(inlays ? "Add {count} regions" : "Add {count} layers", { count })}
+                {applyLabel ? t(applyLabel) : count === 1 ? t(inlays ? "Add shape" : "Add layer") : t(inlays ? "Add {count} shapes" : "Add {count} layers", { count })}
             </button>
             </div>
         </>,
